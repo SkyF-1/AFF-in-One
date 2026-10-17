@@ -1,0 +1,14 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:Ao.App.Views"
+        x:Class="Ao.App.Views.FloatingPanelWindow"
+        Width="440" Height="380"
+        MinWidth="150" MinHeight="100"
+        WindowStartupLocation="CenterScreen"
+        SystemDecorations="None"
+        CanResize="True"
+        Background="{DynamicResource AppBackground}"
+        Title="{Binding Title}"
+        Topmost="{Binding IsTopmost}">
+  <views:PanelHost />
+</Window>

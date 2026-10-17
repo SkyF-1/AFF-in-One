@@ -1,0 +1,189 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Ao.App.ViewModels"
+        xmlns:views="using:Ao.App.Views"
+        x:Class="Ao.App.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="AFF in One"
+        Width="1180" Height="760"
+        MinWidth="1000" MinHeight="680"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource AppBackground}">
+
+  <Window.KeyBindings>
+    <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoCommand}" />
+    <KeyBinding Gesture="Ctrl+Y" Command="{Binding RedoCommand}" />
+    <KeyBinding Gesture="Ctrl+R" Command="{Binding RefreshCommand}" />
+    <KeyBinding Gesture="F5" Command="{Binding ConnectCommand}" />
+  </Window.KeyBindings>
+
+  <DockPanel>
+
+    <!-- 顶部菜单栏 -->
+    <Border DockPanel.Dock="Top" Background="{DynamicResource MenuBackground}">
+      <Grid ColumnDefinitions="*,Auto" Margin="6,2">
+        <StackPanel Orientation="Horizontal" Spacing="2">
+
+          <Button x:Name="FileButton" Classes="menu" Content="文件(_F)">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft">
+                <StackPanel Width="210" Background="Transparent">
+                  <StackPanel.Transitions>
+                    <Transitions>
+                      <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                    </Transitions>
+                  </StackPanel.Transitions>
+                  <Button Classes="menuItem" Content="打开工程文件夹"
+                          Command="{Binding OpenFolderCommand}" />
+                  <Separator Margin="6,4" />
+                  <Button Classes="menuItem" Content="退出" Command="{Binding ExitCommand}" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+
+          <Button x:Name="EditButton" Classes="menu" Content="编辑(_E)">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft">
+                <StackPanel Width="210" Background="Transparent">
+                  <StackPanel.Transitions>
+                    <Transitions>
+                      <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                    </Transitions>
+                  </StackPanel.Transitions>
+                  <Button Classes="menuItem" Content="撤销 (A+)" Command="{Binding UndoCommand}" />
+                  <Button Classes="menuItem" Content="重做 (A+)" Command="{Binding RedoCommand}" />
+                  <Separator Margin="6,4" />
+                  <Button Classes="menuItem" Content="刷新选择" Command="{Binding RefreshCommand}" />
+                  <Button Classes="menuItem" Content="清空日志" Command="{Binding Log.ClearCommand}" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+
+          <Button x:Name="WindowButton" Classes="menu" Content="窗口(_W)">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft">
+                <StackPanel Width="210" Background="Transparent">
+                  <StackPanel.Transitions>
+                    <Transitions>
+                      <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                    </Transitions>
+                  </StackPanel.Transitions>
+                  <ItemsControl ItemsSource="{Binding Panels}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:PanelViewModel">
+                        <Button Classes="menuItem"
+                                Command="{Binding $parent[ItemsControl].DataContext.TogglePanelCommand}"
+                                CommandParameter="{Binding}">
+                          <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="{Binding CheckMark}" Width="14" />
+                            <TextBlock Text="{Binding Title}" />
+                          </StackPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Separator Margin="6,4" />
+                  <Button Classes="menuItem" Content="恢复默认布局"
+                          Command="{Binding ResetLayoutCommand}" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+
+          <Button x:Name="CommButton" Classes="menu" Content="通信(_C)">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft">
+                <StackPanel Width="210" Background="Transparent">
+                  <StackPanel.Transitions>
+                    <Transitions>
+                      <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                    </Transitions>
+                  </StackPanel.Transitions>
+                  <Button Classes="menuItem" Content="连接" Command="{Binding ConnectCommand}" />
+                  <Button Classes="menuItem" Content="断开" Command="{Binding DisconnectCommand}" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        </StackPanel>
+
+        <Button Grid.Column="1" Classes="menu" Content="{Binding ThemeLabel}"
+                Command="{Binding CycleThemeCommand}" ToolTip.Tip="切换主题：跟随系统 / 浅色 / 深色" />
+      </Grid>
+    </Border>
+
+    <!-- 底部状态栏 -->
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource MenuBackground}" Padding="10,5">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <TextBlock Text="{Binding StatusText}" FontWeight="SemiBold" />
+        <TextBlock Grid.Column="1" Text="{Binding Project.AffPath}"
+                   Foreground="{DynamicResource SubtleForeground}"
+                   Margin="16,0" TextTrimming="CharacterEllipsis" />
+        <TextBlock Grid.Column="2" Text="{Binding VersionText}"
+                   Foreground="{DynamicResource MutedForeground}" />
+      </Grid>
+    </Border>
+
+    <!-- 停靠区域（拖动分隔条可调整面板大小） -->
+    <Grid x:Name="DockArea" Margin="6">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="*" />
+        <RowDefinition Height="6" />
+        <RowDefinition Height="220" />
+      </Grid.RowDefinitions>
+
+      <Grid x:Name="DockGrid" Grid.Row="0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="300" />
+          <ColumnDefinition Width="6" />
+          <ColumnDefinition Width="*" MinWidth="200" />
+          <ColumnDefinition Width="6" />
+          <ColumnDefinition Width="320" />
+        </Grid.ColumnDefinitions>
+
+        <Border Grid.Column="0" IsVisible="{Binding HasLeftPanel}">
+          <views:PanelHost DataContext="{Binding LeftPanel}" />
+        </Border>
+
+        <GridSplitter Grid.Column="1" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                      Background="Transparent" IsVisible="{Binding HasLeftPanel}" />
+
+        <Border Grid.Column="2" IsVisible="{Binding HasCenterPanel}">
+          <views:PanelHost DataContext="{Binding CenterPanel}" />
+        </Border>
+
+        <TextBlock Grid.Column="2" IsVisible="{Binding !HasCenterPanel}"
+                   Text="没有面板。使用“窗口”菜单重新打开，或拖动其他面板的标题栏到这里。"
+                   Foreground="{DynamicResource SubtleForeground}"
+                   TextWrapping="Wrap" MaxWidth="360"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+        <GridSplitter Grid.Column="3" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                      Background="Transparent" IsVisible="{Binding HasRightPanel}" />
+
+        <Border Grid.Column="4" IsVisible="{Binding HasRightPanel}">
+          <views:PanelHost DataContext="{Binding RightPanel}" />
+        </Border>
+
+        <!-- 拖拽提示 -->
+        <Border Grid.Column="0" CornerRadius="6" IsHitTestVisible="False"
+                Background="{DynamicResource DropHighlight}" IsVisible="{Binding IsDropLeft}" />
+        <Border Grid.Column="2" CornerRadius="6" IsHitTestVisible="False"
+                Background="{DynamicResource DropHighlight}" IsVisible="{Binding IsDropCenter}" />
+        <Border Grid.Column="4" CornerRadius="6" IsHitTestVisible="False"
+                Background="{DynamicResource DropHighlight}" IsVisible="{Binding IsDropRight}" />
+      </Grid>
+
+      <GridSplitter Grid.Row="1" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext"
+                    Background="Transparent" IsVisible="{Binding HasBottomPanel}" />
+
+      <Grid Grid.Row="2" IsVisible="{Binding HasBottomPanel}">
+        <views:PanelHost DataContext="{Binding BottomPanel}" />
+        <Border CornerRadius="6" IsHitTestVisible="False"
+                Background="{DynamicResource DropHighlight}" IsVisible="{Binding IsDropBottom}" />
+      </Grid>
+    </Grid>
+  </DockPanel>
+</Window>

@@ -1,0 +1,237 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Ao.App.ViewModels"
+             xmlns:tf="using:Ao.Core.Transforms"
+             x:Class="Ao.App.App"
+             RequestedThemeVariant="Default">
+
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="AppBackground" Color="#1E1E1E" />
+          <SolidColorBrush x:Key="MenuBackground" Color="#2B2B2B" />
+          <SolidColorBrush x:Key="PanelBackground" Color="#252526" />
+          <SolidColorBrush x:Key="PanelHeaderBackground" Color="#2D2D30" />
+          <SolidColorBrush x:Key="HoverBackground" Color="#3A3A3D" />
+          <SolidColorBrush x:Key="PanelBorderBrush" Color="#3F3F46" />
+          <SolidColorBrush x:Key="StrongForeground" Color="#DDDDDD" />
+          <SolidColorBrush x:Key="SubtleForeground" Color="#9A9A9A" />
+          <SolidColorBrush x:Key="MutedForeground" Color="#8A8A8A" />
+          <SolidColorBrush x:Key="TableHeaderForeground" Color="#BDBDBD" />
+          <SolidColorBrush x:Key="DropHighlight" Color="#334A9EFF" />
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="AppBackground" Color="#F3F3F3" />
+          <SolidColorBrush x:Key="MenuBackground" Color="#EAEAEA" />
+          <SolidColorBrush x:Key="PanelBackground" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="PanelHeaderBackground" Color="#F0F0F0" />
+          <SolidColorBrush x:Key="HoverBackground" Color="#E2E2E2" />
+          <SolidColorBrush x:Key="PanelBorderBrush" Color="#D0D0D0" />
+          <SolidColorBrush x:Key="StrongForeground" Color="#202020" />
+          <SolidColorBrush x:Key="SubtleForeground" Color="#666666" />
+          <SolidColorBrush x:Key="MutedForeground" Color="#777777" />
+          <SolidColorBrush x:Key="TableHeaderForeground" Color="#444444" />
+          <SolidColorBrush x:Key="DropHighlight" Color="#334A9EFF" />
+        </ResourceDictionary>
+
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+
+  <Application.DataTemplates>
+
+    <!-- 工程面板 -->
+    <DataTemplate DataType="vm:ProjectContentViewModel">
+      <ScrollViewer>
+        <StackPanel Margin="12" Spacing="7">
+          <TextBlock Text="文件夹" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
+          <TextBlock Text="{Binding Folder}" TextWrapping="Wrap" FontSize="12" />
+          <TextBlock Text="难度" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
+          <TextBlock Text="{Binding Difficulty}" />
+          <TextBlock Text="谱面文件" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
+          <TextBlock Text="{Binding AffPath}" TextWrapping="Wrap" FontSize="12" />
+
+          <Separator Margin="0,8" />
+
+          <TextBlock Text="通信" FontWeight="SemiBold" />
+          <Grid ColumnDefinitions="56,*" RowDefinitions="Auto,Auto" RowSpacing="6">
+            <TextBlock Text="地址" VerticalAlignment="Center" />
+            <TextBox Grid.Column="1" Text="{Binding Host}" />
+            <TextBlock Grid.Row="1" Text="端口" VerticalAlignment="Center" />
+            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding PortText}" />
+          </Grid>
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4">
+            <Button Content="连接" Command="{Binding ConnectCommand}" />
+            <Button Content="断开" Command="{Binding DisconnectCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </DataTemplate>
+
+    <!-- 选中物件 -->
+    <DataTemplate DataType="vm:SelectionContentViewModel">
+      <Grid RowDefinitions="Auto,*">
+        <TextBlock Text="{Binding Summary}" Margin="10,8" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
+        <Grid Grid.Row="1" RowDefinitions="30,*">
+          <Grid ColumnDefinitions="60,70,80,80,50,80,80,80" Background="{DynamicResource PanelHeaderBackground}">
+            <TextBlock Text="序号" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
+            <TextBlock Grid.Column="1" Text="类型" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
+            <TextBlock Grid.Column="2" Text="时间" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
+            <TextBlock Grid.Column="3" Text="结束" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
+            <TextBlock Grid.Column="4" Text="轨道" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
+            <TextBlock Grid.Column="5" Text="X 起点" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
+            <TextBlock Grid.Column="6" Text="X 终点" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
+            <TextBlock Grid.Column="7" Text="可变换" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
+          </Grid>
+
+          <ListBox Grid.Row="1" ItemsSource="{Binding Rows}" Background="Transparent">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:NoteRowViewModel">
+                <Grid ColumnDefinitions="60,70,80,80,50,80,80,80" Height="24">
+                  <TextBlock Text="{Binding Ordinal}" Margin="8,0" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1" Text="{Binding Kind}" Margin="8,0" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="2" Text="{Binding Timing}" Margin="8,0" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="3" Text="{Binding EndTiming}" Margin="8,0" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="4" Text="{Binding Track}" Margin="8,0" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="5" Text="{Binding XStart}" Margin="8,0" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="6" Text="{Binding XEnd}" Margin="8,0" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="7" Text="{Binding Transformable}" Margin="8,0" VerticalAlignment="Center" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Grid>
+    </DataTemplate>
+
+    <!-- 变换 -->
+    <DataTemplate DataType="vm:TransformContentViewModel">
+      <ScrollViewer>
+        <StackPanel Margin="12" Spacing="10">
+          <ComboBox ItemsSource="{Binding Transforms}" SelectedItem="{Binding SelectedTransform}"
+                    HorizontalAlignment="Stretch">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="tf:IArcTransform">
+                <TextBlock Text="{Binding DisplayName}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+
+          <TextBlock Text="{Binding Description}" Foreground="{DynamicResource SubtleForeground}"
+                     TextWrapping="Wrap" FontSize="12" />
+
+          <ItemsControl ItemsSource="{Binding Parameters}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:TransformParameterViewModel">
+                <Grid ColumnDefinitions="80,*" Margin="0,4">
+                  <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" />
+                  <NumericUpDown Grid.Column="1" IsVisible="{Binding IsNumber}"
+                                 Value="{Binding Value}"
+                                 Minimum="{Binding Minimum}" Maximum="{Binding Maximum}"
+                                 Increment="0.01" FormatString="{Binding FormatString}" />
+                  <ComboBox Grid.Column="1" IsVisible="{Binding IsChoice}"
+                            ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedChoice}"
+                            HorizontalAlignment="Stretch">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="tf:TransformChoice">
+                        <TextBlock Text="{Binding Label}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <Button Content="应用变换" Command="{Binding ApplyCommand}"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+
+          <Separator Margin="0,8" />
+          <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SubtleForeground}"
+                     Text="变换由 Arcade-plus 执行并进入它的撤销栈；AO 不直接写 aff 文件。" />
+        </StackPanel>
+      </ScrollViewer>
+    </DataTemplate>
+
+    <!-- 日志：纯文本，不响应鼠标 -->
+    <DataTemplate DataType="vm:LogContentViewModel">
+      <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+        <TextBlock Text="{Binding Text}"
+                   Margin="10,6" FontSize="12" FontFamily="Consolas,Menlo,monospace"
+                   TextWrapping="NoWrap" IsHitTestVisible="False" />
+      </ScrollViewer>
+    </DataTemplate>
+
+  </Application.DataTemplates>
+
+  <Application.Styles>
+    <FluentTheme />
+
+    <Style Selector="FlyoutPresenter">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Background" Value="{DynamicResource MenuBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource PanelBorderBrush}" />
+      <Setter Property="CornerRadius" Value="4" />
+    </Style>
+
+    <Style Selector="Button.menu">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
+      <Setter Property="Padding" Value="10,4" />
+      <Setter Property="CornerRadius" Value="3" />
+    </Style>
+    <Style Selector="Button.menu:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBackground}" />
+    </Style>
+
+    <Style Selector="Button.menuItem">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Padding" Value="10,6" />
+      <Setter Property="CornerRadius" Value="3" />
+    </Style>
+    <Style Selector="Button.menuItem:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBackground}" />
+    </Style>
+
+    <Style Selector="Button.panelButton">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
+      <Setter Property="Padding" Value="5,0" />
+      <Setter Property="MinWidth" Value="22" />
+      <Setter Property="Height" Value="22" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+
+    <Style Selector="ToggleButton.panelButton">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
+      <Setter Property="Padding" Value="5,0" />
+      <Setter Property="MinWidth" Value="22" />
+      <Setter Property="Height" Value="22" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ToggleButton.panelButton:checked /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBackground}" />
+    </Style>
+
+    <Style Selector="ListBoxItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="24" />
+    </Style>
+  </Application.Styles>
+</Application>

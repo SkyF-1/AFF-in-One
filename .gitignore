@@ -1,0 +1,42 @@
+# 构建输出
+bin/
+obj/
+.buildcheck/
+.smoke/
+publish/
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# 系统文件
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# 日志与临时文件
+*.log
+*.tmp
+
+# 本地临时内容
+_legacy/
+Temp/
+.codex/
+.report_work/
+TestResults/
+
+# 本机解压的 BepInEx 运行包（使用说明中提供官方下载）
+arcade-plus-patch/BepInEx_win_x86_*/
+
+# 包管理产物
+*.nupkg
+*.snupkg
+
+# 内部资料（如需随仓库公开，删除下面两行）
+AFF in One（AO）设计草案 v0.3.md
+AFF in One 程序设计方案报告.docx
