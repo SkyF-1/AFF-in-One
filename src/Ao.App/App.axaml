@@ -1,7 +1,7 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Ao.App.ViewModels"
-             xmlns:tf="using:Ao.Core.Transforms"
+             xmlns:views="using:Ao.App.Views"
              x:Class="Ao.App.App"
              RequestedThemeVariant="Default">
 
@@ -77,7 +77,7 @@
         <TextBlock Text="{Binding Summary}" Margin="10,8" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
         <Grid Grid.Row="1" RowDefinitions="30,*">
           <Grid ColumnDefinitions="60,70,80,80,50,80,80,80" Background="{DynamicResource PanelHeaderBackground}">
-            <TextBlock Text="序号" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
+            <TextBlock Text="ID" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
             <TextBlock Grid.Column="1" Text="类型" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
             <TextBlock Grid.Column="2" Text="时间" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
             <TextBlock Grid.Column="3" Text="结束" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
@@ -91,7 +91,7 @@
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:NoteRowViewModel">
                 <Grid ColumnDefinitions="60,70,80,80,50,80,80,80" Height="24">
-                  <TextBlock Text="{Binding Ordinal}" Margin="8,0" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding ObjectId}" Margin="8,0" VerticalAlignment="Center" />
                   <TextBlock Grid.Column="1" Text="{Binding Kind}" Margin="8,0" VerticalAlignment="Center" />
                   <TextBlock Grid.Column="2" Text="{Binding Timing}" Margin="8,0" VerticalAlignment="Center" />
                   <TextBlock Grid.Column="3" Text="{Binding EndTiming}" Margin="8,0" VerticalAlignment="Center" />
@@ -107,62 +107,30 @@
       </Grid>
     </DataTemplate>
 
-    <!-- 变换 -->
-    <DataTemplate DataType="vm:TransformContentViewModel">
-      <ScrollViewer>
-        <StackPanel Margin="12" Spacing="10">
-          <ComboBox ItemsSource="{Binding Transforms}" SelectedItem="{Binding SelectedTransform}"
-                    HorizontalAlignment="Stretch">
-            <ComboBox.ItemTemplate>
-              <DataTemplate x:DataType="tf:IArcTransform">
-                <TextBlock Text="{Binding DisplayName}" />
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
-
-          <TextBlock Text="{Binding Description}" Foreground="{DynamicResource SubtleForeground}"
-                     TextWrapping="Wrap" FontSize="12" />
-
-          <ItemsControl ItemsSource="{Binding Parameters}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:TransformParameterViewModel">
-                <Grid ColumnDefinitions="80,*" Margin="0,4">
-                  <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" />
-                  <NumericUpDown Grid.Column="1" IsVisible="{Binding IsNumber}"
-                                 Value="{Binding Value}"
-                                 Minimum="{Binding Minimum}" Maximum="{Binding Maximum}"
-                                 Increment="0.01" FormatString="{Binding FormatString}" />
-                  <ComboBox Grid.Column="1" IsVisible="{Binding IsChoice}"
-                            ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedChoice}"
-                            HorizontalAlignment="Stretch">
-                    <ComboBox.ItemTemplate>
-                      <DataTemplate x:DataType="tf:TransformChoice">
-                        <TextBlock Text="{Binding Label}" />
-                      </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                  </ComboBox>
-                </Grid>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-
-          <Button Content="应用变换" Command="{Binding ApplyCommand}"
-                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-
-          <Separator Margin="0,8" />
-          <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SubtleForeground}"
-                     Text="变换由 Arcade-plus 执行并进入它的撤销栈；AO 不直接写 aff 文件。" />
-        </StackPanel>
-      </ScrollViewer>
+    <!-- 编辑面板 -->
+    <DataTemplate DataType="vm:EditContentViewModel">
+      <views:EditPanelView />
+    </DataTemplate>
+    <DataTemplate DataType="vm:TransformEditorViewModel">
+      <views:TransformEditorView />
+    </DataTemplate>
+    <DataTemplate DataType="vm:SplitEditorViewModel">
+      <views:SplitEditorView />
+    </DataTemplate>
+    <DataTemplate DataType="vm:DockEditorViewModel">
+      <views:DockEditorView />
     </DataTemplate>
 
-    <!-- 日志：纯文本，不响应鼠标 -->
+    <!-- 日志：只读但可选中复制 -->
     <DataTemplate DataType="vm:LogContentViewModel">
-      <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-        <TextBlock Text="{Binding Text}"
-                   Margin="10,6" FontSize="12" FontFamily="Consolas,Menlo,monospace"
-                   TextWrapping="NoWrap" IsHitTestVisible="False" />
-      </ScrollViewer>
+      <TextBox Text="{Binding Text, Mode=OneWay}"
+               IsReadOnly="True" AcceptsReturn="True"
+               TextWrapping="NoWrap"
+               Background="Transparent" BorderThickness="0"
+               Padding="10,6" FontSize="12"
+               FontFamily="Consolas,Menlo,monospace"
+               ScrollViewer.HorizontalScrollBarVisibility="Auto"
+               ScrollViewer.VerticalScrollBarVisibility="Auto" />
     </DataTemplate>
 
   </Application.DataTemplates>

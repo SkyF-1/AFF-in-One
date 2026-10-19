@@ -21,7 +21,6 @@ public partial class PanelHost : UserControl
         HeaderBar.PointerPressed += OnHeaderPointerPressed;
         HeaderBar.PointerMoved += OnHeaderPointerMoved;
         HeaderBar.PointerReleased += OnHeaderPointerReleased;
-        ResizeGrip.PointerPressed += OnResizeGripPressed;
     }
 
     private void OnHeaderPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -85,8 +84,21 @@ public partial class PanelHost : UserControl
     private void OnResizeGripPressed(object? sender, PointerPressedEventArgs e)
     {
         if (this.FindAncestorOfType<FloatingPanelWindow>() is not { } floating) return;
+        if (sender is not Control control) return;
 
-        floating.BeginResizeDrag(WindowEdge.SouthEast, e);
+        WindowEdge edge = control.Name switch
+        {
+            "ResizeNorth" => WindowEdge.North,
+            "ResizeSouth" => WindowEdge.South,
+            "ResizeWest" => WindowEdge.West,
+            "ResizeEast" => WindowEdge.East,
+            "ResizeNorthWest" => WindowEdge.NorthWest,
+            "ResizeNorthEast" => WindowEdge.NorthEast,
+            "ResizeSouthWest" => WindowEdge.SouthWest,
+            "ResizeSouthEast" => WindowEdge.SouthEast,
+            _ => WindowEdge.SouthEast
+        };
+        floating.BeginResizeDrag(edge, e);
         e.Handled = true;
     }
 }

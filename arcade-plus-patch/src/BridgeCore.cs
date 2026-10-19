@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading;
 using Arcade.Compose;
 using Arcade.Compose.Command;
+using Arcade.Compose.Editing;
 using Arcade.Gameplay;
 using Arcade.Gameplay.Chart;
 using Newtonsoft.Json.Linq;
@@ -35,10 +36,11 @@ namespace AFFinOne.AoBridge
 		public const int DefaultPort = 40513;
 
 		/// <summary>协议版本号，需与 AO 端一致。</summary>
-		public const string ProtocolVersion = "ao-bridge-3";
+		public const string ProtocolVersion = "ao-bridge-5";
 
 		private readonly Action<string> log;
 		private readonly int port;
+		private readonly ObjectIdentityMap objectIds = new ObjectIdentityMap();
 
 		private TcpListener listener;
 		private Thread acceptThread;
@@ -46,11 +48,13 @@ namespace AFFinOne.AoBridge
 		private readonly List<Session> sessions = new List<Session>();
 		private readonly ConcurrentQueue<Action> mainThreadQueue = new ConcurrentQueue<Action>();
 
-		private int revision;
-		private int lastRevision = -1;
-		private Dictionary<ArcArc, Vector2> baseline = new Dictionary<ArcArc, Vector2>();
-		private float nextPollTime;
+		private string chartId = Guid.NewGuid().ToString("N");
+		private long revision;
+		private long lastPublishedRevision = -1;
 		private ArcGameplayManager subscribedManager;
+		private AdeCommandManager subscribedCommandManager;
+		private string lastTransactionId;
+		private JObject lastTransactionResult;
 
 		/// <summary>创建桥核心。</summary>
 		/// <param name="log">日志输出回调（通常转发到 BepInEx 日志）。</param>
@@ -114,12 +118,25 @@ namespace AFFinOne.AoBridge
 
 				subscribedManager = null;
 			}
+			if (subscribedCommandManager != null)
+			{
+				try
+				{
+					subscribedCommandManager.onCommandExecuted -= OnCommandExecuted;
+				}
+				catch (Exception)
+				{
+				}
+
+				subscribedCommandManager = null;
+			}
 		}
 
 		/// <summary>每帧由插件在主线程调用：处理排队请求并推送谱面变化。</summary>
 		public void Tick()
 		{
 			EnsureSubscribed();
+			EnsureCommandSubscription();
 
 			Action action;
 			while (mainThreadQueue.TryDequeue(out action))
@@ -134,9 +151,17 @@ namespace AFFinOne.AoBridge
 				}
 			}
 
-			if (Time.unscaledTime < nextPollTime) return;
-			nextPollTime = Time.unscaledTime + 0.15f;
-			PollChart();
+			if (revision == lastPublishedRevision) return;
+			long from = lastPublishedRevision;
+			lastPublishedRevision = revision;
+			Broadcast("chart.delta", new JObject
+			{
+				["ChartId"] = chartId,
+				["FromRevision"] = from < 0 ? revision : from,
+				["ToRevision"] = revision,
+				["SelectionIds"] = SelectionIds(),
+				["FullRefresh"] = true
+			});
 		}
 
 		/// <summary>场景里的管理器可能晚于插件出现，所以在这里延迟订阅 <c>OnChartLoad</c>。</summary>
@@ -158,15 +183,55 @@ namespace AFFinOne.AoBridge
 
 			subscribedManager = manager;
 			manager.OnChartLoad.AddListener(OnChartLoad);
-			lastRevision = -1;
-			baseline.Clear();
+			BeginChartSession();
 			log("[AO] attached to Arcade-plus chart manager");
 		}
 
 		private void OnChartLoad()
 		{
+			BeginChartSession();
+		}
+
+		private void BeginChartSession()
+		{
+			chartId = Guid.NewGuid().ToString("N");
 			revision++;
-			lastRevision = -1;
+			lastPublishedRevision = revision;
+			objectIds.Reset();
+			lastTransactionId = null;
+			lastTransactionResult = null;
+			Broadcast("chart.reloaded", new JObject
+			{
+				["ChartId"] = chartId,
+				["Revision"] = revision,
+				["AffPath"] = CurrentAffPath(),
+				["Difficulty"] = AdeProjectManager.Instance != null ? AdeProjectManager.Instance.CurrentDifficulty : -1
+			});
+		}
+
+		private void EnsureCommandSubscription()
+		{
+			AdeCommandManager manager = AdeCommandManager.Instance;
+			if (manager == null || manager == subscribedCommandManager) return;
+
+			if (subscribedCommandManager != null)
+			{
+				try
+				{
+					subscribedCommandManager.onCommandExecuted -= OnCommandExecuted;
+				}
+				catch (Exception)
+				{
+				}
+			}
+
+			manager.onCommandExecuted += OnCommandExecuted;
+			subscribedCommandManager = manager;
+		}
+
+		private void OnCommandExecuted(ICommand command, bool undo)
+		{
+			revision++;
 		}
 
 		// ------------------------------------------------------------ 传输
@@ -237,18 +302,26 @@ namespace AFFinOne.AoBridge
 				case "project.info":
 					return ProjectInfo();
 
+				case "chart.info":
+					return ChartInfo();
+
 				case "selection.get":
 					return SelectionSnapshot();
 
-				case "chart.arcs":
-					return new JObject
-					{
-						["Revision"] = revision,
-						["Arcs"] = ArcArray(AllArcs())
-					};
+				case "objects.get":
+					return GetObjects(parameters);
 
-				case "edit.setArcs":
-					return EditSetArcs(parameters);
+				case "objects.query":
+					return QueryObjects(parameters);
+
+				case "grid.beatlines":
+					return Beatlines(parameters);
+
+				case "selection.set":
+					return SetSelection(parameters);
+
+				case "edit.transaction":
+					return EditTransaction(parameters);
 
 				case "undo":
 					RequireChart();
@@ -307,6 +380,33 @@ namespace AFFinOne.AoBridge
 			};
 		}
 
+		private JObject ChartInfo()
+		{
+			ArcChart chart = ArcGameplayManager.Instance != null ? ArcGameplayManager.Instance.Chart : null;
+			AdeProjectManager project = AdeProjectManager.Instance;
+			JObject metadata = new JObject();
+			if (chart != null && chart.AdditionalMetadata != null)
+			{
+				foreach (KeyValuePair<string, string> pair in chart.AdditionalMetadata)
+				{
+					metadata[pair.Key] = pair.Value;
+				}
+			}
+
+			return new JObject
+			{
+				["ChartId"] = chartId,
+				["Revision"] = revision,
+				["AffPath"] = CurrentAffPath(),
+				["Difficulty"] = project != null ? project.CurrentDifficulty : -1,
+				["ChartLoaded"] = IsChartLoaded,
+				["AudioOffset"] = chart != null ? chart.AudioOffset : 0,
+				["TimingPointDensityFactor"] = chart != null ? chart.TimingPointDensityFactor : 1f,
+				["ChartLength"] = ArcGameplayManager.Instance != null ? ArcGameplayManager.Instance.Length : 0,
+				["AdditionalMetadata"] = metadata
+			};
+		}
+
 		private static string CurrentAffPath()
 		{
 			AdeProjectManager project = AdeProjectManager.Instance;
@@ -316,24 +416,460 @@ namespace AFFinOne.AoBridge
 
 		private JObject SelectionSnapshot()
 		{
-			JArray notes = new JArray();
+			JArray ids = new JArray();
+			JArray objects = new JArray();
 			AdeSelectionManager selection = AdeSelectionManager.Instance;
+			ArcChart chart = ArcGameplayManager.Instance != null ? ArcGameplayManager.Instance.Chart : null;
 			if (selection != null)
 			{
 				for (int i = 0; i < selection.SelectedNotes.Count; i++)
 				{
-					notes.Add(NoteJson(selection.SelectedNotes[i]));
+					ArcNote note = selection.SelectedNotes[i];
+					if (!AffObjectCodec.IsAlive(note, chart)) continue;
+					long objectId = objectIds.EnsureId(note);
+					ids.Add(objectId);
+					objects.Add(AffObjectCodec.ToJson(note, chart, objectIds));
 				}
 			}
 
 			AdeProjectManager project = AdeProjectManager.Instance;
 			return new JObject
 			{
+				["ChartId"] = chartId,
 				["Revision"] = revision,
 				["AffPath"] = CurrentAffPath(),
 				["Difficulty"] = project != null ? project.CurrentDifficulty : -1,
-				["Notes"] = notes
+				["Ids"] = ids,
+				["Objects"] = objects
 			};
+		}
+
+		private JObject GetObjects(JObject parameters)
+		{
+			RequireChartId(parameters);
+			RequireChart();
+
+			JArray requested = parameters["Ids"] as JArray ?? new JArray();
+			JArray objects = new JArray();
+			JArray missing = new JArray();
+			ArcChart chart = ArcGameplayManager.Instance.Chart;
+
+			foreach (JToken token in requested)
+			{
+				long id = (long)token;
+				object value;
+				if (!objectIds.TryGetObject(id, out value) || !AffObjectCodec.IsAlive(value, chart))
+				{
+					missing.Add(id);
+					continue;
+				}
+
+				objects.Add(AffObjectCodec.ToJson(value, chart, objectIds));
+			}
+
+			return new JObject
+			{
+				["ChartId"] = chartId,
+				["Revision"] = revision,
+				["Objects"] = objects,
+				["MissingIds"] = missing
+			};
+		}
+
+		private JObject QueryObjects(JObject parameters)
+		{
+			RequireChartId(parameters);
+			RequireChart();
+
+			ArcChart chart = ArcGameplayManager.Instance.Chart;
+			List<string> kinds = null;
+			JArray kindArray = parameters["Kinds"] as JArray;
+			if (kindArray != null && kindArray.Count > 0)
+			{
+				kinds = kindArray.Select(v => ((string)v ?? "").ToLowerInvariant()).ToList();
+			}
+
+			int? timingFrom = parameters["TimingFrom"] != null ? (int?)parameters["TimingFrom"] : null;
+			int? timingTo = parameters["TimingTo"] != null ? (int?)parameters["TimingTo"] : null;
+			long? parentId = parameters["ParentId"] != null ? (long?)parameters["ParentId"] : null;
+			long? timingGroupId = parameters["TimingGroupId"] != null ? (long?)parameters["TimingGroupId"] : null;
+			int limit = parameters["Limit"] != null ? (int)parameters["Limit"] : 2000;
+			limit = Math.Max(1, Math.Min(limit, 10000));
+
+			JObject after = parameters["After"] as JObject;
+			int afterTiming = after != null ? (int)after["Timing"] : int.MinValue;
+			int afterRank = after != null ? (int)after["KindRank"] : int.MinValue;
+			long afterId = after != null ? (long)after["Id"] : long.MinValue;
+			bool hasAfter = after != null;
+
+			List<QueryEntry> entries = new List<QueryEntry>();
+			foreach (object value in AffObjectCodec.AllObjects(chart))
+			{
+				if (!AffObjectCodec.IsAlive(value, chart)) continue;
+				string kind = AffObjectCodec.KindOf(value);
+				if (kinds != null && !kinds.Contains(kind)) continue;
+
+				int? timing = AffObjectCodec.TimingOf(value);
+				if (timingFrom.HasValue || timingTo.HasValue)
+				{
+					if (!timing.HasValue) continue;
+					if (timingFrom.HasValue && timing.Value < timingFrom.Value) continue;
+					if (timingTo.HasValue && timing.Value > timingTo.Value) continue;
+				}
+
+				long? objectParentId = AffObjectCodec.ParentIdOf(value, objectIds);
+				if (parentId.HasValue && objectParentId != parentId) continue;
+
+				long? objectGroupId = AffObjectCodec.TimingGroupIdOf(value, chart, objectIds);
+				if (timingGroupId.HasValue && objectGroupId != timingGroupId) continue;
+
+				entries.Add(new QueryEntry
+				{
+					Value = value,
+					Timing = timing ?? int.MinValue,
+					Rank = AffObjectCodec.SortRank(value),
+					Id = objectIds.EnsureId(value)
+				});
+			}
+
+			entries.Sort((a, b) =>
+			{
+				int result = a.Timing.CompareTo(b.Timing);
+				if (result != 0) return result;
+				result = a.Rank.CompareTo(b.Rank);
+				return result != 0 ? result : a.Id.CompareTo(b.Id);
+			});
+
+			if (hasAfter)
+			{
+				entries = entries.Where(e =>
+					e.Timing > afterTiming ||
+					(e.Timing == afterTiming && e.Rank > afterRank) ||
+					(e.Timing == afterTiming && e.Rank == afterRank && e.Id > afterId)).ToList();
+			}
+
+			bool hasMore = entries.Count > limit;
+			List<QueryEntry> page = entries.Take(limit).ToList();
+			JArray objects = new JArray();
+			foreach (QueryEntry entry in page)
+			{
+				objects.Add(AffObjectCodec.ToJson(entry.Value, chart, objectIds));
+			}
+
+			JObject result = new JObject
+			{
+				["ChartId"] = chartId,
+				["Revision"] = revision,
+				["Objects"] = objects
+			};
+			if (hasMore && page.Count > 0)
+			{
+				QueryEntry last = page[page.Count - 1];
+				result["Next"] = new JObject
+				{
+					["Timing"] = last.Timing,
+					["KindRank"] = last.Rank,
+					["Id"] = last.Id
+				};
+			}
+
+			return result;
+		}
+
+		private sealed class QueryEntry
+		{
+			public object Value;
+			public int Timing;
+			public int Rank;
+			public long Id;
+		}
+
+		private JObject Beatlines(JObject parameters)
+		{
+			RequireChartId(parameters);
+			RequireChart();
+
+			AdeGridManager grid = AdeGridManager.Instance;
+			AdeTimingEditor timingEditor = AdeTimingEditor.Instance;
+			ArcTimingManager timingManager = ArcTimingManager.Instance;
+			ArcChart chart = ArcGameplayManager.Instance.Chart;
+			if (grid == null || timingManager == null)
+			{
+				throw new Exception("A+ 网格或 timing 管理器尚未就绪");
+			}
+
+			bool useCurrent = parameters.Value<bool?>("Current") ?? false;
+			ArcTimingGroup group = null;
+			if (useCurrent)
+			{
+				group = timingEditor != null ? timingEditor.currentTimingGroup : null;
+			}
+			else
+			{
+				JToken groupToken = parameters["TimingGroupId"];
+				if (groupToken != null && groupToken.Type != JTokenType.Null)
+				{
+					long groupId = (long)groupToken;
+					object value;
+					if (!objectIds.TryGetObject(groupId, out value) || !AffObjectCodec.IsAlive(value, chart))
+					{
+						throw new Exception("unknown TimingGroupId: " + groupId);
+					}
+					group = value as ArcTimingGroup;
+					if (group == null) throw new Exception("TimingGroupId is not a TimingGroup");
+				}
+			}
+
+			int chartLength = ArcGameplayManager.Instance.Length;
+			float density = grid.BeatlineDensity;
+			List<BeatlineProperty> markers = CalculateBeatlineMarkers(
+				timingManager.GetTiming(group), chartLength, density);
+
+			JArray resultMarkers = new JArray();
+			foreach (BeatlineProperty marker in markers)
+			{
+				resultMarkers.Add(new JObject
+				{
+					["Timing"] = marker.Timing,
+					["Importance"] = marker.Importance
+				});
+			}
+
+			return new JObject
+			{
+				["ChartId"] = chartId,
+				["Revision"] = revision,
+				["TimingGroupId"] = group != null ? objectIds.EnsureId(group) : (long?)null,
+				["Density"] = density,
+				["ChartLength"] = chartLength,
+				["Markers"] = resultMarkers
+			};
+		}
+
+		/// <summary>
+		/// 与 <c>AdeGridManager.CalculateBeatlineTimes</c> 保持相同的边界与取整规则。
+		/// </summary>
+		private static List<BeatlineProperty> CalculateBeatlineMarkers(
+			List<ArcTiming> timings,
+			int chartLength,
+			float density)
+		{
+			List<BeatlineProperty> result = new List<BeatlineProperty>();
+			if (density <= 0f) density = 4f;
+
+			for (int i = 0; i < timings.Count; ++i)
+			{
+				int nextTiming = i + 1 >= timings.Count ? chartLength : timings[i + 1].Timing;
+				float segment = timings[i].Bpm == 0
+					? (nextTiming - timings[i].Timing)
+					: (60000 / Mathf.Abs(timings[i].Bpm) / density);
+				if (segment < 1 || float.IsNaN(segment))
+				{
+					segment = Math.Max(nextTiming - timings[i].Timing, 1);
+				}
+
+				int primaryCount = 0;
+				while (true)
+				{
+					float j = timings[i].Timing + primaryCount * segment;
+					if (j + 1 >= nextTiming) break;
+					int importance = CalculateBeatlineImportance(primaryCount, density);
+					primaryCount++;
+					if (result.Count > 0)
+					{
+						BeatlineProperty last = result[result.Count - 1];
+						if (last.Timing == j)
+						{
+							last.Importance = Mathf.Min(last.Importance, importance);
+							continue;
+						}
+					}
+
+					result.Add(new BeatlineProperty
+					{
+						Timing = Mathf.RoundToInt(j),
+						Importance = importance
+					});
+				}
+			}
+
+			if (timings.Count > 0)
+			{
+				ArcTiming firstTiming = timings[0];
+				int primaryCount = 1;
+				float segment = firstTiming.Bpm == 0
+					? firstTiming.Timing
+					: (60000 / Mathf.Abs(firstTiming.Bpm) / density);
+				if (segment < 1 || float.IsNaN(segment))
+				{
+					segment = Math.Max(firstTiming.Timing, 1);
+				}
+
+				while (true)
+				{
+					float j = firstTiming.Timing - primaryCount * segment;
+					if (j < 0) break;
+					int importance = CalculateBeatlineImportance(primaryCount, density);
+					primaryCount++;
+					if (result.Count > 0)
+					{
+						BeatlineProperty first = result[0];
+						if (first.Timing == j)
+						{
+							first.Importance = Mathf.Min(first.Importance, importance);
+							result[0] = first;
+							continue;
+						}
+					}
+
+					result.Insert(0, new BeatlineProperty
+					{
+						Timing = Mathf.RoundToInt(j),
+						Importance = importance
+					});
+				}
+			}
+
+			return result;
+		}
+
+		private static int CalculateBeatlineImportance(int primaryCount, float density)
+		{
+			if (Mathf.Approximately(primaryCount % density, 0)) return 0;
+			if (Mathf.Approximately(primaryCount % (density / 2), 0)) return 1;
+			if (Mathf.Approximately(primaryCount % (density / 4), 0)) return 2;
+			if (Mathf.Approximately(primaryCount % (density / 6), 0)) return 3;
+			if (Mathf.Approximately(primaryCount % (density / 8), 0)) return 4;
+			return 5;
+		}
+
+		private JObject SetSelection(JObject parameters)
+		{
+			RequireChartId(parameters);
+			RequireChart();
+
+			AdeSelectionManager selection = AdeSelectionManager.Instance;
+			ArcChart chart = ArcGameplayManager.Instance.Chart;
+			if (selection == null) throw new Exception("A+ 选择管理器尚未就绪");
+
+			JArray requested = parameters["Ids"] as JArray ?? new JArray();
+			List<ArcNote> notes = new List<ArcNote>();
+			foreach (JToken token in requested)
+			{
+				long id = (long)token;
+				object value;
+				if (!objectIds.TryGetObject(id, out value) || !AffObjectCodec.IsAlive(value, chart))
+				{
+					continue;
+				}
+
+				ArcNote note = value as ArcNote;
+				if (note != null) notes.Add(note);
+			}
+
+			selection.DeselectAllNotes();
+			foreach (ArcNote note in notes) selection.SelectNote(note);
+
+			return new JObject
+			{
+				["ChartId"] = chartId,
+				["Revision"] = revision,
+				["SelectionIds"] = SelectionIds()
+			};
+		}
+
+		private void RequireChartId(JObject parameters)
+		{
+			string requested = (string)parameters["ChartId"];
+			if (!string.IsNullOrEmpty(requested) && requested != chartId)
+			{
+				throw new Exception("chart_changed: expected " + chartId);
+			}
+		}
+
+		private JObject EditTransaction(JObject parameters)
+		{
+			RequireChart();
+			RequireChartId(parameters);
+			EnsureCommandCallbacks();
+
+			string transactionId = (string)parameters["TransactionId"];
+			if (!string.IsNullOrEmpty(transactionId) &&
+				transactionId == lastTransactionId &&
+				lastTransactionResult != null)
+			{
+				return (JObject)lastTransactionResult.DeepClone();
+			}
+
+			long baseRevision = parameters["BaseRevision"] != null ? (long)parameters["BaseRevision"] : -1;
+			if (baseRevision != revision)
+			{
+				throw new Exception("stale_revision: current revision is " + revision);
+			}
+
+			if (AdeOperationManager.Instance != null && AdeOperationManager.Instance.HasOngoingOperation)
+			{
+				throw new Exception("operation_busy: cancel the active A+ operation first");
+			}
+
+			AffTransactionPlan plan = AffTransactionPlanner.Plan(
+				ArcGameplayManager.Instance.Chart,
+				objectIds,
+				parameters["Operations"] as JArray,
+				parameters["Selection"] as JObject);
+
+			AdeCommandManager.Instance.Add(plan.Command);
+
+			JArray created = new JArray();
+			foreach (KeyValuePair<string, object> pair in plan.CreatedByRef)
+			{
+				created.Add(new JObject
+				{
+					["ClientRef"] = pair.Key,
+					["Id"] = objectIds.EnsureId(pair.Value)
+				});
+			}
+
+			JArray upserted = new JArray();
+			ArcChart chart = ArcGameplayManager.Instance.Chart;
+			foreach (long objectId in plan.UpsertedIds.Distinct())
+			{
+				object value;
+				if (!objectIds.TryGetObject(objectId, out value) || !AffObjectCodec.IsAlive(value, chart)) continue;
+				upserted.Add(AffObjectCodec.ToJson(value, chart, objectIds));
+			}
+
+			JObject result = new JObject
+			{
+				["ChartId"] = chartId,
+				["Revision"] = revision,
+				["Created"] = created,
+				["Upserted"] = upserted,
+				["DeletedIds"] = new JArray(plan.DeletedIds.Distinct()),
+				["SelectionIds"] = SelectionIds()
+			};
+
+			if (!string.IsNullOrEmpty(transactionId))
+			{
+				lastTransactionId = transactionId;
+				lastTransactionResult = (JObject)result.DeepClone();
+			}
+
+			return result;
+		}
+
+		private JArray SelectionIds()
+		{
+			JArray ids = new JArray();
+			AdeSelectionManager selection = AdeSelectionManager.Instance;
+			if (selection == null) return ids;
+
+			foreach (ArcNote note in selection.SelectedNotes)
+			{
+				ids.Add(objectIds.EnsureId(note));
+			}
+
+			return ids;
 		}
 
 		private static JObject NoteJson(ArcNote note)
@@ -403,6 +939,11 @@ namespace AFFinOne.AoBridge
 			return json;
 		}
 
+		private static double Round6(float value)
+		{
+			return Math.Round((double)value, 6, MidpointRounding.AwayFromZero);
+		}
+
 		/// <summary>
 		/// Arcade-plus 在加载时按文件顺序 append 到 chart.Arcs，所以"arc 在列表中的下标"
 		/// 就是"文件里第几条 arc 语句"，不需要改动游戏源码。
@@ -423,190 +964,6 @@ namespace AFFinOne.AoBridge
 		{
 			ArcChart chart = ArcGameplayManager.Instance != null ? ArcGameplayManager.Instance.Chart : null;
 			return chart != null ? chart.Holds.IndexOf(hold) : -1;
-		}
-
-		/// <summary>应用一组显式坐标：AO 负责计算，插件只负责校验并提交。</summary>
-		private JObject EditSetArcs(JObject parameters)
-		{
-			RequireChart();
-
-			if (AdeOperationManager.Instance != null && AdeOperationManager.Instance.HasOngoingOperation)
-			{
-				throw new Exception("A+ 正在执行交互操作，请先在 A+ 中按 Esc 取消");
-			}
-
-			JArray items = parameters["Arcs"] as JArray;
-			if (items == null || items.Count == 0) throw new Exception("Arcs 不能为空");
-
-			ArcChart chart = ArcGameplayManager.Instance.Chart;
-			var targets = new List<ArcArc>(items.Count);
-			var nextValues = new List<ArcArc>(items.Count);
-
-			// 先全部校验再提交，避免只改了一半
-			foreach (JToken token in items)
-			{
-				int ordinal = token.Value<int>("Ordinal");
-				int timing = token.Value<int>("Timing");
-				int endTiming = token.Value<int>("EndTiming");
-
-				if (ordinal < 0 || ordinal >= chart.Arcs.Count)
-				{
-					throw new Exception("arc #" + ordinal + " 不存在");
-				}
-
-				ArcArc arc = chart.Arcs[ordinal];
-				if (arc.Timing != timing || arc.EndTiming != endTiming)
-				{
-					throw new Exception("arc #" + ordinal + " 的时间与请求不一致，请重新同步");
-				}
-
-				ArcArc next = (ArcArc)arc.Clone();
-				next.XStart = (float)token.Value<double>("XStart");
-				next.YStart = (float)token.Value<double>("YStart");
-				next.XEnd = (float)token.Value<double>("XEnd");
-				next.YEnd = (float)token.Value<double>("YEnd");
-
-				targets.Add(arc);
-				nextValues.Add(next);
-			}
-
-			EnsureCommandCallbacks();
-			var commands = new List<ICommand>(targets.Count);
-			for (int i = 0; i < targets.Count; i++)
-			{
-				commands.Add(new EditArcEventCommand(targets[i], nextValues[i]));
-			}
-
-			// 一条 BatchCommand = 一次撤销
-			AdeCommandManager.Instance.Add(new BatchCommand(commands.ToArray(), "AO: 变换"));
-
-			return new JObject
-			{
-				["Applied"] = targets.Count,
-				["Skipped"] = 0,
-				["Arcs"] = ArcArray(targets)
-			};
-		}
-
-		private static IEnumerable<ArcArc> AllArcs()
-		{
-			ArcChart chart = ArcGameplayManager.Instance != null ? ArcGameplayManager.Instance.Chart : null;
-			if (chart == null) return Enumerable.Empty<ArcArc>();
-			return chart.Arcs;
-		}
-
-		private static JArray ArcArray(IEnumerable<ArcArc> arcs)
-		{
-			ArcChart chart = ArcGameplayManager.Instance != null ? ArcGameplayManager.Instance.Chart : null;
-			JArray array = new JArray();
-
-			foreach (ArcArc arc in arcs)
-			{
-				array.Add(new JObject
-				{
-					["Ordinal"] = chart != null ? chart.Arcs.IndexOf(arc) : -1,
-					["Timing"] = arc.Timing,
-					["EndTiming"] = arc.EndTiming,
-					["XStart"] = Round6(arc.XStart),
-					["YStart"] = Round6(arc.YStart),
-					["XEnd"] = Round6(arc.XEnd),
-					["YEnd"] = Round6(arc.YEnd)
-				});
-			}
-
-			return array;
-		}
-
-		private static double Round6(float value)
-		{
-			return Math.Round((double)value, 6, MidpointRounding.AwayFromZero);
-		}
-
-		// ------------------------------------------------------------ 变更推送
-
-		private void PollChart()
-		{
-			ArcChart chart = ArcGameplayManager.Instance != null ? ArcGameplayManager.Instance.Chart : null;
-
-			if (chart == null)
-			{
-				if (lastRevision != -1)
-				{
-					lastRevision = -1;
-					baseline.Clear();
-					Broadcast("chart.reloaded", new JObject
-					{
-						["Revision"] = revision,
-						["AffPath"] = CurrentAffPath(),
-						["Difficulty"] = AdeProjectManager.Instance != null ? AdeProjectManager.Instance.CurrentDifficulty : -1
-					});
-				}
-
-				return;
-			}
-
-			if (revision != lastRevision)
-			{
-				lastRevision = revision;
-				baseline = SnapshotArcs(chart);
-				Broadcast("chart.reloaded", new JObject
-				{
-					["Revision"] = revision,
-					["AffPath"] = CurrentAffPath(),
-					["Difficulty"] = AdeProjectManager.Instance != null ? AdeProjectManager.Instance.CurrentDifficulty : -1
-				});
-				return;
-			}
-
-			Dictionary<ArcArc, Vector2> current = SnapshotArcs(chart);
-			JArray changed = null;
-
-			foreach (KeyValuePair<ArcArc, Vector2> pair in current)
-			{
-				Vector2 old;
-				bool existed = baseline.TryGetValue(pair.Key, out old);
-				if (existed &&
-				    Mathf.Approximately(old.x, pair.Value.x) &&
-				    Mathf.Approximately(old.y, pair.Value.y))
-				{
-					continue;
-				}
-
-				if (changed == null) changed = new JArray();
-				changed.Add(new JObject
-				{
-					["Ordinal"] = chart.Arcs.IndexOf(pair.Key),
-					["Timing"] = pair.Key.Timing,
-					["EndTiming"] = pair.Key.EndTiming,
-					["XStart"] = Round6(pair.Value.x),
-					["XEnd"] = Round6(pair.Value.y)
-				});
-			}
-
-			if (changed == null)
-			{
-				baseline = current;
-				return;
-			}
-
-			baseline = current;
-			Broadcast("chart.changed", new JObject
-			{
-				["Revision"] = revision,
-				["Arcs"] = changed
-			});
-		}
-
-		private static Dictionary<ArcArc, Vector2> SnapshotArcs(ArcChart chart)
-		{
-			Dictionary<ArcArc, Vector2> map = new Dictionary<ArcArc, Vector2>(chart.Arcs.Count);
-			for (int i = 0; i < chart.Arcs.Count; i++)
-			{
-				ArcArc arc = chart.Arcs[i];
-				map[arc] = new Vector2(arc.XStart, arc.XEnd);
-			}
-
-			return map;
 		}
 
 		private void Broadcast(string name, JObject data)

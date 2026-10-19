@@ -3,13 +3,9 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Ao.Aff", "src\Ao.Aff\Ao.Aff.csproj", "{A1111111-1111-4111-8111-111111111111}"
-EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Ao.Bridge", "src\Ao.Bridge\Ao.Bridge.csproj", "{B2222222-2222-4222-8222-222222222222}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "AFF in One.App", "src\Ao.App\AFF in One.App.csproj", "{C3333333-3333-4333-8333-333333333333}"
-EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Ao.Aff.SelfTest", "tests\Ao.Aff.SelfTest\Ao.Aff.SelfTest.csproj", "{D4444444-4444-4444-8444-444444444444}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Ao.Bridge.SelfTest", "tests\Ao.Bridge.SelfTest\Ao.Bridge.SelfTest.csproj", "{E5555555-5555-4555-8555-555555555555}"
 EndProject
@@ -33,18 +29,6 @@ Global
 		Release|x86 = Release|x86
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
-		{A1111111-1111-4111-8111-111111111111}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{A1111111-1111-4111-8111-111111111111}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{A1111111-1111-4111-8111-111111111111}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{A1111111-1111-4111-8111-111111111111}.Debug|x64.Build.0 = Debug|Any CPU
-		{A1111111-1111-4111-8111-111111111111}.Debug|x86.ActiveCfg = Debug|Any CPU
-		{A1111111-1111-4111-8111-111111111111}.Debug|x86.Build.0 = Debug|Any CPU
-		{A1111111-1111-4111-8111-111111111111}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{A1111111-1111-4111-8111-111111111111}.Release|Any CPU.Build.0 = Release|Any CPU
-		{A1111111-1111-4111-8111-111111111111}.Release|x64.ActiveCfg = Release|Any CPU
-		{A1111111-1111-4111-8111-111111111111}.Release|x64.Build.0 = Release|Any CPU
-		{A1111111-1111-4111-8111-111111111111}.Release|x86.ActiveCfg = Release|Any CPU
-		{A1111111-1111-4111-8111-111111111111}.Release|x86.Build.0 = Release|Any CPU
 		{B2222222-2222-4222-8222-222222222222}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{B2222222-2222-4222-8222-222222222222}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{B2222222-2222-4222-8222-222222222222}.Debug|x64.ActiveCfg = Debug|Any CPU
@@ -69,18 +53,6 @@ Global
 		{C3333333-3333-4333-8333-333333333333}.Release|x64.Build.0 = Release|Any CPU
 		{C3333333-3333-4333-8333-333333333333}.Release|x86.ActiveCfg = Release|Any CPU
 		{C3333333-3333-4333-8333-333333333333}.Release|x86.Build.0 = Release|Any CPU
-		{D4444444-4444-4444-8444-444444444444}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{D4444444-4444-4444-8444-444444444444}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{D4444444-4444-4444-8444-444444444444}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{D4444444-4444-4444-8444-444444444444}.Debug|x64.Build.0 = Debug|Any CPU
-		{D4444444-4444-4444-8444-444444444444}.Debug|x86.ActiveCfg = Debug|Any CPU
-		{D4444444-4444-4444-8444-444444444444}.Debug|x86.Build.0 = Debug|Any CPU
-		{D4444444-4444-4444-8444-444444444444}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{D4444444-4444-4444-8444-444444444444}.Release|Any CPU.Build.0 = Release|Any CPU
-		{D4444444-4444-4444-8444-444444444444}.Release|x64.ActiveCfg = Release|Any CPU
-		{D4444444-4444-4444-8444-444444444444}.Release|x64.Build.0 = Release|Any CPU
-		{D4444444-4444-4444-8444-444444444444}.Release|x86.ActiveCfg = Release|Any CPU
-		{D4444444-4444-4444-8444-444444444444}.Release|x86.Build.0 = Release|Any CPU
 		{E5555555-5555-4555-8555-555555555555}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{E5555555-5555-4555-8555-555555555555}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{E5555555-5555-4555-8555-555555555555}.Debug|x64.ActiveCfg = Debug|Any CPU

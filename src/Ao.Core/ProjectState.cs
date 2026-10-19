@@ -4,8 +4,8 @@ namespace Ao.Core;
 /// <param name="Folder">工程文件夹；未打开工程时为 <c>null</c>。</param>
 /// <param name="Difficulty">当前难度 0–4；未知为 -1。</param>
 /// <param name="AffPath">当前 aff 完整路径。</param>
-/// <param name="Revision">谱面载入版本号。</param>
-public sealed record ProjectState(string? Folder, int Difficulty, string? AffPath, int Revision)
+/// <param name="Revision">谱面修改版本号。</param>
+public sealed record ProjectState(string? Folder, int Difficulty, string? AffPath, long Revision)
 {
     /// <summary>空状态，表示尚未连接或 A+ 未打开工程。</summary>
     public static readonly ProjectState Empty = new(null, -1, null, -1);

@@ -1,0 +1,479 @@
+using Ao.Bridge.V5;
+using Ao.Core.Session;
+using Ao.Core.Transforms;
+
+namespace Ao.Core.Editing;
+
+/// <summary>
+/// “编辑”面板的业务入口。
+/// </summary>
+/// <remarks>
+/// 界面只负责收集参数；所有选取、几何计算和 A+ 事务都集中在这里。
+/// 所有操作都通过 A+ 的命令栈执行，因此可以整体撤销。
+/// </remarks>
+public sealed class EditService
+{
+    /// <summary>平移 X 参数键。</summary>
+    public const string TranslateXKey = "x";
+
+    /// <summary>平移 Y 参数键。</summary>
+    public const string TranslateYKey = "y";
+
+    /// <summary>时间缩放倍率参数键。</summary>
+    public const string ScaleFactorKey = "factor";
+
+    /// <summary>时间缩放中心参数键；负值表示使用选中 Arc 的最早起点。</summary>
+    public const string ScaleCenterKey = "center";
+
+    /// <summary>按时间切分的间隔参数键。</summary>
+    public const string IntervalKey = "interval";
+
+    /// <summary>按份数切分的份数参数键。</summary>
+    public const string PartsKey = "parts";
+
+    private readonly ArcadeSession _session;
+
+    /// <summary>创建编辑服务。</summary>
+    /// <param name="session">与 A+ 的会话。</param>
+    public EditService(ArcadeSession session)
+    {
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+    }
+
+    /// <summary>应用平移或时间缩放。</summary>
+    public async Task<EditOutcome> ApplyTransformAsync(
+        TransformEditKind kind,
+        IReadOnlyDictionary<string, double> parameters,
+        CancellationToken ct)
+    {
+        IReadOnlyList<AffObjectDto> selection = await _session.RefreshSelectionAsync(ct).ConfigureAwait(false);
+        List<ArcObjectData> arcs = selection
+            .Select(note => note.AsArc())
+            .Where(arc => arc != null)
+            .Select(arc => arc!)
+            .ToList();
+
+        if (arcs.Count == 0) return EditOutcome.Fail("当前选中里没有 Arc。");
+
+        if (kind == TransformEditKind.Translate)
+        {
+            double dx = parameters.TryGetValue(TranslateXKey, out double x) ? x : 0d;
+            double dy = parameters.TryGetValue(TranslateYKey, out double y) ? y : 0d;
+            var outputs = arcs.Select(arc => new ArcTransformOutput(
+                arc.Id,
+                arc.Timing,
+                arc.EndTiming,
+                arc.XStart + dx,
+                arc.YStart + dy,
+                arc.XEnd + dx,
+                arc.YEnd + dy)).ToList();
+
+            TransformOutcome result = await _session.ApplyArcValuesAsync(outputs, "平移", ct)
+                .ConfigureAwait(false);
+            return new EditOutcome(result.Success, result.Requested, result.Applied, 0, result.Error);
+        }
+
+        double factor = parameters.TryGetValue(ScaleFactorKey, out double value) ? value : 1d;
+        if (factor <= 0 || double.IsNaN(factor) || double.IsInfinity(factor))
+        {
+            return EditOutcome.Fail("缩放倍率必须大于 0。");
+        }
+
+        int defaultCenter = arcs.Min(arc => arc.Timing);
+        int center = parameters.TryGetValue(ScaleCenterKey, out double centerValue) && centerValue >= 0
+            ? (int)Math.Round(centerValue, MidpointRounding.AwayFromZero)
+            : defaultCenter;
+
+        var operations = new List<EditOperationDto>();
+        int applied = 0;
+        foreach (ArcObjectData arc in arcs)
+        {
+            int newTiming = ScaleTiming(arc.Timing, center, factor);
+            int newEndTiming = ScaleTiming(arc.EndTiming, center, factor);
+            newTiming = Math.Max(0, newTiming);
+            newEndTiming = Math.Max(newTiming + 1, newEndTiming);
+
+            operations.Add(EditOperationDto.Update(
+                arc.Id,
+                "arc",
+                new { Timing = newTiming, EndTiming = newEndTiming }));
+
+            QueryObjectsResult children = await _session.QueryObjectsAsync(new QueryObjectsRequest
+            {
+                ParentId = arc.Id,
+                Kinds = new List<string> { "arctap" },
+                Limit = 10000
+            }, ct).ConfigureAwait(false);
+
+            foreach (AffObjectDto arctap in children.Objects)
+            {
+                if (arctap.Timing is not int timing) continue;
+                int newTimingForTap = Math.Clamp(ScaleTiming(timing, center, factor), newTiming, newEndTiming);
+                operations.Add(EditOperationDto.Update(
+                    arctap.Id,
+                    "arctap",
+                    new { Timing = newTimingForTap }));
+            }
+
+            applied++;
+        }
+
+        await _session.ApplyTransactionAsync(new EditTransactionRequest
+        {
+            TransactionId = Guid.NewGuid().ToString("N"),
+            Selection = new SelectionPolicyDto { Mode = "preserve" },
+            Operations = operations
+        }, ct).ConfigureAwait(false);
+
+        return new EditOutcome(true, arcs.Count, applied, 0, null);
+    }
+
+    /// <summary>按节拍细分、固定间隔或份数切分选中的 Arc。</summary>
+    public async Task<EditOutcome> ApplySplitAsync(
+        SplitEditKind kind,
+        IReadOnlyDictionary<string, double> parameters,
+        CancellationToken ct)
+    {
+        IReadOnlyList<AffObjectDto> selection = await _session.RefreshSelectionAsync(ct).ConfigureAwait(false);
+        List<ArcObjectData> arcs = selection
+            .Select(note => note.AsArc())
+            .Where(arc => arc != null)
+            .Select(arc => arc!)
+            .ToList();
+
+        if (arcs.Count == 0) return EditOutcome.Fail("当前选中里没有可切分的 Arc。");
+
+        int interval = parameters.TryGetValue(IntervalKey, out double intervalValue)
+            ? (int)Math.Round(intervalValue, MidpointRounding.AwayFromZero)
+            : 1;
+        int parts = parameters.TryGetValue(PartsKey, out double partsValue)
+            ? (int)Math.Round(partsValue, MidpointRounding.AwayFromZero)
+            : 2;
+        if (kind == SplitEditKind.ByInterval && interval < 1) return EditOutcome.Fail("ms 数必须大于 0。");
+        if (kind == SplitEditKind.ByParts && parts < 2) return EditOutcome.Fail("份数必须大于 1。");
+
+        BeatlineResult? currentBeatlines = null;
+        if (kind == SplitEditKind.BeatSubdivision)
+        {
+            currentBeatlines = await _session.GetBeatlinesAsync(null, true, ct).ConfigureAwait(false);
+        }
+
+        var operations = new List<EditOperationDto>();
+        int applied = 0;
+        int created = 0;
+
+        foreach (ArcObjectData arc in arcs)
+        {
+            IReadOnlyList<int> cutTimings;
+            if (kind == SplitEditKind.BeatSubdivision)
+            {
+                cutTimings = currentBeatlines!.Markers.Select(marker => marker.Timing).ToList();
+            }
+            else if (kind == SplitEditKind.ByInterval)
+            {
+                var cuts = new List<int>();
+                for (long timing = arc.Timing + interval; timing < arc.EndTiming; timing += interval)
+                {
+                    cuts.Add((int)timing);
+                }
+                cutTimings = cuts;
+            }
+            else
+            {
+                var cuts = new List<int>(parts - 1);
+                int duration = arc.EndTiming - arc.Timing;
+                if (parts > duration)
+                {
+                    return EditOutcome.Fail($"Arc #{arc.Id} 只有 {duration} ms，无法拆成 {parts} 段。");
+                }
+                for (int i = 1; i < parts; i++)
+                {
+                    cuts.Add(arc.Timing + (int)Math.Round(
+                        (double)duration * i / parts,
+                        MidpointRounding.AwayFromZero));
+                }
+                cutTimings = cuts;
+            }
+
+            IReadOnlyList<ArcSplitSegment> segments = ArcGeometry.SplitAt(arc, cutTimings);
+            if (segments.Count <= 1) continue;
+
+            AffObjectDto source = selection.First(note => note.Id == arc.Id);
+            QueryObjectsResult children = await _session.QueryObjectsAsync(new QueryObjectsRequest
+            {
+                ParentId = arc.Id,
+                Kinds = new List<string> { "arctap" },
+                Limit = 10000
+            }, ct).ConfigureAwait(false);
+
+            var segmentRefs = new List<string>(segments.Count);
+            for (int i = 0; i < segments.Count; i++)
+            {
+                ArcSplitSegment segment = segments[i];
+                string reference = $"arc-{arc.Id}-{i}";
+                segmentRefs.Add(reference);
+                operations.Add(EditOperationDto.Create(
+                    reference,
+                    "arc",
+                    segment.Timing,
+                    segment.EndTiming,
+                    new
+                    {
+                        segment.XStart,
+                        segment.YStart,
+                        segment.XEnd,
+                        segment.YEnd,
+                        CurveType = "s",
+                        arc.Color,
+                        Effect = i == 0 ? arc.Effect : "none",
+                        arc.LineType,
+                        arc.Smoothness
+                    },
+                    timingGroupId: source.TimingGroupId));
+                created++;
+            }
+
+            foreach (AffObjectDto arctap in children.Objects)
+            {
+                if (arctap.Timing is not int timing)
+                {
+                    throw new InvalidOperationException($"ArcTap #{arctap.Id} 没有时间。");
+                }
+
+                int index = FindSegment(segments, timing);
+                if (index < 0)
+                {
+                    throw new InvalidOperationException($"ArcTap #{arctap.Id} 不在 Arc #{arc.Id} 的时间范围内。");
+                }
+
+                operations.Add(EditOperationDto.Create(
+                    $"arctap-{arctap.Id}",
+                    "arctap",
+                    timing,
+                    null,
+                    new { },
+                    parentRef: segmentRefs[index]));
+            }
+
+            operations.Add(EditOperationDto.Delete(arc.Id, cascade: true));
+            applied++;
+        }
+
+        if (applied == 0) return EditOutcome.Fail("没有可用的切分点。");
+
+        await _session.ApplyTransactionAsync(new EditTransactionRequest
+        {
+            TransactionId = Guid.NewGuid().ToString("N"),
+            Selection = new SelectionPolicyDto { Mode = "selectCreatedArcs" },
+            Operations = operations
+        }, ct).ConfigureAwait(false);
+
+        return new EditOutcome(true, arcs.Count, applied, created, null);
+    }
+
+    /// <summary>把选中 Arc 的端点停靠到基准组。</summary>
+    public async Task<EditOutcome> ApplyDockAsync(DockRequest request, CancellationToken ct)
+    {
+        IReadOnlyList<AffObjectDto> selection = await _session.RefreshSelectionAsync(ct).ConfigureAwait(false);
+        List<ArcObjectData> arcs = selection
+            .Select(note => note.AsArc())
+            .Where(arc => arc != null)
+            .Select(arc => arc!)
+            .ToList();
+        if (arcs.Count == 0) return EditOutcome.Fail("当前选中里没有可停靠的 Arc。");
+
+        if (request.References.Count == 0) return EditOutcome.Fail("请先添加基准物件。");
+        if (request.Kind == DockEditKind.Dual && request.References.Count < 2)
+        {
+            return EditOutcome.Fail("双基准需要两组基准物件。");
+        }
+
+        var groups = new List<IReadOnlyList<ArcObjectData>>(request.References.Count);
+        foreach (DockReferenceGroup reference in request.References)
+        {
+            IReadOnlyList<ArcObjectData> refreshed = await RefreshReferenceAsync(reference, ct)
+                .ConfigureAwait(false);
+            groups.Add(refreshed);
+        }
+
+        var outputs = new List<ArcTransformOutput>(arcs.Count);
+        if (request.Kind == DockEditKind.Single)
+        {
+            if (request.Endpoints == ArcEndpoint.None)
+            {
+                return EditOutcome.Fail("请至少选择一个 Arc 端点。");
+            }
+
+            IReadOnlyList<ArcObjectData> reference = groups[0];
+            foreach (ArcObjectData arc in arcs)
+            {
+                ArcPoint start = SampleReferencePath(reference, arc.Timing);
+                ArcPoint end = SampleReferencePath(reference, arc.EndTiming);
+                bool dockStart = (request.Endpoints & ArcEndpoint.Start) != 0;
+                bool dockEnd = (request.Endpoints & ArcEndpoint.End) != 0;
+                outputs.Add(new ArcTransformOutput(
+                    arc.Id,
+                    arc.Timing,
+                    arc.EndTiming,
+                    dockStart ? start.X : arc.XStart,
+                    dockStart ? start.Y : arc.YStart,
+                    dockEnd ? end.X : arc.XEnd,
+                    dockEnd ? end.Y : arc.YEnd));
+            }
+        }
+        else
+        {
+            IReadOnlyList<ArcObjectData> first = groups[0];
+            IReadOnlyList<ArcObjectData> second = groups[1];
+            List<ArcObjectData> ordered = arcs.OrderBy(arc => arc.Timing).ThenBy(arc => arc.Id).ToList();
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                ArcObjectData arc = ordered[i];
+                bool swap = request.CycleMode == DockCycleMode.PingPong && (i % 2 == 1);
+                IReadOnlyList<ArcObjectData> startReference = swap ? second : first;
+                IReadOnlyList<ArcObjectData> endReference = swap ? first : second;
+                ArcPoint start = SampleReferencePath(startReference, arc.Timing);
+                ArcPoint end = SampleReferencePath(endReference, arc.EndTiming);
+                outputs.Add(new ArcTransformOutput(
+                    arc.Id,
+                    arc.Timing,
+                    arc.EndTiming,
+                    start.X,
+                    start.Y,
+                    end.X,
+                    end.Y));
+            }
+        }
+
+        TransformOutcome result = await _session.ApplyArcValuesAsync(outputs, "停靠", ct)
+            .ConfigureAwait(false);
+        return new EditOutcome(result.Success, result.Requested, result.Applied, 0, result.Error);
+    }
+
+    /// <summary>从 A+ 当前选择新建一组基准物件。</summary>
+    public async Task<DockReferenceGroup> CreateReferenceGroupAsync(string name, CancellationToken ct)
+    {
+        IReadOnlyList<AffObjectDto> selection = await _session.RefreshSelectionAsync(ct).ConfigureAwait(false);
+        List<ArcObjectData> arcs = selection
+            .Select(note => note.AsArc())
+            .Where(arc => arc != null)
+            .Select(arc => arc!)
+            .GroupBy(arc => arc.Id)
+            .Select(group => group.First())
+            .OrderBy(arc => arc.Timing)
+            .ThenBy(arc => arc.Id)
+            .ToList();
+
+        if (arcs.Count == 0) throw new InvalidOperationException("当前选择里没有 Arc。");
+        string? error = ValidateReferenceGroup(arcs);
+        if (error != null) throw new InvalidOperationException(error);
+
+        return new DockReferenceGroup(
+            name,
+            arcs,
+            arcs.Select(arc => arc.Id).ToList());
+    }
+
+    /// <summary>请求 A+ 选中一组基准物件。</summary>
+    public Task<IReadOnlyList<long>> SelectReferenceAsync(DockReferenceGroup group, CancellationToken ct)
+        => _session.SelectObjectsAsync(group.ObjectIds, ct);
+
+    /// <summary>验证一组基准物件的时间与坐标连续性。</summary>
+    /// <param name="arcs">按时间排序的基准 Arc。</param>
+    /// <returns>错误说明；合法时返回 null。</returns>
+    public static string? ValidateReferenceGroup(IReadOnlyList<ArcObjectData> arcs)
+    {
+        if (arcs.Count == 0) return "基准组不能为空。";
+        for (int i = 1; i < arcs.Count; i++)
+        {
+            ArcObjectData previous = arcs[i - 1];
+            ArcObjectData current = arcs[i];
+            if (current.Timing < previous.EndTiming)
+            {
+                return $"基准组内 Arc #{previous.Id} 与 #{current.Id} 时间重叠。";
+            }
+
+            if (current.Timing == previous.EndTiming &&
+                (!NearlyEqual(previous.XEnd, current.XStart) ||
+                 !NearlyEqual(previous.YEnd, current.YStart)))
+            {
+                return $"基准组内 Arc #{previous.Id} 与 #{current.Id} 首尾相接但坐标不连续。";
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<IReadOnlyList<ArcObjectData>> RefreshReferenceAsync(
+        DockReferenceGroup group,
+        CancellationToken ct)
+    {
+        GetObjectsResult result = await _session.GetObjectsAsync(group.ObjectIds, ct).ConfigureAwait(false);
+        if (result.MissingIds.Count > 0)
+        {
+            throw new InvalidOperationException($"基准组“{group.Name}”中有物件已被删除。");
+        }
+
+        List<ArcObjectData> arcs = result.Objects
+            .Select(obj => obj.AsArc())
+            .Where(arc => arc != null)
+            .Select(arc => arc!)
+            .OrderBy(arc => arc.Timing)
+            .ThenBy(arc => arc.Id)
+            .ToList();
+        string? error = ValidateReferenceGroup(arcs);
+        if (error != null) throw new InvalidOperationException(error);
+        return arcs;
+    }
+
+    private static int ScaleTiming(int timing, int center, double factor)
+        => center + (int)Math.Round((timing - center) * factor, MidpointRounding.AwayFromZero);
+
+    private static int FindSegment(IReadOnlyList<ArcSplitSegment> segments, int timing)
+    {
+        for (int i = 0; i < segments.Count; i++)
+        {
+            ArcSplitSegment segment = segments[i];
+            if (timing >= segment.Timing &&
+                (timing < segment.EndTiming || (i == segments.Count - 1 && timing <= segment.EndTiming)))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static ArcPoint SampleReferencePath(IReadOnlyList<ArcObjectData> arcs, int timing)
+    {
+        if (arcs.Count == 0) throw new InvalidOperationException("基准组不能为空。");
+        if (timing <= arcs[0].Timing) return new ArcPoint(arcs[0].XStart, arcs[0].YStart);
+
+        for (int i = 0; i < arcs.Count; i++)
+        {
+            ArcObjectData arc = arcs[i];
+            if (timing >= arc.Timing && timing <= arc.EndTiming)
+            {
+                if (arc.EndTiming == arc.Timing) return new ArcPoint(arc.XStart, arc.YStart);
+                double t = (double)(timing - arc.Timing) / (arc.EndTiming - arc.Timing);
+                return new ArcPoint(
+                    ArcGeometry.X(arc.XStart, arc.XEnd, t, arc.CurveType),
+                    ArcGeometry.Y(arc.YStart, arc.YEnd, t, arc.CurveType));
+            }
+
+            if (i + 1 < arcs.Count && timing < arcs[i + 1].Timing)
+            {
+                ArcPoint previousEnd = new(arc.XEnd, arc.YEnd);
+                ArcPoint nextStart = new(arcs[i + 1].XStart, arcs[i + 1].YStart);
+                int previousDistance = timing - arc.EndTiming;
+                int nextDistance = arcs[i + 1].Timing - timing;
+                return previousDistance <= nextDistance ? previousEnd : nextStart;
+            }
+        }
+
+        ArcObjectData last = arcs[^1];
+        return new ArcPoint(last.XEnd, last.YEnd);
+    }
+
+    private static bool NearlyEqual(double a, double b) => Math.Abs(a - b) < 1e-6;
+}

@@ -1,0 +1,527 @@
+using System.Text.Json;
+
+namespace Ao.Bridge.V5;
+
+/// <summary>谱面级身份和元信息。</summary>
+public sealed class AffChartInfo
+{
+    /// <summary>本次谱面载入会话的 GUID；重新载入后变化。</summary>
+    public string ChartId { get; set; } = "";
+
+    /// <summary>当前修改版本。</summary>
+    public long Revision { get; set; }
+
+    /// <summary>当前 aff 路径。</summary>
+    public string? AffPath { get; set; }
+
+    /// <summary>当前难度编号。</summary>
+    public int Difficulty { get; set; } = -1;
+
+    /// <summary>A+ 是否已经加载谱面。</summary>
+    public bool ChartLoaded { get; set; }
+
+    /// <summary>谱面音频偏移。</summary>
+    public int AudioOffset { get; set; }
+
+    /// <summary>判定线密度因子。</summary>
+    public double TimingPointDensityFactor { get; set; } = 1;
+
+    /// <summary>谱面曲长（毫秒）。</summary>
+    public int ChartLength { get; set; }
+
+    /// <summary>aff 中除标准字段外的元信息。</summary>
+    public Dictionary<string, string> AdditionalMetadata { get; set; } = new();
+}
+
+/// <summary>一个 AFF 物件的通用传输结构。</summary>
+public sealed class AffObjectDto
+{
+    /// <summary>谱面会话内稳定且不复用的物件 ID。</summary>
+    public long Id { get; set; }
+
+    /// <summary>对象类型：tap/hold/arc/arctap/timing/camera/scenecontrol/timinggroup。</summary>
+    public string Kind { get; set; } = "unknown";
+
+    /// <summary>起始时间；容器对象可以为空。</summary>
+    public int? Timing { get; set; }
+
+    /// <summary>结束时间；仅 Hold、Arc 等长条对象有值。</summary>
+    public int? EndTiming { get; set; }
+
+    /// <summary>逻辑父对象；ArcTap 指向父 Arc。</summary>
+    public long? ParentId { get; set; }
+
+    /// <summary>所属 TimingGroup；顶层对象为空。</summary>
+    public long? TimingGroupId { get; set; }
+
+    /// <summary>类型专属字段。</summary>
+    public JsonElement Data { get; set; }
+}
+
+/// <summary>选择集中的物件身份与内容。</summary>
+public sealed class SelectionSnapshot
+{
+    /// <summary>谱面会话身份。</summary>
+    public string ChartId { get; set; } = "";
+
+    /// <summary>当前谱面修改版本。</summary>
+    public long Revision { get; set; }
+
+    /// <summary>当前 aff 路径。</summary>
+    public string? AffPath { get; set; }
+
+    /// <summary>当前难度编号。</summary>
+    public int Difficulty { get; set; } = -1;
+
+    /// <summary>选中物件的稳定 ID，顺序与 A+ 选择集一致。</summary>
+    public List<long> Ids { get; set; } = new();
+
+    /// <summary>选中物件的完整内容。</summary>
+    public List<AffObjectDto> Objects { get; set; } = new();
+}
+
+/// <summary><c>objects.get</c> 请求。</summary>
+public sealed class GetObjectsRequest
+{
+    /// <summary>谱面会话身份。</summary>
+    public string ChartId { get; set; } = "";
+
+    /// <summary>要读取的稳定 ID。</summary>
+    public List<long> Ids { get; set; } = new();
+}
+
+/// <summary><c>objects.get</c> 结果。</summary>
+public sealed class GetObjectsResult
+{
+    /// <summary>谱面会话身份。</summary>
+    public string ChartId { get; set; } = "";
+
+    /// <summary>当前修改版本。</summary>
+    public long Revision { get; set; }
+
+    /// <summary>找到的物件。</summary>
+    public List<AffObjectDto> Objects { get; set; } = new();
+
+    /// <summary>不存在或已删除的 ID。</summary>
+    public List<long> MissingIds { get; set; } = new();
+}
+
+/// <summary><c>objects.query</c> 的稳定排序游标。</summary>
+public sealed class QueryCursor
+{
+    /// <summary>最后一条对象的排序时间；TimingGroup 使用 int.MinValue。</summary>
+    public int Timing { get; set; }
+
+    /// <summary>最后一条对象的类型排序值。</summary>
+    public int KindRank { get; set; }
+
+    /// <summary>最后一条对象的稳定 ID。</summary>
+    public long Id { get; set; }
+}
+
+/// <summary><c>objects.query</c> 请求。</summary>
+public sealed class QueryObjectsRequest
+{
+    /// <summary>谱面会话身份。</summary>
+    public string ChartId { get; set; } = "";
+
+    /// <summary>可选类型过滤。</summary>
+    public List<string>? Kinds { get; set; }
+
+    /// <summary>起始时间（含）。</summary>
+    public int? TimingFrom { get; set; }
+
+    /// <summary>结束时间（含）。</summary>
+    public int? TimingTo { get; set; }
+
+    /// <summary>只查询指定父对象的子物件。</summary>
+    public long? ParentId { get; set; }
+
+    /// <summary>只查询指定 TimingGroup 中的物件。</summary>
+    public long? TimingGroupId { get; set; }
+
+    /// <summary>本次最多返回多少条。</summary>
+    public int Limit { get; set; } = 2000;
+
+    /// <summary>从该游标之后继续读取。</summary>
+    public QueryCursor? After { get; set; }
+}
+
+/// <summary><c>objects.query</c> 结果。</summary>
+public sealed class QueryObjectsResult
+{
+    /// <summary>谱面会话身份。</summary>
+    public string ChartId { get; set; } = "";
+
+    /// <summary>当前修改版本。</summary>
+    public long Revision { get; set; }
+
+    /// <summary>本页对象。</summary>
+    public List<AffObjectDto> Objects { get; set; } = new();
+
+    /// <summary>下一页游标；没有更多对象时为空。</summary>
+    public QueryCursor? Next { get; set; }
+}
+
+/// <summary><c>grid.beatlines</c> 请求。</summary>
+public sealed class BeatlineRequest
+{
+    /// <summary>谱面会话身份。</summary>
+    public string ChartId { get; set; } = "";
+
+    /// <summary>
+    /// 为 true 时使用编辑器中当前选中的 timing group；
+    /// 否则使用 <see cref="TimingGroupId"/>，为空表示默认组。
+    /// </summary>
+    public bool Current { get; set; }
+
+    /// <summary>要计算细分的时间组；<c>null</c> 表示默认组。</summary>
+    public long? TimingGroupId { get; set; }
+}
+
+/// <summary>一个节拍细分位置。</summary>
+public sealed class BeatlineMarkerDto
+{
+    /// <summary>毫秒时间戳。</summary>
+    public int Timing { get; set; }
+
+    /// <summary>0 为主拍，数字越大表示越细的辅助线。</summary>
+    public int Importance { get; set; }
+}
+
+/// <summary><c>grid.beatlines</c> 结果。</summary>
+public sealed class BeatlineResult
+{
+    /// <summary>谱面会话身份。</summary>
+    public string ChartId { get; set; } = "";
+
+    /// <summary>当前修改版本。</summary>
+    public long Revision { get; set; }
+
+    /// <summary>实际使用的时间组；默认组为空。</summary>
+    public long? TimingGroupId { get; set; }
+
+    /// <summary>当前“节拍细分”密度。</summary>
+    public double Density { get; set; }
+
+    /// <summary>曲长（毫秒）。</summary>
+    public int ChartLength { get; set; }
+
+    /// <summary>按时间升序排列的细分位置。</summary>
+    public List<BeatlineMarkerDto> Markers { get; set; } = new();
+}
+
+/// <summary><c>selection.set</c> 请求。</summary>
+public sealed class SelectionSetRequest
+{
+    /// <summary>谱面会话身份。</summary>
+    public string ChartId { get; set; } = "";
+
+    /// <summary>要选中的稳定 ID；未列出的物件会被取消选择。</summary>
+    public List<long> Ids { get; set; } = new();
+}
+
+/// <summary><c>selection.set</c> 结果。</summary>
+public sealed class SelectionSetResult
+{
+    /// <summary>谱面会话身份。</summary>
+    public string ChartId { get; set; } = "";
+
+    /// <summary>当前修改版本。</summary>
+    public long Revision { get; set; }
+
+    /// <summary>实际选中的稳定 ID。</summary>
+    public List<long> SelectionIds { get; set; } = new();
+}
+
+/// <summary>事务完成后如何设置 A+ 选择集。</summary>
+public sealed class SelectionPolicyDto
+{
+    /// <summary><c>preserve</c>、<c>selectCreated</c> 或 <c>explicit</c>。</summary>
+    public string Mode { get; set; } = "preserve";
+
+    /// <summary><c>explicit</c> 模式下要选中的稳定 ID。</summary>
+    public List<long>? Ids { get; set; }
+}
+
+/// <summary>增删改事务中的一个操作。</summary>
+public sealed class EditOperationDto
+{
+    /// <summary><c>create</c>、<c>update</c>、<c>delete</c> 或 <c>move</c>。</summary>
+    public string Op { get; set; } = "";
+
+    /// <summary>已存在对象的目标 ID。</summary>
+    public long? Id { get; set; }
+
+    /// <summary>事务内临时引用，用于创建和被其他新对象引用。</summary>
+    public string? ClientRef { get; set; }
+
+    /// <summary>更新时要求的目标类型。</summary>
+    public string? ExpectedKind { get; set; }
+
+    /// <summary>创建时的对象类型。</summary>
+    public string? Kind { get; set; }
+
+    /// <summary>创建时的起始时间。</summary>
+    public int? Timing { get; set; }
+
+    /// <summary>创建时的结束时间。</summary>
+    public int? EndTiming { get; set; }
+
+    /// <summary>创建或移动时的父对象 ID。</summary>
+    public long? ParentId { get; set; }
+
+    /// <summary>创建或移动时的父对象临时引用。</summary>
+    public string? ParentRef { get; set; }
+
+    /// <summary>创建或移动时的 TimingGroup ID。</summary>
+    public long? TimingGroupId { get; set; }
+
+    /// <summary>创建或移动时的 TimingGroup 临时引用。</summary>
+    public string? TimingGroupRef { get; set; }
+
+    /// <summary>创建时的类型专属字段。</summary>
+    public JsonElement? Data { get; set; }
+
+    /// <summary>更新时的字段补丁。</summary>
+    public JsonElement? Changes { get; set; }
+
+    /// <summary>删除父对象时是否级联删除子对象。</summary>
+    public bool? Cascade { get; set; }
+
+    /// <summary>构造一个更新操作。</summary>
+    public static EditOperationDto Update(long id, string expectedKind, object changes) => new()
+    {
+        Op = "update",
+        Id = id,
+        ExpectedKind = expectedKind,
+        Changes = JsonSerializer.SerializeToElement(changes, Ao.Bridge.Wire.Options)
+    };
+
+    /// <summary>构造一个删除操作。</summary>
+    public static EditOperationDto Delete(long id, bool cascade = false) => new()
+    {
+        Op = "delete",
+        Id = id,
+        Cascade = cascade
+    };
+
+    /// <summary>构造一个创建操作。</summary>
+    public static EditOperationDto Create(
+        string clientRef,
+        string kind,
+        int? timing,
+        int? endTiming,
+        object data,
+        long? parentId = null,
+        string? parentRef = null,
+        long? timingGroupId = null,
+        string? timingGroupRef = null) => new()
+    {
+        Op = "create",
+        ClientRef = clientRef,
+        Kind = kind,
+        Timing = timing,
+        EndTiming = endTiming,
+        ParentId = parentId,
+        ParentRef = parentRef,
+        TimingGroupId = timingGroupId,
+        TimingGroupRef = timingGroupRef,
+        Data = JsonSerializer.SerializeToElement(data, Ao.Bridge.Wire.Options)
+    };
+
+    /// <summary>构造一个移动/重挂操作。</summary>
+    public static EditOperationDto Move(
+        long id,
+        long? parentId = null,
+        string? parentRef = null,
+        long? timingGroupId = null,
+        string? timingGroupRef = null) => new()
+    {
+        Op = "move",
+        Id = id,
+        ParentId = parentId,
+        ParentRef = parentRef,
+        TimingGroupId = timingGroupId,
+        TimingGroupRef = timingGroupRef
+    };
+}
+
+/// <summary>一次原子编辑请求。</summary>
+public sealed class EditTransactionRequest
+{
+    /// <summary>谱面会话身份。</summary>
+    public string ChartId { get; set; } = "";
+
+    /// <summary>读取时看到的修改版本。</summary>
+    public long BaseRevision { get; set; }
+
+    /// <summary>幂等键，重试相同事务时不应重复应用。</summary>
+    public string TransactionId { get; set; } = Guid.NewGuid().ToString("N");
+
+    /// <summary>事务完成后的选择集策略。</summary>
+    public SelectionPolicyDto Selection { get; set; } = new();
+
+    /// <summary>按顺序执行的操作。</summary>
+    public List<EditOperationDto> Operations { get; set; } = new();
+}
+
+/// <summary>创建操作返回的临时引用映射。</summary>
+public sealed class CreatedObject
+{
+    /// <summary>客户端事务内临时引用。</summary>
+    public string ClientRef { get; set; } = "";
+
+    /// <summary>A+ 分配的稳定 ID。</summary>
+    public long Id { get; set; }
+}
+
+/// <summary>事务结果。</summary>
+public sealed class EditTransactionResult
+{
+    /// <summary>谱面会话身份。</summary>
+    public string ChartId { get; set; } = "";
+
+    /// <summary>事务完成后的修改版本。</summary>
+    public long Revision { get; set; }
+
+    /// <summary>新建对象及 ID。</summary>
+    public List<CreatedObject> Created { get; set; } = new();
+
+    /// <summary>新建或更新的完整对象。</summary>
+    public List<AffObjectDto> Upserted { get; set; } = new();
+
+    /// <summary>删除的对象 ID，包括级联删除。</summary>
+    public List<long> DeletedIds { get; set; } = new();
+
+    /// <summary>事务完成后的选择集 ID。</summary>
+    public List<long> SelectionIds { get; set; } = new();
+}
+
+/// <summary>谱面变化通知；客户端可据此增量更新或完整刷新。</summary>
+public sealed class ChartDelta
+{
+    /// <summary>谱面会话身份。</summary>
+    public string ChartId { get; set; } = "";
+
+    /// <summary>变化前版本。</summary>
+    public long FromRevision { get; set; }
+
+    /// <summary>变化后版本。</summary>
+    public long ToRevision { get; set; }
+
+    /// <summary>新增或更新的对象；可能为空。</summary>
+    public List<AffObjectDto> Upserted { get; set; } = new();
+
+    /// <summary>删除的对象 ID。</summary>
+    public List<long> RemovedIds { get; set; } = new();
+
+    /// <summary>当前选择集。</summary>
+    public List<long> SelectionIds { get; set; } = new();
+
+    /// <summary>为 true 时客户端应重新查询谱面，而不是信任增量。</summary>
+    public bool FullRefresh { get; set; }
+}
+
+/// <summary><c>chart.reloaded</c> 事件：A+ 换了谱面或重新载入了同一份谱面。</summary>
+public sealed class ChartReloaded
+{
+    /// <summary>新的谱面会话身份。</summary>
+    public string ChartId { get; set; } = "";
+
+    /// <summary>新的修改版本。</summary>
+    public long Revision { get; set; }
+
+    /// <summary>当前 aff 路径。</summary>
+    public string? AffPath { get; set; }
+
+    /// <summary>当前难度编号。</summary>
+    public int Difficulty { get; set; } = -1;
+}
+
+/// <summary>读取类型专属字段的辅助方法。</summary>
+public static class AffObjectData
+{
+    /// <summary>读取一个整数属性；缺失时返回回退值。</summary>
+    public static int GetInt(this AffObjectDto obj, string name, int fallback = 0)
+    {
+        if (TryGetProperty(obj.Data, name, out JsonElement value) && value.TryGetInt32(out int result)) return result;
+        return fallback;
+    }
+
+    /// <summary>读取一个浮点属性；缺失时返回回退值。</summary>
+    public static double GetDouble(this AffObjectDto obj, string name, double fallback = 0)
+    {
+        if (TryGetProperty(obj.Data, name, out JsonElement value) && value.TryGetDouble(out double result)) return result;
+        return fallback;
+    }
+
+    /// <summary>读取一个字符串属性；缺失时返回回退值。</summary>
+    public static string? GetString(this AffObjectDto obj, string name)
+    {
+        if (TryGetProperty(obj.Data, name, out JsonElement value) && value.ValueKind == JsonValueKind.String)
+        {
+            return value.GetString();
+        }
+
+        return null;
+    }
+
+    /// <summary>判断对象是否可参与 Arc 变换，并返回其 Arc 快照。</summary>
+    public static ArcObjectData? AsArc(this AffObjectDto obj)
+    {
+        if (obj.Kind != "arc" || obj.Timing is not int timing || obj.EndTiming is not int endTiming) return null;
+
+        return new ArcObjectData(
+            obj.Id,
+            timing,
+            endTiming,
+            obj.GetDouble("XStart"),
+            obj.GetDouble("YStart"),
+            obj.GetDouble("XEnd"),
+            obj.GetDouble("YEnd"),
+            obj.GetString("CurveType") ?? "s",
+            obj.GetInt("Color"),
+            obj.GetString("Effect") ?? "none",
+            obj.GetString("LineType") ?? "false",
+            TryGetProperty(obj.Data, "Smoothness", out JsonElement smoothness) && smoothness.ValueKind == JsonValueKind.Number
+                ? smoothness.GetDouble()
+                : null,
+            obj.TimingGroupId);
+    }
+
+    private static bool TryGetProperty(JsonElement data, string name, out JsonElement value)
+    {
+        if (data.ValueKind == JsonValueKind.Object)
+        {
+            if (data.TryGetProperty(name, out value)) return true;
+            foreach (JsonProperty property in data.EnumerateObject())
+            {
+                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = property.Value;
+                    return true;
+                }
+            }
+        }
+
+        value = default;
+        return false;
+    }
+}
+
+/// <summary>AO 业务层使用的 Arc 值快照。</summary>
+public sealed record ArcObjectData(
+    long Id,
+    int Timing,
+    int EndTiming,
+    double XStart,
+    double YStart,
+    double XEnd,
+    double YEnd,
+    string CurveType,
+    int Color,
+    string Effect,
+    string LineType,
+    double? Smoothness,
+    long? TimingGroupId = null);

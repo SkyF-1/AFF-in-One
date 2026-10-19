@@ -10,8 +10,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Ao.Aff\Ao.Aff.csproj" />
     <ProjectReference Include="..\..\src\Ao.Bridge\Ao.Bridge.csproj" />
+    <ProjectReference Include="..\..\src\Ao.Core\Ao.Core.csproj" />
   </ItemGroup>
 
 </Project>

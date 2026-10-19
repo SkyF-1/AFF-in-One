@@ -2,26 +2,11 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
-using Ao.Aff;
 using Ao.Bridge;
-
-// 用假服务器模拟 Arcade-plus 的 AoBridge，验证：
-// 协议字段 → BridgeClient → AffFileSession 的整条链路，以及"撤销回推"能把文本改回去。
-
-const string Sample = """
-AudioOffset:0
-Title:桥接测试
--
-timing(0,100.00,4.00);
-(1234,2);
-arc(0,500,0.50,0.60,s,0.00,0.50,0,none,true);
-""";
-
-string folder = Path.Combine(Path.GetTempPath(), "ao-bridge-selftest-" + Guid.NewGuid().ToString("N"));
-Directory.CreateDirectory(folder);
-string affPath = Path.Combine(folder, "2.aff");
-byte[] originalBytes = new UTF8Encoding(false).GetBytes(Sample);
-File.WriteAllBytes(affPath, originalBytes);
+using Ao.Bridge.V5;
+using Ao.Core.Editing;
+using Ao.Core.Session;
+using Ao.Core.Transforms;
 
 int failures = 0;
 void Check(string name, bool ok, string? detail = null)
@@ -36,93 +21,159 @@ void Check(string name, bool ok, string? detail = null)
     Console.WriteLine($"FAIL  {name}{(detail == null ? "" : "  ->  " + detail)}");
 }
 
-await using var server = new FakeBridge(folder, affPath);
+double GetUpdatedValue(EditTransactionRequest request, long id, string field)
+{
+    EditOperationDto op = request.Operations.First(item => item.Op == "update" && item.Id == id);
+    return op.Changes!.Value.GetProperty("Data").GetProperty(field).GetDouble();
+}
+
+await using var server = new FakeBridge();
 await server.StartAsync();
 
-await using BridgeClient client = await BridgeClient.ConnectAsync("127.0.0.1", server.Port, CancellationToken.None);
+await using var session = new ArcadeSession();
+await session.ConnectAsync("127.0.0.1", server.Port, CancellationToken.None);
 
-var events = new List<string>();
-var changedTcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-client.EventReceived += (name, data) =>
-{
-    lock (events) events.Add(name);
-    if (name == "chart.changed")
+Check("连接后取得 ChartId", session.ChartId == FakeBridge.ChartId, session.ChartId);
+Check("连接后取得选择集", session.Selection.Count == 1 && session.Selection[0].Id == 1);
+Check("选择集使用稳定 ID", session.Selection[0].AsArc() is { } arc && arc.Id == 1);
+
+GetObjectsResult byId = await session.GetObjectsAsync(new[] { 1L, 999L }, CancellationToken.None);
+Check("objects.get 返回存在的对象", byId.Objects.Count == 1 && byId.Objects[0].Id == 1);
+Check("objects.get 报告缺失 ID", byId.MissingIds.SequenceEqual(new[] { 999L }));
+
+BeatlineResult beatlines = await session.GetBeatlinesAsync(null, true, CancellationToken.None);
+Check("grid.beatlines 返回细分位置",
+    beatlines.Density == 4 &&
+    beatlines.Markers.Select(marker => marker.Timing).SequenceEqual(new[] { 0, 250, 500, 750, 1000 }),
+    string.Join(",", beatlines.Markers.Select(marker => marker.Timing)));
+
+IReadOnlyList<long> selectedByProtocol = await session.SelectObjectsAsync(new[] { 1L }, CancellationToken.None);
+Check("selection.set 可重新选中基准物件",
+    selectedByProtocol.SequenceEqual(new[] { 1L }));
+
+var editService = new EditService(session);
+EditOutcome shifted = await editService.ApplyTransformAsync(
+    TransformEditKind.Translate,
+    new Dictionary<string, double>
     {
-        ChartChanged changed = data.Deserialize<ChartChanged>(Wire.Options)!;
-        if (changed.Arcs.Count > 0) changedTcs.TrySetResult(changed.Arcs[0].Ordinal);
-    }
-};
+        [EditService.TranslateXKey] = 0.1,
+        [EditService.TranslateYKey] = 0
+    },
+    CancellationToken.None);
 
-Pong pong = await client.RequestAsync<Pong>("ping", null, CancellationToken.None);
-Check("ping 返回协议版本", pong.Version == Wire.Version, pong.Version);
+Check("横移成功", shifted.Success);
+EditTransactionRequest shiftRequest = server.LastTransaction!;
+Check("横移只发送一个更新操作",
+    shiftRequest.Operations.Count == 1 && shiftRequest.Operations[0].Op == "update");
+Check("横移按 ID 定位", shiftRequest.Operations[0].Id == 1);
+Check("横移结果写回选择集",
+    Math.Abs(session.Selection[0].GetDouble("XStart") - 0.6) < 1e-9,
+    session.Selection[0].GetDouble("XStart").ToString());
 
-ProjectInfo info = await client.RequestAsync<ProjectInfo>("project.info", null, CancellationToken.None);
-Check("project.info 返回文件夹", info.Folder == folder, info.Folder);
-Check("project.info 返回难度", info.Difficulty == 2, info.Difficulty.ToString());
-Check("project.info 返回 aff 路径", info.AffPath == affPath, info.AffPath);
+server.SelectArcWithArctap();
+EditOutcome split = await editService.ApplySplitAsync(
+    SplitEditKind.ByParts,
+    new Dictionary<string, double> { [EditService.PartsKey] = 4 },
+    CancellationToken.None);
 
-var session = new AffFileSession();
-var logs = new List<string>();
-session.Log += message => { lock (logs) logs.Add(message); };
-Check("打开 aff", session.Open(info.AffPath) && session.IsOpen);
-Check("可寻址语句 3 条", session.Document!.ByIndex.Count == 3, session.Document.ByIndex.Count.ToString());
+Check("均分成功", split.Success, split.Error);
+EditTransactionRequest splitRequest = server.LastTransaction!;
+int createdArcs = splitRequest.Operations.Count(op => op.Op == "create" && op.Kind == "arc");
+int createdArctaps = splitRequest.Operations.Count(op => op.Op == "create" && op.Kind == "arctap");
+int deleted = splitRequest.Operations.Count(op => op.Op == "delete");
+Check("均分创建四条 Arc", createdArcs == 4, createdArcs.ToString());
+Check("ArcTap 被复制到新段", createdArctaps == 1, createdArctaps.ToString());
+Check("原 Arc 被删除", deleted == 1, deleted.ToString());
+Check("均分后选择新 Arc", session.Selection.Count == 4 && session.Selection.All(o => o.Kind == "arc"));
+Check("新 Arc 形状为 s", session.Selection.All(o => o.GetString("CurveType") == "s"));
 
-SelectionSnapshot selection = await client.RequestAsync<SelectionSnapshot>("selection.get", null, CancellationToken.None);
-Check("selection.get 返回 1 个物件", selection.Notes.Count == 1, selection.Notes.Count.ToString());
-NoteRef note = selection.Notes[0];
-Check("选中物件是第 0 条 arc", note.Kind == "arc" && note.Ordinal == 0, $"{note.Kind} #{note.Ordinal}");
-Check("回传初始 X", Math.Abs(note.XStart - 0.50) < 1e-9 && Math.Abs(note.XEnd - 0.60) < 1e-9);
-
-EditResult result = await client.RequestAsync<EditResult>("edit.setArcs", new
+QueryObjectsResult arctaps = await session.QueryObjectsAsync(new QueryObjectsRequest
 {
-    Arcs = new[]
-    {
-        new
-        {
-            Ordinal = 0, Timing = 0, EndTiming = 500,
-            XStart = 0.55, YStart = 0.0, XEnd = 0.65, YEnd = 0.5
-        }
-    }
+    Kinds = new List<string> { "arctap" },
+    Limit = 100
 }, CancellationToken.None);
-Check("edit.setArcs 应用 1 个 arc", result.Applied == 1, result.Applied.ToString());
-Check("返回新 X", Math.Abs(result.Arcs[0].XStart - 0.55) < 1e-9 && Math.Abs(result.Arcs[0].XEnd - 0.65) < 1e-9);
+Check("objects.query 可读取 ArcTap", arctaps.Objects.Count >= 1);
 
-bool written = session.ApplyArcValues(
-    result.Arcs.Select(a => new ArcX(a.Ordinal, a.Timing, a.EndTiming, a.XStart, a.XEnd)).ToList(),
-    out int patched,
-    out string? error);
-Check("写回成功", written && patched == 1, error);
-Check("文件只改了 x",
-    File.ReadAllText(affPath) == Sample.Replace("0.50,0.60", "0.55,0.65"),
-    File.ReadAllText(affPath));
+server.SelectArcWithArctap();
+EditOutcome quickSplit = await editService.ApplySplitAsync(
+    SplitEditKind.BeatSubdivision,
+    new Dictionary<string, double>(),
+    CancellationToken.None);
+Check("快速切分使用 grid.beatlines", quickSplit.Success && quickSplit.Created == 4,
+    quickSplit.Error ?? quickSplit.Created.ToString());
 
-Task completed = await Task.WhenAny(changedTcs.Task, Task.Delay(3000));
-Check("收到 chart.changed 事件", completed == changedTcs.Task);
-Check("事件携带 arc 序号", changedTcs.Task.IsCompleted && changedTcs.Task.Result == 0);
+server.SelectArcWithArctap();
+DockReferenceGroup reference = await editService.CreateReferenceGroupAsync("基准 A", CancellationToken.None);
+EditOutcome dock = await editService.ApplyDockAsync(new DockRequest(
+    DockEditKind.Single,
+    ArcEndpoint.Both,
+    DockCycleMode.PingPong,
+    new[] { reference }), CancellationToken.None);
+Check("单基准停靠成功", dock.Success, dock.Error);
 
-// 模拟 A+ 里 Ctrl+Z：桥回推旧值，AO 应把文本改回去。
-await server.EmitChartChangedAsync(0, 0.50, 0.60);
-await Task.Delay(150);
+server.PrepareDualDockScenario();
+server.SetSelection(10L);
+DockReferenceGroup referenceA = await editService.CreateReferenceGroupAsync("基准 A", CancellationToken.None);
+server.SetSelection(11L);
+DockReferenceGroup referenceB = await editService.CreateReferenceGroupAsync("基准 B", CancellationToken.None);
+server.SetSelection(1L, 2L);
+EditOutcome pingPongDock = await editService.ApplyDockAsync(new DockRequest(
+    DockEditKind.Dual,
+    ArcEndpoint.Both,
+    DockCycleMode.PingPong,
+    new[] { referenceA, referenceB }), CancellationToken.None);
+EditTransactionRequest pingPongRequest = server.LastTransaction!;
+double firstStart = GetUpdatedValue(pingPongRequest, 1, "XStart");
+double firstEnd = GetUpdatedValue(pingPongRequest, 1, "XEnd");
+double secondStart = GetUpdatedValue(pingPongRequest, 2, "XStart");
+double secondEnd = GetUpdatedValue(pingPongRequest, 2, "XEnd");
+Check("双基准乒乓按时间采样并对调方向",
+    pingPongDock.Success &&
+    Math.Abs(firstStart - 0.1) < 1e-6 &&
+    Math.Abs(firstEnd - (0.8 + 0.1 * 100d / 300d)) < 1e-6 &&
+    Math.Abs(secondStart - (0.8 + 0.1 * 200d / 300d)) < 1e-6 &&
+    Math.Abs(secondEnd - 0.2) < 1e-6,
+    pingPongDock.Error ?? $"{firstStart},{firstEnd},{secondStart},{secondEnd}");
 
-bool reverted = session.ApplyArcValues(new[] { new ArcX(0, 0, 500, 0.50, 0.60) }, out int patched2, out string? error2);
-Check("撤销写回成功", reverted && patched2 == 1, error2);
-Check("撤销后字节与原始文件一致", File.ReadAllBytes(affPath).SequenceEqual(originalBytes),
-    File.ReadAllText(affPath));
+server.PrepareDualDockScenario();
+server.SetSelection(1L, 2L);
+EditOutcome oneWayDock = await editService.ApplyDockAsync(new DockRequest(
+    DockEditKind.Dual,
+    ArcEndpoint.Both,
+    DockCycleMode.OneWay,
+    new[] { referenceA, referenceB }), CancellationToken.None);
+EditTransactionRequest oneWayRequest = server.LastTransaction!;
+double oneWayStart = GetUpdatedValue(oneWayRequest, 2, "XStart");
+double oneWayEnd = GetUpdatedValue(oneWayRequest, 2, "XEnd");
+Check("双基准单向保持第一基准到第二基准",
+    oneWayDock.Success &&
+    Math.Abs(oneWayStart - (0.1 + 0.1 * 200d / 300d)) < 1e-6 &&
+    Math.Abs(oneWayEnd - 0.9) < 1e-6,
+    oneWayDock.Error ?? $"{oneWayStart},{oneWayEnd}");
 
-// 外部改写检测
-File.WriteAllText(affPath, File.ReadAllText(affPath) + "\n");
-bool refused = !session.ApplyArcValues(new[] { new ArcX(0, 0, 500, 0.1, 0.2) }, out _, out string? error3);
-Check("外部改写后拒绝写回", refused && session.NeedsResync, error3);
-
-session.Reload("测试重载");
-Check("重新同步后恢复可写", !session.NeedsResync && session.IsOpen);
-
-string beforeMismatch = File.ReadAllText(affPath);
-bool mismatchRefused = !session.ApplyArcValues(new[] { new ArcX(0, 999, 500, 0.1, 0.2) }, out _, out _);
-Check("时间不匹配时拒绝写回（防索引漂移）",
-    mismatchRefused && File.ReadAllText(affPath) == beforeMismatch);
-
-Directory.Delete(folder, recursive: true);
+server.SelectArcWithArctap();
+EditOutcome scale = await editService.ApplyTransformAsync(
+    TransformEditKind.ScaleTime,
+    new Dictionary<string, double>
+    {
+        [EditService.ScaleFactorKey] = 0.5,
+        [EditService.ScaleCenterKey] = 0
+    },
+    CancellationToken.None);
+EditTransactionRequest scaleRequest = server.LastTransaction!;
+bool scaleArc = scaleRequest.Operations.Any(op =>
+    op.Op == "update" &&
+    op.Id == 1 &&
+    op.Changes is JsonElement changes &&
+    changes.GetProperty("Timing").GetInt32() == 0 &&
+    changes.GetProperty("EndTiming").GetInt32() == 500);
+bool scaleArctap = scaleRequest.Operations.Any(op =>
+    op.Op == "update" &&
+    op.Id == 2 &&
+    op.Changes is JsonElement changes &&
+    changes.GetProperty("Timing").GetInt32() == 250);
+Check("时间缩放同时更新 Arc 与 ArcTap", scale.Success && scaleArc && scaleArctap,
+    scale.Error ?? "transaction mismatch");
 
 Console.WriteLine();
 Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} TEST(S) FAILED");
@@ -131,23 +182,25 @@ return failures == 0 ? 0 : 1;
 
 internal sealed class FakeBridge : IAsyncDisposable
 {
-    private readonly string _folder;
-    private readonly string _affPath;
+    public const string ChartId = "chart-test";
+
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly CancellationTokenSource _cts = new();
+    private readonly Dictionary<long, AffObjectDto> _objects = new();
+    private readonly List<long> _selection = new() { 1 };
     private TcpClient? _client;
     private StreamWriter? _writer;
-    private readonly object _writeLock = new();
-    private readonly CancellationTokenSource _cts = new();
     private Task? _loop;
-    private int _revision = 1;
+    private long _nextId = 10;
+    private long _revision = 5;
 
-    public FakeBridge(string folder, string affPath)
+    public FakeBridge()
     {
-        _folder = folder;
-        _affPath = affPath;
+        _objects[1] = Arc(1, 1, 0, 1000, 0.5, 0.5, 0.75, 0.75, null);
     }
 
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+    public EditTransactionRequest? LastTransaction { get; private set; }
 
     public Task StartAsync()
     {
@@ -156,10 +209,42 @@ internal sealed class FakeBridge : IAsyncDisposable
         return Task.CompletedTask;
     }
 
+    public void SelectArcWithArctap()
+    {
+        _objects.Clear();
+        _objects[1] = Arc(1, 1, 0, 1000, 0.5, 0.5, 0.75, 0.75, null);
+        _objects[2] = new AffObjectDto
+        {
+            Id = 2,
+            Kind = "arctap",
+            Timing = 500,
+            ParentId = 1,
+            Data = JsonSerializer.SerializeToElement(new { })
+        };
+        _selection.Clear();
+        _selection.Add(1);
+    }
+
+    public void SetSelection(params long[] ids)
+    {
+        _selection.Clear();
+        _selection.AddRange(ids);
+    }
+
+    public void PrepareDualDockScenario()
+    {
+        _objects.Clear();
+        _objects[1] = Arc(1, 1, 0, 100, 0, 0, 0, 0, null);
+        _objects[2] = Arc(2, 1, 200, 300, 0, 0, 0, 0, null);
+        _objects[10] = Arc(10, 1, 0, 300, 0.1, 0.1, 0.2, 0.2, null);
+        _objects[11] = Arc(11, 1, 0, 300, 0.8, 0.8, 0.9, 0.9, null);
+        _selection.Clear();
+        _selection.AddRange(new long[] { 1, 2 });
+    }
+
     private async Task AcceptLoopAsync()
     {
         _client = await _listener.AcceptTcpClientAsync(_cts.Token);
-        _client.NoDelay = true;
         NetworkStream stream = _client.GetStream();
         _writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
         using var reader = new StreamReader(stream, new UTF8Encoding(false));
@@ -178,73 +263,215 @@ internal sealed class FakeBridge : IAsyncDisposable
         JsonElement root = document.RootElement;
         long id = root.GetProperty("Id").GetInt64();
         string method = root.GetProperty("Method").GetString() ?? "";
+        JsonElement parameters = root.TryGetProperty("Params", out JsonElement p) ? p : default;
 
         switch (method)
         {
             case "ping":
                 Respond(id, new { Version = Wire.Version });
                 break;
-
-            case "project.info":
-                Respond(id, new
+            case "chart.info":
+                Respond(id, new AffChartInfo
                 {
-                    Folder = _folder,
-                    Difficulty = 2,
-                    AffPath = _affPath,
-                    ChartLoaded = true,
-                    Revision = _revision
-                });
-                break;
-
-            case "selection.get":
-                Respond(id, new
-                {
+                    ChartId = ChartId,
                     Revision = _revision,
-                    AffPath = _affPath,
+                    ChartLoaded = true,
                     Difficulty = 2,
-                    Notes = new[]
-                    {
-                        new
-                        {
-                            Ordinal = 0, Kind = "arc", Timing = 0, EndTiming = 500,
-                            Track = -1, XStart = 0.50, XEnd = 0.60, Mapped = true
-                        }
-                    }
+                    AffPath = @"D:\chart\2.aff"
                 });
                 break;
-
-            case "edit.setArcs":
-                JsonElement arcs = root.GetProperty("Params").GetProperty("Arcs");
-                Respond(id, new
+            case "selection.get":
+                Respond(id, new Ao.Bridge.V5.SelectionSnapshot
                 {
-                    Applied = arcs.GetArrayLength(),
-                    Skipped = 0,
-                    Arcs = arcs.Clone()
+                    ChartId = ChartId,
+                    Revision = _revision,
+                    AffPath = @"D:\chart\2.aff",
+                    Difficulty = 2,
+                    Ids = _selection.ToList(),
+                    Objects = _selection.Select(key => _objects[key]).ToList()
                 });
-                _ = EmitChartChangedAsync(0, 0.55, 0.65);
                 break;
-
+            case "objects.query":
+                Query(id, parameters);
+                break;
+            case "objects.get":
+                Get(id, parameters);
+                break;
+            case "grid.beatlines":
+                Respond(id, new BeatlineResult
+                {
+                    ChartId = ChartId,
+                    Revision = _revision,
+                    Density = 4,
+                    ChartLength = 1000,
+                    Markers = Enumerable.Range(0, 5)
+                        .Select(i => new BeatlineMarkerDto { Timing = i * 250, Importance = 0 })
+                        .ToList()
+                });
+                break;
+            case "selection.set":
+                SetSelection(id, parameters);
+                break;
+            case "edit.transaction":
+                Transaction(id, parameters);
+                break;
             default:
                 Write(new { Id = id, Ok = false, Error = "unknown method" });
                 break;
         }
     }
 
-    public Task EmitChartChangedAsync(int index, double xStart, double xEnd)
+    private void Query(long id, JsonElement parameters)
     {
-        Write(new
+        List<string>? kinds = null;
+        if (parameters.TryGetProperty("Kinds", out JsonElement kindArray))
         {
-            Event = "chart.changed",
-            Data = new
+            kinds = kindArray.EnumerateArray().Select(v => v.GetString() ?? "").ToList();
+        }
+
+        long? parentId = parameters.TryGetProperty("ParentId", out JsonElement parentEl) ? parentEl.GetInt64() : null;
+        List<AffObjectDto> objects = _objects.Values
+            .Where(obj => kinds == null || kinds.Contains(obj.Kind))
+            .Where(obj => !parentId.HasValue || obj.ParentId == parentId)
+            .OrderBy(obj => obj.Timing)
+            .ThenBy(obj => obj.Id)
+            .ToList();
+
+        Respond(id, new QueryObjectsResult
+        {
+            ChartId = ChartId,
+            Revision = _revision,
+            Objects = objects
+        });
+    }
+
+    private void Get(long id, JsonElement parameters)
+    {
+        var result = new GetObjectsResult { ChartId = ChartId, Revision = _revision };
+        if (parameters.TryGetProperty("Ids", out JsonElement ids))
+        {
+            foreach (JsonElement token in ids.EnumerateArray())
             {
-                Revision = _revision,
-                Arcs = new[]
+                long key = token.GetInt64();
+                if (_objects.TryGetValue(key, out AffObjectDto? value)) result.Objects.Add(value);
+                else result.MissingIds.Add(key);
+            }
+        }
+
+        Respond(id, result);
+    }
+
+    private void SetSelection(long id, JsonElement parameters)
+    {
+        _selection.Clear();
+        if (parameters.TryGetProperty("Ids", out JsonElement ids))
+        {
+            foreach (JsonElement token in ids.EnumerateArray())
+            {
+                long key = token.GetInt64();
+                if (_objects.ContainsKey(key)) _selection.Add(key);
+            }
+        }
+
+        Respond(id, new SelectionSetResult
+        {
+            ChartId = ChartId,
+            Revision = _revision,
+            SelectionIds = _selection.ToList()
+        });
+    }
+
+    private void Transaction(long requestId, JsonElement parameters)
+    {
+        EditTransactionRequest request = parameters.Deserialize<EditTransactionRequest>(Wire.Options)!;
+        LastTransaction = request;
+
+        if (request.ChartId != ChartId)
+        {
+            Write(new { Id = requestId, Ok = false, Error = "chart_changed" });
+            return;
+        }
+        if (request.BaseRevision != _revision)
+        {
+            Write(new { Id = requestId, Ok = false, Error = "stale_revision" });
+            return;
+        }
+
+        var created = new List<CreatedObject>();
+        var refs = new Dictionary<string, long>();
+        var upserted = new List<AffObjectDto>();
+        var deleted = new List<long>();
+
+        foreach (EditOperationDto op in request.Operations)
+        {
+            if (op.Op == "update" && op.Id is long updateId && _objects.TryGetValue(updateId, out AffObjectDto? target))
+            {
+                if (op.Changes is JsonElement changes &&
+                    changes.TryGetProperty("Data", out JsonElement data))
                 {
-                    new { Ordinal = index, Timing = 0, EndTiming = 500, XStart = xStart, XEnd = xEnd }
+                    target.Data = JsonSerializer.SerializeToElement(
+                        data.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone()));
+                    upserted.Add(target);
                 }
             }
+            else if (op.Op == "create" && op.ClientRef is string clientRef)
+            {
+                long newId = _nextId++;
+                long? parentId = op.ParentRef is string parentRef && refs.TryGetValue(parentRef, out long parentKey)
+                    ? parentKey
+                    : op.ParentId;
+                var obj = new AffObjectDto
+                {
+                    Id = newId,
+                    Kind = op.Kind ?? "unknown",
+                    Timing = op.Timing,
+                    EndTiming = op.EndTiming,
+                    ParentId = parentId,
+                    TimingGroupId = op.TimingGroupId,
+                    Data = op.Data?.Clone() ?? JsonSerializer.SerializeToElement(new { })
+                };
+                _objects[newId] = obj;
+                refs[clientRef] = newId;
+                created.Add(new CreatedObject { ClientRef = clientRef, Id = newId });
+                upserted.Add(obj);
+            }
+            else if (op.Op == "delete" && op.Id is long deleteId)
+            {
+                if (op.Cascade == true)
+                {
+                    foreach (long child in _objects.Values.Where(o => o.ParentId == deleteId).Select(o => o.Id).ToList())
+                    {
+                        _objects.Remove(child);
+                        deleted.Add(child);
+                    }
+                }
+                _objects.Remove(deleteId);
+                deleted.Add(deleteId);
+            }
+        }
+
+        _revision++;
+        if (request.Selection.Mode == "selectCreatedArcs")
+        {
+            _selection.Clear();
+            _selection.AddRange(created
+                .Where(c => _objects.TryGetValue(c.Id, out AffObjectDto? obj) && obj.Kind == "arc")
+                .Select(c => c.Id));
+        }
+        else
+        {
+            _selection.RemoveAll(key => !_objects.ContainsKey(key));
+        }
+
+        Respond(requestId, new EditTransactionResult
+        {
+            ChartId = ChartId,
+            Revision = _revision,
+            Created = created,
+            Upserted = upserted,
+            DeletedIds = deleted,
+            SelectionIds = _selection.ToList()
         });
-        return Task.CompletedTask;
     }
 
     private void Respond(long id, object result)
@@ -255,8 +482,40 @@ internal sealed class FakeBridge : IAsyncDisposable
     private void Write(object envelope)
     {
         if (_writer == null) return;
-        string json = JsonSerializer.Serialize(envelope, Wire.Options);
-        lock (_writeLock) _writer.WriteLine(json);
+        _writer.WriteLine(JsonSerializer.Serialize(envelope, Wire.Options));
+    }
+
+    private static AffObjectDto Arc(
+        long id,
+        long? group,
+        int timing,
+        int endTiming,
+        double xStart,
+        double yStart,
+        double xEnd,
+        double yEnd,
+        long? parent)
+    {
+        return new AffObjectDto
+        {
+            Id = id,
+            Kind = "arc",
+            Timing = timing,
+            EndTiming = endTiming,
+            ParentId = parent,
+            TimingGroupId = group,
+            Data = JsonSerializer.SerializeToElement(new
+            {
+                XStart = xStart,
+                YStart = yStart,
+                XEnd = xEnd,
+                YEnd = yEnd,
+                CurveType = "s",
+                Color = 0,
+                Effect = "none",
+                LineType = "false"
+            })
+        };
     }
 
     public async ValueTask DisposeAsync()
@@ -271,7 +530,6 @@ internal sealed class FakeBridge : IAsyncDisposable
         catch
         {
         }
-
         _cts.Dispose();
     }
 }

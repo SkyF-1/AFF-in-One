@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using Ao.Bridge;
-using Ao.Core.Transforms;
+using Ao.Bridge.V5;
 
 namespace Ao.App.ViewModels;
 
@@ -92,72 +92,14 @@ public sealed class SelectionContentViewModel : ObservableObject
 
     /// <summary>用新的选择集替换列表。</summary>
     /// <param name="notes">选择集。</param>
-    public void SetRows(IReadOnlyList<NoteRef> notes)
+    public void SetRows(IReadOnlyList<AffObjectDto> notes)
     {
         Rows.Clear();
-        foreach (NoteRef note in notes) Rows.Add(new NoteRowViewModel(note));
+        foreach (AffObjectDto note in notes) Rows.Add(new NoteRowViewModel(note));
 
         int arcCount = notes.Count(n => n.Kind == "arc");
         Summary = $"{notes.Count} 个物件（{arcCount} 个 Arc）";
     }
-}
-
-/// <summary>变换面板：选择变换、填参数、应用。</summary>
-public sealed class TransformContentViewModel : ObservableObject
-{
-    private readonly Func<Task> _apply;
-    private IArcTransform? _selectedTransform;
-
-    /// <summary>创建面板内容。</summary>
-    /// <param name="apply">应用变换的异步动作。</param>
-    public TransformContentViewModel(Func<Task> apply)
-    {
-        _apply = apply;
-        Transforms = new ObservableCollection<IArcTransform>(TransformCatalog.All);
-        Parameters = new ObservableCollection<TransformParameterViewModel>();
-        ApplyCommand = new AsyncRelayCommand(_apply, () => _selectedTransform != null);
-
-        SelectedTransform = Transforms.FirstOrDefault();
-    }
-
-    /// <summary>可用变换。</summary>
-    public ObservableCollection<IArcTransform> Transforms { get; }
-
-    /// <summary>当前变换的参数。</summary>
-    public ObservableCollection<TransformParameterViewModel> Parameters { get; }
-
-    /// <summary>当前选中的变换。</summary>
-    public IArcTransform? SelectedTransform
-    {
-        get => _selectedTransform;
-        set
-        {
-            if (!Set(ref _selectedTransform, value)) return;
-
-            Parameters.Clear();
-            if (value != null)
-            {
-                foreach (TransformParameter parameter in value.Parameters)
-                {
-                    Parameters.Add(new TransformParameterViewModel(parameter));
-                }
-            }
-
-            OnPropertyChanged(nameof(Description));
-            ApplyCommand.RaiseCanExecuteChanged();
-        }
-    }
-
-    /// <summary>当前变换的说明。</summary>
-    public string Description => _selectedTransform?.Description ?? "";
-
-    /// <summary>应用命令。</summary>
-    public AsyncRelayCommand ApplyCommand { get; }
-
-    /// <summary>收集当前参数值。</summary>
-    /// <returns>参数键到数值的映射。</returns>
-    public IReadOnlyDictionary<string, double> CollectParameters()
-        => Parameters.ToDictionary(p => p.Key, p => p.ToDouble());
 }
 
 /// <summary>日志面板。</summary>

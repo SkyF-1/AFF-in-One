@@ -10,13 +10,6 @@
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource AppBackground}">
 
-  <Window.KeyBindings>
-    <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoCommand}" />
-    <KeyBinding Gesture="Ctrl+Y" Command="{Binding RedoCommand}" />
-    <KeyBinding Gesture="Ctrl+R" Command="{Binding RefreshCommand}" />
-    <KeyBinding Gesture="F5" Command="{Binding ConnectCommand}" />
-  </Window.KeyBindings>
-
   <DockPanel>
 
     <!-- 顶部菜单栏 -->

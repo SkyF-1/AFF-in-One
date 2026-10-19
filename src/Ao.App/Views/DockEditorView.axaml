@@ -1,0 +1,84 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Ao.App.Views"
+             xmlns:vm="using:Ao.App.ViewModels"
+             x:Class="Ao.App.Views.DockEditorView"
+             x:DataType="vm:DockEditorViewModel">
+  <ScrollViewer>
+    <StackPanel Margin="12" Spacing="10">
+      <ComboBox ItemsSource="{Binding Operations}" SelectedItem="{Binding SelectedOperation}"
+                HorizontalAlignment="Stretch">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:EditOperationOption">
+            <TextBlock Text="{Binding DisplayName}" />
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+      <TextBlock Text="{Binding Description}" TextWrapping="Wrap"
+                 Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
+
+      <Border BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="1"
+              CornerRadius="4" Padding="8">
+        <StackPanel Spacing="6">
+          <DockPanel>
+            <TextBlock Text="基准物件" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+              <Button Content="添加当前选择" Command="{Binding AddReferenceCommand}" />
+              <Button Content="移除" Command="{Binding RemoveReferenceCommand}" />
+            </StackPanel>
+          </DockPanel>
+          <ListBox ItemsSource="{Binding ReferenceGroups}"
+                   SelectedItem="{Binding SelectedReference}"
+                   DoubleTapped="OnReferenceDoubleTapped"
+                   Height="120">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:DockReferenceGroupViewModel">
+                <StackPanel>
+                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                  <TextBlock Text="{Binding Summary}" FontSize="11"
+                             Foreground="{DynamicResource SubtleForeground}" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock Text="双击基准组可在 Arcade-plus 中选中它。"
+                     FontSize="11" Foreground="{DynamicResource SubtleForeground}" />
+          <Grid ColumnDefinitions="64,*,64,*" RowSpacing="6" ColumnSpacing="6">
+            <TextBlock Text="第一基准" VerticalAlignment="Center" />
+            <ComboBox Grid.Column="1" ItemsSource="{Binding ReferenceGroups}"
+                      SelectedItem="{Binding ReferenceA}" HorizontalAlignment="Stretch">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:DockReferenceGroupViewModel">
+                  <TextBlock Text="{Binding Name}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <TextBlock Grid.Column="2" Text="第二基准" IsVisible="{Binding IsDual}"
+                       VerticalAlignment="Center" />
+            <ComboBox Grid.Column="3" ItemsSource="{Binding ReferenceGroups}"
+                      SelectedItem="{Binding ReferenceB}" IsVisible="{Binding IsDual}"
+                      HorizontalAlignment="Stretch">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:DockReferenceGroupViewModel">
+                  <TextBlock Text="{Binding Name}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <ItemsControl ItemsSource="{Binding Parameters}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:OperationParameterViewModel">
+            <views:ParameterRow />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <Button Content="应用停靠" Command="{Binding ApplyCommand}"
+              HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+      <TextBlock Text="基准组内 Arc 不得时间重叠；首尾相接时坐标必须连续。"
+                 TextWrapping="Wrap" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

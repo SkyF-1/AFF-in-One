@@ -1,0 +1,20 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Ao.App.ViewModels"
+             x:Class="Ao.App.Views.EditPanelView"
+             x:DataType="vm:EditContentViewModel">
+  <TabControl ItemsSource="{Binding Categories}"
+              SelectedItem="{Binding SelectedCategory}"
+              Padding="0">
+    <TabControl.ItemTemplate>
+      <DataTemplate x:DataType="vm:EditCategoryViewModel">
+        <TextBlock Text="{Binding Title}" Margin="14,6" />
+      </DataTemplate>
+    </TabControl.ItemTemplate>
+    <TabControl.ContentTemplate>
+      <DataTemplate>
+        <ContentControl Content="{Binding Content}" />
+      </DataTemplate>
+    </TabControl.ContentTemplate>
+  </TabControl>
+</UserControl>

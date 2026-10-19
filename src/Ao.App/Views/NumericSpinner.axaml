@@ -1,0 +1,18 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Ao.App.ViewModels"
+             x:Class="Ao.App.Views.NumericSpinner"
+             x:DataType="vm:OperationParameterViewModel">
+  <Grid ColumnDefinitions="24,*,24" Height="28">
+    <Button Grid.Column="0" Content="−" Click="OnMinus"
+            Padding="0" HorizontalContentAlignment="Center" />
+    <TextBox x:Name="ValueBox" Grid.Column="1"
+             Text="{Binding Text, Mode=TwoWay}"
+             VerticalContentAlignment="Center"
+             HorizontalContentAlignment="Center"
+             Padding="4,2"
+             LostFocus="OnLostFocus" />
+    <Button Grid.Column="2" Content="+" Click="OnPlus"
+            Padding="0" HorizontalContentAlignment="Center" />
+  </Grid>
+</UserControl>

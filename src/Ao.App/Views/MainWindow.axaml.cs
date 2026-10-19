@@ -41,36 +41,7 @@ public partial class MainWindow : Window
 
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (DataContext is not MainWindowViewModel viewModel) return;
-
-        if (e.Key == Key.F5)
-        {
-            if (viewModel.ConnectCommand.CanExecute(null))
-            {
-                viewModel.ConnectCommand.Execute(null);
-                e.Handled = true;
-            }
-
-            return;
-        }
-
-        if ((e.KeyModifiers & KeyModifiers.Control) == 0) return;
-
-        switch (e.Key)
-        {
-            case Key.Z when viewModel.UndoCommand.CanExecute(null):
-                viewModel.UndoCommand.Execute(null);
-                e.Handled = true;
-                break;
-            case Key.Y when viewModel.RedoCommand.CanExecute(null):
-                viewModel.RedoCommand.Execute(null);
-                e.Handled = true;
-                break;
-            case Key.R when viewModel.RefreshCommand.CanExecute(null):
-                viewModel.RefreshCommand.Execute(null);
-                e.Handled = true;
-                break;
-        }
+        WindowShortcuts.HandlePreviewKeyDown(e, DataContext as MainWindowViewModel);
     }
 
     // ------------------------------------------------------------ 面板 / 浮动
@@ -124,6 +95,7 @@ public partial class MainWindow : Window
         var window = new FloatingPanelWindow
         {
             DataContext = panel,
+            HostViewModel = _viewModel,
             Title = panel.Title,
             Topmost = panel.IsTopmost
         };

@@ -1,0 +1,27 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Ao.App.Views"
+             xmlns:vm="using:Ao.App.ViewModels"
+             x:Class="Ao.App.Views.ParameterRow"
+             x:DataType="vm:OperationParameterViewModel">
+  <Grid ColumnDefinitions="116,*" Margin="0,4">
+    <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center"
+               TextWrapping="Wrap" FontSize="12" />
+    <views:NumericSpinner Grid.Column="1" DataContext="{Binding}"
+                          IsVisible="{Binding IsNumeric}" />
+    <ItemsControl Grid.Column="1" ItemsSource="{Binding Options}"
+                  IsVisible="{Binding IsEnum}">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate>
+          <WrapPanel />
+        </ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:ParameterOptionViewModel">
+          <CheckBox IsChecked="{Binding IsSelected}" Content="{Binding Label}"
+                    ToolTip.Tip="{Binding Description}" Margin="0,0,16,0" />
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </Grid>
+</UserControl>

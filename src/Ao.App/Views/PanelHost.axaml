@@ -32,11 +32,37 @@
         <ContentControl Grid.Row="1" Content="{Binding Content}" />
       </Grid>
 
-      <!-- 浮动窗口右下角：拖动调整窗口大小 -->
-      <Border x:Name="ResizeGrip" Width="16" Height="16"
-              HorizontalAlignment="Right" VerticalAlignment="Bottom"
-              Background="Transparent" Cursor="BottomRightCorner"
-              IsVisible="{Binding IsFloating}" />
+      <!-- 浮动窗口边缘：从任意边或角拖动调整大小 -->
+      <Grid IsVisible="{Binding IsFloating}">
+        <Border x:Name="ResizeNorth" Height="6" VerticalAlignment="Top"
+                Background="Transparent" Cursor="SizeNorthSouth"
+                PointerPressed="OnResizeGripPressed" />
+        <Border x:Name="ResizeSouth" Height="6" VerticalAlignment="Bottom"
+                Background="Transparent" Cursor="SizeNorthSouth"
+                PointerPressed="OnResizeGripPressed" />
+        <Border x:Name="ResizeWest" Width="6" HorizontalAlignment="Left"
+                Background="Transparent" Cursor="SizeWestEast"
+                PointerPressed="OnResizeGripPressed" />
+        <Border x:Name="ResizeEast" Width="6" HorizontalAlignment="Right"
+                Background="Transparent" Cursor="SizeWestEast"
+                PointerPressed="OnResizeGripPressed" />
+        <Border x:Name="ResizeNorthWest" Width="12" Height="12"
+                HorizontalAlignment="Left" VerticalAlignment="Top"
+                Background="Transparent" Cursor="TopLeftCorner"
+                PointerPressed="OnResizeGripPressed" />
+        <Border x:Name="ResizeNorthEast" Width="12" Height="12"
+                HorizontalAlignment="Right" VerticalAlignment="Top"
+                Background="Transparent" Cursor="TopRightCorner"
+                PointerPressed="OnResizeGripPressed" />
+        <Border x:Name="ResizeSouthWest" Width="12" Height="12"
+                HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                Background="Transparent" Cursor="BottomLeftCorner"
+                PointerPressed="OnResizeGripPressed" />
+        <Border x:Name="ResizeSouthEast" Width="12" Height="12"
+                HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                Background="Transparent" Cursor="BottomRightCorner"
+                PointerPressed="OnResizeGripPressed" />
+      </Grid>
     </Grid>
   </Border>
 </UserControl>

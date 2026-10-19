@@ -1,8 +1,9 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using Ao.Bridge.V5;
 using Ao.Core;
+using Ao.Core.Editing;
 using Ao.Core.Session;
-using Ao.Core.Transforms;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Styling;
@@ -21,7 +22,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     private static readonly ThemeVariant[] ThemeCycle = { ThemeVariant.Default, ThemeVariant.Light, ThemeVariant.Dark };
 
     private readonly ArcadeSession _session;
-    private readonly TransformService _transformService;
+    private readonly EditService _editService;
 
     private string _statusText = "未连接";
     private bool _isConnected;
@@ -37,7 +38,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         _session = new ArcadeSession(action => Dispatcher.UIThread.Post(action));
         _session.StateChanged += OnSessionStateChanged;
         _session.Log += message => Dispatcher.UIThread.Post(() => Log.Append(message));
-        _transformService = new TransformService(_session);
+        _editService = new EditService(_session);
 
         ConnectCommand = new AsyncRelayCommand(ConnectAsync);
         DisconnectCommand = new AsyncRelayCommand(DisconnectAsync, () => _session.IsConnected);
@@ -47,13 +48,19 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
         Project = new ProjectContentViewModel(ConnectCommand, DisconnectCommand);
         Selection = new SelectionContentViewModel(RefreshCommand);
-        Transform = new TransformContentViewModel(ApplyTransformAsync);
+        TransformEditor = new TransformEditorViewModel(ApplyTransformEditAsync);
+        SplitEditor = new SplitEditorViewModel(ApplySplitEditAsync);
+        DockEditor = new DockEditorViewModel(
+            ApplyDockEditAsync,
+            AddReferenceAsync,
+            SelectReferenceAsync);
+        Edit = new EditContentViewModel(TransformEditor, SplitEditor, DockEditor);
 
         Panels = new ObservableCollection<PanelViewModel>
         {
             new("project", "工程", Project, DockPosition.Left, this),
             new("selection", "选中物件", Selection, DockPosition.Center, this),
-            new("transform", "变换", Transform, DockPosition.Right, this),
+            new("edit", "编辑", Edit, DockPosition.Right, this),
             new("log", "日志", Log, DockPosition.Bottom, this)
         };
 
@@ -72,8 +79,17 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     /// <summary>选择面板内容。</summary>
     public SelectionContentViewModel Selection { get; }
 
-    /// <summary>变换面板内容。</summary>
-    public TransformContentViewModel Transform { get; }
+    /// <summary>编辑面板内容。</summary>
+    public EditContentViewModel Edit { get; }
+
+    /// <summary>变换编辑器。</summary>
+    public TransformEditorViewModel TransformEditor { get; }
+
+    /// <summary>切分编辑器。</summary>
+    public SplitEditorViewModel SplitEditor { get; }
+
+    /// <summary>停靠编辑器。</summary>
+    public DockEditorViewModel DockEditor { get; }
 
     /// <summary>日志面板内容。</summary>
     public LogContentViewModel Log { get; }
@@ -286,7 +302,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
         SetDock("project", DockPosition.Left);
         SetDock("selection", DockPosition.Center);
-        SetDock("transform", DockPosition.Right);
+        SetDock("edit", DockPosition.Right);
         SetDock("log", DockPosition.Bottom);
         RefreshZones();
     }
@@ -458,33 +474,118 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         }
     }
 
-    private async Task ApplyTransformAsync()
+    private async Task ApplyTransformEditAsync(TransformEditorViewModel editor)
     {
-        IArcTransform? transform = Transform.SelectedTransform;
-        if (transform == null) return;
-
         Busy = true;
         try
         {
-            TransformOutcome outcome = await _transformService.ApplyAsync(
-                transform, Transform.CollectParameters(), CancellationToken.None);
+            EditOutcome outcome = await _editService.ApplyTransformAsync(
+                editor.SelectedKind, editor.CollectParameters(), CancellationToken.None);
 
             if (outcome.Success)
             {
-                Log.Append($"{transform.DisplayName}：修改 {outcome.Applied} 条 arc。");
+                string verb = editor.SelectedKind == TransformEditKind.Translate ? "平移" : "缩放";
+                Log.Append($"{verb}：修改 {outcome.Applied} 条 arc。");
             }
             else
             {
-                Log.Append($"{transform.DisplayName} 失败：{outcome.Error}");
+                Log.Append($"变换失败：{outcome.Error}");
             }
         }
         catch (Exception ex)
         {
-            Log.Append($"{transform.DisplayName} 失败：{ex.Message}");
+            Log.Append($"变换失败：{ex.Message}");
         }
         finally
         {
             Busy = false;
+        }
+    }
+
+    private async Task ApplySplitEditAsync(SplitEditorViewModel editor)
+    {
+        Busy = true;
+        try
+        {
+            EditOutcome outcome = await _editService.ApplySplitAsync(
+                editor.SelectedKind, editor.CollectParameters(), CancellationToken.None);
+            if (outcome.Success)
+            {
+                Log.Append($"切分：处理 {outcome.Applied} 条原始 arc，生成 {outcome.Created} 条新 arc。");
+            }
+            else
+            {
+                Log.Append($"切分失败：{outcome.Error}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Append($"切分失败：{ex.Message}");
+        }
+        finally
+        {
+            Busy = false;
+        }
+    }
+
+    private async Task ApplyDockEditAsync(DockEditorViewModel editor)
+    {
+        Busy = true;
+        try
+        {
+            DockRequest request = editor.CreateRequest();
+            EditOutcome outcome = await _editService.ApplyDockAsync(request, CancellationToken.None);
+            if (outcome.Success)
+            {
+                Log.Append($"停靠：修改 {outcome.Applied} 条 arc。");
+            }
+            else
+            {
+                Log.Append($"停靠失败：{outcome.Error}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Append($"停靠失败：{ex.Message}");
+        }
+        finally
+        {
+            Busy = false;
+        }
+    }
+
+    private async Task AddReferenceAsync()
+    {
+        Busy = true;
+        try
+        {
+            DockReferenceGroup group = await _editService.CreateReferenceGroupAsync(
+                DockEditor.NextReferenceName, CancellationToken.None);
+            DockEditor.AddReference(new DockReferenceGroupViewModel(group));
+            Log.Append($"已添加基准组“{group.Name}”：{group.Arcs.Count} 条 arc。");
+        }
+        catch (Exception ex)
+        {
+            Log.Append($"添加基准失败：{ex.Message}");
+        }
+        finally
+        {
+            Busy = false;
+        }
+    }
+
+    private async Task SelectReferenceAsync(DockReferenceGroupViewModel reference)
+    {
+        try
+        {
+            IReadOnlyList<long> selected = await _editService.SelectReferenceAsync(
+                reference.Group, CancellationToken.None);
+            await _session.RefreshSelectionAsync(CancellationToken.None);
+            Log.Append($"已在 A+ 中选中基准组“{reference.Name}”（{selected.Count} 个物件）。");
+        }
+        catch (Exception ex)
+        {
+            Log.Append($"选择基准失败：{ex.Message}");
         }
     }
 
@@ -525,6 +626,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         Project.AffPath = _session.Project.AffPath ?? "(无)";
 
         Selection.SetRows(_session.Selection);
+        Edit.SetConnected(_session.IsConnected);
         RefreshCommands();
     }
 
@@ -535,9 +637,11 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         RefreshCommand.RaiseCanExecuteChanged();
         UndoCommand.RaiseCanExecuteChanged();
         RedoCommand.RaiseCanExecuteChanged();
+        Edit.SetConnected(_session.IsConnected);
+        Edit.RefreshAvailability();
     }
 
     private string DescribeSelection()
         => string.Join("|", _session.Selection.Select(n =>
-            $"{n.Ordinal}:{n.Timing}:{n.XStart:0.####}:{n.XEnd:0.####}"));
+            $"{n.Id}:{n.Timing}:{n.GetDouble("XStart"):0.####}:{n.GetDouble("XEnd"):0.####}"));
 }

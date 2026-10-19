@@ -1,4 +1,4 @@
-using Ao.Bridge;
+using Ao.Bridge.V5;
 
 namespace Ao.App.ViewModels;
 
@@ -7,11 +7,11 @@ public sealed class NoteRowViewModel
 {
     /// <summary>由 A+ 返回的物件构造一行。</summary>
     /// <param name="note">物件。</param>
-    public NoteRowViewModel(NoteRef note)
+    public NoteRowViewModel(AffObjectDto note)
     {
         IsArc = note.Kind == "arc";
 
-        Ordinal = note.Ordinal >= 0 ? note.Ordinal.ToString() : "—";
+        ObjectId = note.Id.ToString();
         Kind = note.Kind switch
         {
             "arc" => "Arc",
@@ -20,16 +20,16 @@ public sealed class NoteRowViewModel
             "arctap" => "ArcTap",
             _ => note.Kind
         };
-        Timing = note.Timing.ToString();
-        EndTiming = note.Kind is "arc" or "hold" ? note.EndTiming.ToString() : "-";
-        Track = note.Kind is "tap" or "hold" ? note.Track.ToString() : "-";
-        XStart = IsArc ? note.XStart.ToString("0.####") : "-";
-        XEnd = IsArc ? note.XEnd.ToString("0.####") : "-";
+        Timing = note.Timing?.ToString() ?? "-";
+        EndTiming = note.Kind is "arc" or "hold" ? note.EndTiming?.ToString() ?? "-" : "-";
+        Track = note.Kind is "tap" or "hold" ? note.GetInt("Track").ToString() : "-";
+        XStart = IsArc ? note.GetDouble("XStart").ToString("0.####") : "-";
+        XEnd = IsArc ? note.GetDouble("XEnd").ToString("0.####") : "-";
         Transformable = IsArc ? "可变换" : "—";
     }
 
-    /// <summary>arc 在 A+ 列表中的下标。</summary>
-    public string Ordinal { get; }
+    /// <summary>物件在 A+ 会话中的稳定 ID。</summary>
+    public string ObjectId { get; }
 
     /// <summary>物件类型显示名。</summary>
     public string Kind { get; }

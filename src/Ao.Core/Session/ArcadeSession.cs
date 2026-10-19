@@ -1,6 +1,9 @@
 using System.Text.Json;
-using Ao.Bridge;
+using Ao.Bridge.V5;
 using Ao.Core.Transforms;
+using BridgeClient = Ao.Bridge.BridgeClient;
+using BridgeException = Ao.Bridge.BridgeException;
+using Wire = Ao.Bridge.Wire;
 
 namespace Ao.Core.Session;
 
@@ -25,7 +28,8 @@ public sealed class ArcadeSession : IAsyncDisposable
     private BridgeClient? _client;
     private CancellationTokenSource? _pollCts;
     private Task? _pollTask;
-    private int _revision = -1;
+    private long _revision = -1;
+    private string _chartId = "";
 
     /// <summary>创建会话。</summary>
     /// <param name="post">
@@ -44,7 +48,13 @@ public sealed class ArcadeSession : IAsyncDisposable
     public ProjectState Project { get; private set; } = ProjectState.Empty;
 
     /// <summary>最近一次选择集。</summary>
-    public IReadOnlyList<NoteRef> Selection { get; private set; } = Array.Empty<NoteRef>();
+    public IReadOnlyList<AffObjectDto> Selection { get; private set; } = Array.Empty<AffObjectDto>();
+
+    /// <summary>当前谱面会话身份；重新载入谱面后变化。</summary>
+    public string ChartId => _chartId;
+
+    /// <summary>最近一次读取到的谱面修改版本。</summary>
+    public long Revision => _revision;
 
     /// <summary>当前连接是否可用。</summary>
     public bool IsConnected => Connection == ConnectionState.Connected && _client?.IsConnected == true;
@@ -78,7 +88,8 @@ public sealed class ArcadeSession : IAsyncDisposable
             client.Closed += OnBridgeClosed;
             _client = client;
 
-            ProjectInfo info = await client.RequestAsync<ProjectInfo>("project.info", null, ct).ConfigureAwait(false);
+            AffChartInfo info = await client.RequestAsync<AffChartInfo>("chart.info", null, ct).ConfigureAwait(false);
+            _chartId = info.ChartId;
             _revision = info.Revision;
             ApplyPaths(info.AffPath, info.Difficulty);
 
@@ -129,11 +140,12 @@ public sealed class ArcadeSession : IAsyncDisposable
     /// <summary>重新读取工程信息（文件夹、难度、文件路径）。</summary>
     /// <param name="ct">取消标记。</param>
     /// <returns>工程信息；未连接时为 <c>null</c>。</returns>
-    public async Task<ProjectInfo?> RefreshProjectAsync(CancellationToken ct)
+    public async Task<AffChartInfo?> RefreshProjectAsync(CancellationToken ct)
     {
         if (_client == null || !_client.IsConnected) return null;
 
-        ProjectInfo info = await _client.RequestAsync<ProjectInfo>("project.info", null, ct).ConfigureAwait(false);
+        AffChartInfo info = await _client.RequestAsync<AffChartInfo>("chart.info", null, ct).ConfigureAwait(false);
+        _chartId = info.ChartId;
         _revision = info.Revision;
         ApplyPaths(info.AffPath, info.Difficulty);
         RaiseState();
@@ -143,7 +155,7 @@ public sealed class ArcadeSession : IAsyncDisposable
     /// <summary>拉取一次选择集，并处理换谱面/重新载入。</summary>
     /// <param name="ct">取消标记。</param>
     /// <returns>最新的选择集。</returns>
-    public async Task<IReadOnlyList<NoteRef>> RefreshSelectionAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<AffObjectDto>> RefreshSelectionAsync(CancellationToken ct)
     {
         if (_client == null || !_client.IsConnected) return Selection;
 
@@ -160,9 +172,121 @@ public sealed class ArcadeSession : IAsyncDisposable
         }
     }
 
-    /// <summary>把变换结果交给 A+ 执行；AO 不写任何文件。</summary>
+    /// <summary>按条件读取谱面对象。</summary>
+    /// <param name="request">查询条件；ChartId 会在内部补全。</param>
+    /// <param name="ct">取消标记。</param>
+    /// <returns>一页对象及下一页游标。</returns>
+    public async Task<QueryObjectsResult> QueryObjectsAsync(QueryObjectsRequest request, CancellationToken ct)
+    {
+        if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+
+        request.ChartId = _chartId;
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            QueryObjectsResult result = await _client.RequestAsync<QueryObjectsResult>("objects.query", request, ct)
+                .ConfigureAwait(false);
+            _revision = result.Revision;
+            return result;
+        }
+        finally
+        {
+            _op.Release();
+        }
+    }
+
+    /// <summary>读取 A+ 当前“节拍细分”网格的时间位置。</summary>
+    /// <param name="timingGroupId">时间组 ID；为空表示默认组。仅在 <paramref name="current"/> 为 false 时使用。</param>
+    /// <param name="current">是否使用 A+ 编辑器中当前选中的时间组。</param>
+    /// <param name="ct">取消标记。</param>
+    /// <returns>细分密度、曲长与全部位置。</returns>
+    public async Task<BeatlineResult> GetBeatlinesAsync(
+        long? timingGroupId,
+        bool current,
+        CancellationToken ct)
+    {
+        if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+
+        var request = new BeatlineRequest
+        {
+            ChartId = _chartId,
+            Current = current,
+            TimingGroupId = current ? null : timingGroupId
+        };
+
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            BeatlineResult result = await _client.RequestAsync<BeatlineResult>("grid.beatlines", request, ct)
+                .ConfigureAwait(false);
+            _revision = result.Revision;
+            return result;
+        }
+        finally
+        {
+            _op.Release();
+        }
+    }
+
+    /// <summary>请求 A+ 把当前选择集替换为指定物件。</summary>
+    /// <param name="ids">要选中的稳定 ID。</param>
+    /// <param name="ct">取消标记。</param>
+    /// <returns>实际选中的 ID。</returns>
+    public async Task<IReadOnlyList<long>> SelectObjectsAsync(IReadOnlyList<long> ids, CancellationToken ct)
+    {
+        if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+
+        var request = new SelectionSetRequest
+        {
+            ChartId = _chartId,
+            Ids = ids.ToList()
+        };
+
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            SelectionSetResult result = await _client.RequestAsync<SelectionSetResult>("selection.set", request, ct)
+                .ConfigureAwait(false);
+            _revision = result.Revision;
+            return result.SelectionIds;
+        }
+        finally
+        {
+            _op.Release();
+        }
+    }
+
+    /// <summary>按稳定 ID 读取对象。</summary>
+    /// <param name="ids">对象 ID。</param>
+    /// <param name="ct">取消标记。</param>
+    /// <returns>找到的对象与缺失 ID。</returns>
+    public async Task<GetObjectsResult> GetObjectsAsync(IReadOnlyList<long> ids, CancellationToken ct)
+    {
+        if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+
+        var request = new GetObjectsRequest
+        {
+            ChartId = _chartId,
+            Ids = ids.ToList()
+        };
+
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            GetObjectsResult result = await _client.RequestAsync<GetObjectsResult>("objects.get", request, ct)
+                .ConfigureAwait(false);
+            _revision = result.Revision;
+            return result;
+        }
+        finally
+        {
+            _op.Release();
+        }
+    }
+
+    /// <summary>把变换结果作为一组成员修改事务交给 A+ 执行。</summary>
     /// <param name="values">要写入的弧坐标。</param>
-    /// <param name="description">操作名（当前由 A+ 侧统一命名为“AO: 变换”）。</param>
+    /// <param name="description">操作名，仅用于说明。</param>
     /// <param name="ct">取消标记。</param>
     /// <returns>变换结果。</returns>
     public async Task<TransformOutcome> ApplyArcValuesAsync(
@@ -172,35 +296,67 @@ public sealed class ArcadeSession : IAsyncDisposable
     {
         _ = description;
 
-        if (_client == null || !_client.IsConnected) return TransformOutcome.Fail("尚未连接 Arcade-plus");
         if (values.Count == 0) return TransformOutcome.Fail("没有需要应用的变换结果");
 
+        var request = new EditTransactionRequest
+        {
+            ChartId = _chartId,
+            BaseRevision = _revision,
+            TransactionId = Guid.NewGuid().ToString("N"),
+            Selection = new SelectionPolicyDto { Mode = "preserve" },
+            Operations = values.Select(v => EditOperationDto.Update(
+                v.Id,
+                "arc",
+                new
+                {
+                    Data = new
+                    {
+                        v.XStart,
+                        v.YStart,
+                        v.XEnd,
+                        v.YEnd
+                    }
+                })).ToList()
+        };
+
+        EditTransactionResult result = await ApplyTransactionAsync(request, ct).ConfigureAwait(false);
+        return new TransformOutcome(true, values.Count, result.Upserted.Count, null);
+    }
+
+    /// <summary>执行一次原子对象编辑事务。</summary>
+    /// <param name="request">事务内容；ChartId 与 BaseRevision 会在内部补全。</param>
+    /// <param name="ct">取消标记。</param>
+    /// <returns>A+ 返回的事务结果。</returns>
+    public async Task<EditTransactionResult> ApplyTransactionAsync(
+        EditTransactionRequest request,
+        CancellationToken ct)
+    {
+        if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+        if (request.Operations.Count == 0) throw new BridgeException("事务不包含任何操作");
+
+        request.ChartId = _chartId;
+        request.BaseRevision = _revision;
+        if (string.IsNullOrWhiteSpace(request.TransactionId))
+        {
+            request.TransactionId = Guid.NewGuid().ToString("N");
+        }
+
+        EditTransactionResult result;
         await _op.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var request = new
-            {
-                Arcs = values.Select(v => new ArcValue
-                {
-                    Ordinal = v.Ordinal,
-                    Timing = v.Timing,
-                    EndTiming = v.EndTiming,
-                    XStart = v.XStart,
-                    YStart = v.YStart,
-                    XEnd = v.XEnd,
-                    YEnd = v.YEnd
-                }).ToList()
-            };
-
-            EditResult result = await _client.RequestAsync<EditResult>("edit.setArcs", request, ct).ConfigureAwait(false);
-            ApplyAppliedValues(result.Arcs);
-            RaiseState();
-            return new TransformOutcome(result.Applied > 0, values.Count, result.Applied, null);
+            result = await _client.RequestAsync<EditTransactionResult>("edit.transaction", request, ct)
+                .ConfigureAwait(false);
+            _revision = result.Revision;
         }
         finally
         {
             _op.Release();
         }
+
+        await RefreshSelectionAsync(ct).ConfigureAwait(false);
+        RaiseState();
+        return result;
     }
 
     /// <summary>请求 A+ 撤销上一步。</summary>
@@ -237,9 +393,10 @@ public sealed class ArcadeSession : IAsyncDisposable
 
     private void ApplySnapshot(SelectionSnapshot snapshot)
     {
+        _chartId = snapshot.ChartId;
         _revision = snapshot.Revision;
         ApplyPaths(snapshot.AffPath, snapshot.Difficulty);
-        Selection = snapshot.Notes;
+        Selection = snapshot.Objects;
         RaiseState();
     }
 
@@ -250,24 +407,6 @@ public sealed class ArcadeSession : IAsyncDisposable
 
         Project = new ProjectState(folder, difficulty, affPath, _revision);
         if (changed) Log?.Invoke($"工程：{folder ?? "(未打开)"}，难度 {Project.DifficultyDisplay}");
-    }
-
-    private void ApplyAppliedValues(IReadOnlyList<ArcValue> arcs)
-    {
-        if (arcs.Count == 0) return;
-
-        List<NoteRef> updated = Selection.ToList();
-        foreach (ArcValue value in arcs)
-        {
-            NoteRef? note = updated.FirstOrDefault(n => n.Kind == "arc" && n.Ordinal == value.Ordinal);
-            if (note == null) continue;
-            note.XStart = value.XStart;
-            note.YStart = value.YStart;
-            note.XEnd = value.XEnd;
-            note.YEnd = value.YEnd;
-        }
-
-        Selection = updated;
     }
 
     private void StartPolling()
@@ -332,27 +471,30 @@ public sealed class ArcadeSession : IAsyncDisposable
 
     private void OnBridgeEvent(string name, JsonElement data)
     {
-        if (name != "chart.reloaded") return;
+        if (name is not ("chart.reloaded" or "chart.delta")) return;
 
         _ = Task.Run(async () =>
         {
             try
             {
-                ChartReloaded? reloaded = data.Deserialize<ChartReloaded>(Wire.Options);
-                if (reloaded == null) return;
-
-                await _op.WaitAsync().ConfigureAwait(false);
-                try
+                if (name == "chart.reloaded")
                 {
+                    ChartReloaded? reloaded = data.Deserialize<ChartReloaded>(Wire.Options);
+                    if (reloaded == null) return;
+
+                    _chartId = reloaded.ChartId;
                     _revision = reloaded.Revision;
                     ApplyPaths(reloaded.AffPath, reloaded.Difficulty);
                 }
-                finally
+                else
                 {
-                    _op.Release();
+                    ChartDelta? delta = data.Deserialize<ChartDelta>(Wire.Options);
+                    if (delta == null) return;
+                    if (delta.ChartId != _chartId) return;
+                    _revision = delta.ToRevision;
                 }
 
-                RaiseState();
+                await RefreshSelectionAsync(CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
