@@ -1,8 +1,13 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Net;
+using System.Net.NetworkInformation;
+using Ao.App.Settings;
+using Ao.Bridge;
 using Ao.Bridge.V5;
 using Ao.Core;
 using Ao.Core.Editing;
+using Ao.Core.Preferences;
 using Ao.Core.Session;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -19,21 +24,29 @@ namespace Ao.App.ViewModels;
 /// </remarks>
 public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposable
 {
-    private static readonly ThemeVariant[] ThemeCycle = { ThemeVariant.Default, ThemeVariant.Light, ThemeVariant.Dark };
-
     private readonly ArcadeSession _session;
     private readonly EditService _editService;
+    private readonly PreferencesStore _preferencesStore;
+    private readonly WorkspaceState _workspace;
+    private readonly CancellationTokenSource _startupCancellation = new();
 
+    private AoPreferences _preferences;
+    private bool _startupStarted;
     private string _statusText = "未连接";
     private bool _isConnected;
     private bool _busy;
-    private int _themeIndex;
     private DockPosition? _dropTarget;
 
     /// <summary>创建视图模型、面板与命令。</summary>
     public MainWindowViewModel()
     {
-        Log = new LogContentViewModel();
+        _preferencesStore = new PreferencesStore(SettingsPaths.PreferencesFile);
+        _preferences = _preferencesStore.Load(out string? preferencesWarning);
+        ApplyTheme(_preferences.Appearance.Theme);
+
+        _workspace = WorkspaceStore.Load(SettingsPaths.WorkspaceFile, out string? workspaceWarning);
+
+        Log = new LogContentViewModel(_preferences.Logs.MaxLines);
 
         _session = new ArcadeSession(action => Dispatcher.UIThread.Post(action));
         _session.StateChanged += OnSessionStateChanged;
@@ -45,11 +58,17 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         RefreshCommand = new AsyncRelayCommand(RefreshAsync, () => _session.IsConnected);
         UndoCommand = new AsyncRelayCommand(UndoAsync, () => _session.IsConnected);
         RedoCommand = new AsyncRelayCommand(RedoAsync, () => _session.IsConnected);
+        OpenPreferencesCommand = new RelayCommand(RequestPreferences);
 
-        Project = new ProjectContentViewModel(ConnectCommand, DisconnectCommand);
+        Project = new ProjectContentViewModel(
+            ConnectCommand,
+            DisconnectCommand,
+            OpenPreferencesCommand,
+            _preferences.Connection.Host,
+            _preferences.Connection.Port);
         Selection = new SelectionContentViewModel(RefreshCommand);
-        TransformEditor = new TransformEditorViewModel(ApplyTransformEditAsync);
-        SplitEditor = new SplitEditorViewModel(ApplySplitEditAsync);
+        TransformEditor = new TransformEditorViewModel(ApplyTransformEditAsync, () => _preferences);
+        SplitEditor = new SplitEditorViewModel(ApplySplitEditAsync, () => _preferences);
         DockEditor = new DockEditorViewModel(
             ApplyDockEditAsync,
             AddReferenceAsync,
@@ -70,7 +89,11 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         OpenFolderCommand = new RelayCommand(OpenFolder);
         ExitCommand = new RelayCommand(Exit);
 
+        ApplyWorkspacePanels();
+
         Log.Append("就绪。");
+        if (preferencesWarning != null) Log.Append(preferencesWarning);
+        if (workspaceWarning != null) Log.Append(workspaceWarning);
     }
 
     /// <summary>工程面板内容。</summary>
@@ -145,11 +168,23 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     /// <summary>循环切换主题：跟随系统 → 浅色 → 深色。</summary>
     public RelayCommand CycleThemeCommand { get; }
 
+    /// <summary>打开首选项。</summary>
+    public RelayCommand OpenPreferencesCommand { get; }
+
     /// <summary>打开工程文件夹。</summary>
     public RelayCommand OpenFolderCommand { get; }
 
     /// <summary>退出程序。</summary>
     public RelayCommand ExitCommand { get; }
+
+    /// <summary>请求打开首选项对话框；由主窗口负责创建对话框。</summary>
+    public event EventHandler? PreferencesRequested;
+
+    /// <summary>当前生效的首选项（只读使用；修改请通过 <see cref="CommitPreferences"/>）。</summary>
+    public AoPreferences Preferences => _preferences;
+
+    /// <summary>启动时恢复的工作区状态。</summary>
+    public WorkspaceState Workspace => _workspace;
 
     /// <summary>状态栏文字。</summary>
     public string StatusText
@@ -180,11 +215,11 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     public string VersionText => $"协议 {Ao.Bridge.Wire.Version}";
 
     /// <summary>当前主题按钮的文案。</summary>
-    public string ThemeLabel => _themeIndex switch
+    public string ThemeLabel => _preferences.Appearance.Theme switch
     {
-        0 => "主题：跟随系统",
-        1 => "主题：浅色",
-        _ => "主题：深色"
+        ThemePreference.Light => "主题：浅色",
+        ThemePreference.Dark => "主题：深色",
+        _ => "主题：跟随系统"
     };
 
     /// <summary>拖动时是否高亮左侧区域。</summary>
@@ -216,6 +251,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     public void Dispose()
     {
         _session.StateChanged -= OnSessionStateChanged;
+        _startupCancellation.Cancel();
         _ = _session.DisposeAsync();
     }
 
@@ -359,35 +395,389 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         OnPropertyChanged(nameof(HasBottomPanel));
     }
 
+    // ------------------------------------------------------------ 首选项与工作区
+
     private void CycleTheme()
     {
-        _themeIndex = (_themeIndex + 1) % ThemeCycle.Length;
-        if (Application.Current != null)
+        ThemePreference next = _preferences.Appearance.Theme switch
         {
-            Application.Current.RequestedThemeVariant = ThemeCycle[_themeIndex];
+            ThemePreference.System => ThemePreference.Light,
+            ThemePreference.Light => ThemePreference.Dark,
+            _ => ThemePreference.System
+        };
+
+        AoPreferences updated = _preferences.Clone();
+        updated.Appearance.Theme = next;
+        string? error = SavePreferences(updated, logSuccess: false);
+        if (error != null) Log.Append(error);
+    }
+
+    private void RequestPreferences() => PreferencesRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>提交首选项：保存成功后才生效。</summary>
+    /// <param name="preferences">新的首选项。</param>
+    /// <returns>成功时为 <c>null</c>，否则为错误说明。</returns>
+    public string? CommitPreferences(AoPreferences preferences) => SavePreferences(preferences, logSuccess: true);
+
+    private string? SavePreferences(AoPreferences preferences, bool logSuccess)
+    {
+        AoPreferences updated = preferences.Clone();
+        updated.Normalize();
+
+        string? error = _preferencesStore.Save(updated);
+        if (error != null) return $"保存首选项失败：{error}";
+
+        _preferences = updated;
+        ApplyTheme(updated.Appearance.Theme);
+        Log.MaxLines = updated.Logs.MaxLines;
+        Project.SetConnection(updated.Connection.Host, updated.Connection.Port);
+        OnPropertyChanged(nameof(ThemeLabel));
+        OnPropertyChanged(nameof(Preferences));
+        if (logSuccess) Log.Append("首选项已保存。");
+        return null;
+    }
+
+    /// <summary>即时预览主题，不写入配置。</summary>
+    /// <param name="theme">主题。</param>
+    public void PreviewTheme(ThemePreference theme) => ApplyTheme(theme);
+
+    private static void ApplyTheme(ThemePreference theme)
+    {
+        if (Application.Current == null) return;
+
+        Application.Current.RequestedThemeVariant = theme switch
+        {
+            ThemePreference.Light => ThemeVariant.Light,
+            ThemePreference.Dark => ThemeVariant.Dark,
+            _ => ThemeVariant.Default
+        };
+    }
+
+    private void ApplyWorkspacePanels()
+    {
+        foreach (PanelLayoutState saved in _workspace.Panels)
+        {
+            PanelViewModel? panel = Panels.FirstOrDefault(p => p.Id == saved.Id);
+            if (panel == null) continue;
+
+            if (Enum.TryParse(saved.Dock, ignoreCase: true, out DockPosition dock)) panel.Dock = dock;
+            panel.IsOpen = saved.IsOpen;
+            panel.IsFloating = saved.IsOpen && saved.IsFloating;
+            panel.IsTopmost = saved.IsTopmost;
         }
 
-        OnPropertyChanged(nameof(ThemeLabel));
+        RefreshZones();
+    }
+
+    /// <summary>保存窗口与面板布局；由主窗口在关闭时调用。</summary>
+    /// <param name="leftWidth">左侧面板宽度。</param>
+    /// <param name="rightWidth">右侧面板宽度。</param>
+    /// <param name="bottomHeight">底部面板高度。</param>
+    /// <param name="windowWidth">主窗口宽度。</param>
+    /// <param name="windowHeight">主窗口高度。</param>
+    /// <param name="windowX">主窗口 X 坐标。</param>
+    /// <param name="windowY">主窗口 Y 坐标。</param>
+    /// <param name="maximized">主窗口是否最大化。</param>
+    public void SaveWorkspace(
+        double leftWidth,
+        double rightWidth,
+        double bottomHeight,
+        double windowWidth,
+        double windowHeight,
+        int windowX,
+        int windowY,
+        bool maximized)
+    {
+        _workspace.LeftWidth = leftWidth;
+        _workspace.RightWidth = rightWidth;
+        _workspace.BottomHeight = bottomHeight;
+        _workspace.WindowWidth = windowWidth;
+        _workspace.WindowHeight = windowHeight;
+        _workspace.WindowX = windowX;
+        _workspace.WindowY = windowY;
+        _workspace.WindowMaximized = maximized;
+        _workspace.Panels = Panels.Select(panel => new PanelLayoutState
+        {
+            Id = panel.Id,
+            Dock = panel.Dock.ToString(),
+            IsOpen = panel.IsOpen,
+            IsFloating = panel.IsFloating,
+            IsTopmost = panel.IsTopmost
+        }).ToList();
+
+        string? error = WorkspaceStore.Save(SettingsPaths.WorkspaceFile, _workspace);
+        if (error != null) Log.Append($"保存窗口布局失败：{error}");
+    }
+
+    private enum ArcadeStartState
+    {
+        NotRunning,
+        AlreadyRunning,
+        Launched
+    }
+
+    /// <summary>启动序列：按需启动 Arcade-plus，等主线程就绪后再连接。</summary>
+    public async Task StartupSequenceAsync()
+    {
+        if (_startupStarted) return;
+        _startupStarted = true;
+
+        var stopwatch = Stopwatch.StartNew();
+        CancellationToken cancellationToken = _startupCancellation.Token;
+
+        ArcadeStartState state = ArcadeStartState.NotRunning;
+        if (_preferences.Connection.LaunchArcadeOnStartup)
+            state = await LaunchArcadeIfNeededAsync(stopwatch, cancellationToken);
+
+        if (!_preferences.Connection.LaunchArcadeOnStartup && !_preferences.Connection.AutoConnect) return;
+
+        await ConnectWhenBridgeReadyAsync(state, stopwatch, cancellationToken);
+    }
+
+    private async Task<ArcadeStartState> LaunchArcadeIfNeededAsync(
+        Stopwatch stopwatch,
+        CancellationToken cancellationToken)
+    {
+        if (_session.IsConnected) return ArcadeStartState.AlreadyRunning;
+
+        string path = _preferences.Connection.ArcadePlusPath;
+        string processName = GetArcadeProcessName(path);
+
+        if (IsBridgePortListening(_preferences.Connection.Port) || IsProcessRunning(processName))
+        {
+            Log.Append("检测到 Arcade-plus 已在运行，跳过启动。");
+            return ArcadeStartState.AlreadyRunning;
+        }
+
+        if (!IsValidArcadePath(path))
+        {
+            Log.Append($"未启动 Arcade-plus：路径无效或不存在（{path}）。请在“文件 → 首选项…”中重新选择。");
+            return ArcadeStartState.NotRunning;
+        }
+
+        try
+        {
+            var info = new ProcessStartInfo
+            {
+                FileName = path,
+                WorkingDirectory = Path.GetDirectoryName(path)!,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                // BepInEx 5 在 Unity 6 上退出时可能在 Mono 清理阶段崩溃；
+                // 数据已保存，这里只抑制 Unity 的崩溃对话框。
+                Arguments = $"--ao-bridge={_preferences.Connection.Port} -silent-crashes"
+            };
+
+            using Process? process = Process.Start(info);
+            if (process == null)
+            {
+                Log.Append("启动 Arcade-plus 失败：系统没有返回进程信息。");
+                return ArcadeStartState.NotRunning;
+            }
+
+            Log.Append($"已启动 Arcade-plus（PID {process.Id}，+{stopwatch.ElapsedMilliseconds} ms）：{path}");
+
+            // 只做一次很短的崩溃检查；正常初始化交给后续 ping 等待。
+            try
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(300), cancellationToken);
+
+                bool exited;
+                try
+                {
+                    exited = process.HasExited;
+                }
+                catch
+                {
+                    // 进程可能以更高权限运行，无法查询状态；这不影响后续连接尝试。
+                    exited = false;
+                }
+
+                if (exited)
+                {
+                    int exitCode = 0;
+                    try
+                    {
+                        exitCode = process.ExitCode;
+                    }
+                    catch
+                    {
+                        // 忽略退出码读取失败。
+                    }
+
+                    Log.Append($"Arcade-plus 启动后立即退出（退出码 {exitCode}）。请检查运行环境或安全软件拦截。");
+                    return ArcadeStartState.NotRunning;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return ArcadeStartState.NotRunning;
+            }
+
+            return ArcadeStartState.Launched;
+        }
+        catch (Exception ex)
+        {
+            Log.Append($"启动 Arcade-plus 失败：{ex.Message}");
+            return ArcadeStartState.NotRunning;
+        }
+    }
+
+    private async Task ConnectWhenBridgeReadyAsync(
+        ArcadeStartState state,
+        Stopwatch stopwatch,
+        CancellationToken cancellationToken)
+    {
+        if (_session.IsConnected || cancellationToken.IsCancellationRequested) return;
+
+        string host = _preferences.Connection.Host;
+        int port = _preferences.Connection.Port;
+
+        // 已启动或已在运行的 A+ 给足初始化时间；完全没检测到进程时不必空等。
+        TimeSpan timeout = state is ArcadeStartState.Launched or ArcadeStartState.AlreadyRunning
+            ? TimeSpan.FromSeconds(60)
+            : TimeSpan.FromSeconds(8);
+
+        if (state == ArcadeStartState.Launched)
+            Log.Append($"等待 Arcade-plus 主线程就绪（{host}:{port}，最多 60 秒）…");
+
+        PingInfo? ping = await BridgeProbe.WaitForReadyAsync(host, port, timeout, cancellationToken);
+        if (cancellationToken.IsCancellationRequested) return;
+
+        if (ping == null)
+        {
+            Log.Append($"Arcade-plus 未在 {timeout.TotalSeconds:0} 秒内响应。请确认选择的是带 BepInEx 补丁的目录，且日志中出现 “AO bridge listening”。");
+            return;
+        }
+
+        string readyNote = ping.Ready switch
+        {
+            true => "，编辑器已就绪",
+            false => "，编辑器尚未就绪（连接后打开工程会自动刷新）",
+            null => "（旧版补丁，无就绪标志）"
+        };
+        Log.Append($"Arcade-plus 主线程已响应（+{stopwatch.ElapsedMilliseconds} ms{readyNote}）。");
+
+        if (_session.IsConnected) return;
+
+        const int startupTimeoutMs = 10000;
+        string? lastError = null;
+
+        for (int attempt = 1; attempt <= 3 && !cancellationToken.IsCancellationRequested; attempt++)
+        {
+            if (_session.IsConnected) return;
+
+            lastError = await TryConnectAsync(startupTimeoutMs);
+            if (lastError == null)
+            {
+                Log.Append($"启动连接完成（+{stopwatch.ElapsedMilliseconds} ms）。");
+                return;
+            }
+
+            if (attempt < 3)
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+        }
+
+        if (!cancellationToken.IsCancellationRequested && lastError != null)
+            Log.Append($"启动后连接失败：{lastError}");
+    }
+
+    private static bool IsValidArcadePath(string path)
+        => !string.IsNullOrWhiteSpace(path)
+           && File.Exists(path)
+           && string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase);
+
+    private static string GetArcadeProcessName(string path)
+    {
+        string? name = string.IsNullOrWhiteSpace(path) ? null : Path.GetFileNameWithoutExtension(path);
+        return string.IsNullOrWhiteSpace(name) ? "Arcade-plus" : name;
+    }
+
+    private static bool IsProcessRunning(string processName)
+    {
+        try
+        {
+            Process[] processes = Process.GetProcessesByName(processName);
+            try
+            {
+                foreach (Process process in processes)
+                {
+                    try
+                    {
+                        if (process.HasExited) continue;
+
+                        // 退出崩溃可能留下没有线程的僵尸进程；不能让它阻止新的启动。
+                        if (process.Threads.Count > 0) return true;
+                    }
+                    catch
+                    {
+                        // 无法读取状态时忽略该进程。
+                    }
+                }
+
+                return false;
+            }
+            finally
+            {
+                foreach (Process process in processes) process.Dispose();
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsBridgePortListening(int port)
+    {
+        try
+        {
+            return IPGlobalProperties.GetIPGlobalProperties()
+                .GetActiveTcpListeners()
+                .Any(endpoint => endpoint.Port == port && IPAddress.IsLoopback(endpoint.Address));
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     // ------------------------------------------------------------ 命令实现
 
     private async Task ConnectAsync()
     {
-        if (!int.TryParse(Project.PortText, out int port) || port <= 0 || port > 65535)
-        {
-            Log.Append("端口无效。");
-            return;
-        }
+        string? error = await TryConnectAsync(_preferences.Connection.TimeoutMs);
+        if (error != null) Log.Append(error);
+    }
+
+    private async Task<string?> TryConnectAsync(int timeoutMs)
+    {
+        string host = _preferences.Connection.Host;
+        int port = _preferences.Connection.Port;
 
         Busy = true;
         try
         {
-            await _session.ConnectAsync(Project.Host.Trim(), port, CancellationToken.None);
+            using var cancellation = new CancellationTokenSource(timeoutMs);
+            await _session.ConnectAsync(host, port, cancellation.Token);
+            return null;
+        }
+        catch (OperationCanceledException)
+        {
+            return $"连接超时：{host}:{port}（{timeoutMs} ms）。";
         }
         catch (Exception ex)
         {
-            Log.Append($"连接失败：{ex.Message}");
+            return $"连接失败：{ex.Message}";
         }
         finally
         {

@@ -1,5 +1,6 @@
 using Ao.Core.Transforms;
 using Ao.Core.Editing;
+using Ao.Core.Preferences;
 using Ao.Bridge.V5;
 
 int failures = 0;
@@ -72,6 +73,84 @@ var overlapping = new ArcObjectData(
     3, 50, 150, 0, 0, 1, 1, "s", 0, "none", "false", null);
 Check("基准组时间重叠时拒绝",
     EditService.ValidateReferenceGroup(new[] { referenceA, overlapping }) != null);
+
+// ------------------------------------------------------------ 首选项存取
+
+string tempRoot = Path.Combine(Path.GetTempPath(), "ao-preferences-test-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(tempRoot);
+
+try
+{
+    string preferencesPath = Path.Combine(tempRoot, "preferences.json");
+    var store = new PreferencesStore(preferencesPath);
+
+    AoPreferences initial = store.Load(out string? missingWarning);
+    Check("首选项文件不存在时使用默认值",
+        missingWarning == null &&
+        initial.Connection.Host == "127.0.0.1" &&
+        initial.Connection.Port == Ao.Bridge.Wire.DefaultPort &&
+        initial.Appearance.Theme == ThemePreference.System);
+
+    initial.Appearance.Theme = ThemePreference.Dark;
+    initial.Connection.Host = " 192.168.1.2 ";
+    initial.Connection.Port = 50000;
+    initial.Connection.LaunchArcadeOnStartup = true;
+    initial.Connection.ArcadePlusPath = @"C:\Games\Arcade-plus\Arcade-plus.exe";
+    initial.Editing.TranslateX = 3.5;
+    initial.Logs.MaxLines = 1200;
+    Check("首选项保存成功", store.Save(initial) == null);
+    Check("保存后不残留临时文件", !File.Exists(preferencesPath + ".tmp"));
+
+    AoPreferences loaded = store.Load(out string? loadWarning);
+    Check("首选项往返一致",
+        loadWarning == null &&
+        loaded.Appearance.Theme == ThemePreference.Dark &&
+        loaded.Connection.Host == "192.168.1.2" &&
+        loaded.Connection.Port == 50000 &&
+        loaded.Connection.LaunchArcadeOnStartup &&
+        loaded.Connection.ArcadePlusPath == @"C:\Games\Arcade-plus\Arcade-plus.exe" &&
+        Math.Abs(loaded.Editing.TranslateX - 3.5) < 1e-9 &&
+        loaded.Logs.MaxLines == 1200);
+
+    File.WriteAllText(preferencesPath, "{ \"connection\": { \"port\": 1234 } }");
+    AoPreferences partial = store.Load(out _);
+    Check("缺字段时按默认值补齐",
+        partial.Appearance.Theme == ThemePreference.System &&
+        partial.Connection.Host == "127.0.0.1" &&
+        partial.Connection.Port == 1234 &&
+        !partial.Connection.LaunchArcadeOnStartup &&
+        partial.Connection.ArcadePlusPath == "" &&
+        partial.Logs.MaxLines == 500);
+
+    File.WriteAllText(preferencesPath,
+        "{ \"connection\": { \"host\": \"  \", \"port\": 99999, \"timeoutMs\": 5 }, " +
+        "\"editing\": { \"scaleFactor\": 99 }, \"logs\": { \"maxLines\": 5 } }");
+    AoPreferences clamped = store.Load(out _);
+    Check("越界值被限制到合法范围",
+        clamped.Connection.Host == "127.0.0.1" &&
+        clamped.Connection.Port == 65535 &&
+        clamped.Connection.TimeoutMs == 100 &&
+        Math.Abs(clamped.Editing.ScaleFactor - 10) < 1e-9 &&
+        clamped.Logs.MaxLines == 100);
+
+    File.WriteAllText(preferencesPath, "{ 这不是 JSON");
+    AoPreferences corrupt = store.Load(out string? corruptWarning);
+    Check("损坏配置回退默认值",
+        corruptWarning != null &&
+        corrupt.Appearance.Theme == ThemePreference.System &&
+        corrupt.Connection.Port == Ao.Bridge.Wire.DefaultPort);
+    Check("损坏配置已备份",
+        Directory.GetFiles(tempRoot, "preferences.json.bak.*").Length == 1);
+
+    File.WriteAllText(preferencesPath, "{ \"schemaVersion\": 1, \"future\": { \"x\": 1 } }");
+    AoPreferences tolerant = store.Load(out string? tolerantWarning);
+    Check("未知字段不影响加载",
+        tolerantWarning == null && tolerant.Appearance.Theme == ThemePreference.System);
+}
+finally
+{
+    Directory.Delete(tempRoot, recursive: true);
+}
 
 Console.WriteLine();
 Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} TEST(S) FAILED");

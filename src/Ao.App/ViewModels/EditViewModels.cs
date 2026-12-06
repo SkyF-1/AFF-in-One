@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using Ao.Bridge.V5;
 using Ao.Core.Editing;
+using Ao.Core.Preferences;
 using Ao.Core.Transforms;
 
 namespace Ao.App.ViewModels;
@@ -113,14 +114,19 @@ public sealed record EditOperationOption(
 public sealed class TransformEditorViewModel : ObservableObject
 {
     private readonly Func<TransformEditorViewModel, Task> _apply;
+    private readonly Func<AoPreferences> _preferences;
     private EditOperationOption? _selectedOperation;
     private bool _isConnected;
 
     /// <summary>创建变换编辑器。</summary>
     /// <param name="apply">应用动作。</param>
-    public TransformEditorViewModel(Func<TransformEditorViewModel, Task> apply)
+    /// <param name="preferences">读取当前首选项，用于提供参数默认值。</param>
+    public TransformEditorViewModel(
+        Func<TransformEditorViewModel, Task> apply,
+        Func<AoPreferences> preferences)
     {
         _apply = apply;
+        _preferences = preferences;
         Operations = new ObservableCollection<EditOperationOption>
         {
             new(
@@ -198,8 +204,23 @@ public sealed class TransformEditorViewModel : ObservableObject
         if (_selectedOperation == null) return;
         foreach (TransformParameter parameter in _selectedOperation.Parameters)
         {
-            Parameters.Add(new OperationParameterViewModel(parameter));
+            Parameters.Add(new OperationParameterViewModel(WithPreferenceDefault(parameter)));
         }
+    }
+
+    private TransformParameter WithPreferenceDefault(TransformParameter parameter)
+    {
+        AoPreferences preferences = _preferences();
+        double value = parameter.Key switch
+        {
+            EditService.TranslateXKey => preferences.Editing.TranslateX,
+            EditService.TranslateYKey => preferences.Editing.TranslateY,
+            EditService.ScaleFactorKey => preferences.Editing.ScaleFactor,
+            EditService.ScaleCenterKey => preferences.Editing.ScaleCenterMs,
+            _ => parameter.DefaultValue
+        };
+
+        return parameter with { DefaultValue = value };
     }
 }
 
@@ -207,14 +228,19 @@ public sealed class TransformEditorViewModel : ObservableObject
 public sealed class SplitEditorViewModel : ObservableObject
 {
     private readonly Func<SplitEditorViewModel, Task> _apply;
+    private readonly Func<AoPreferences> _preferences;
     private EditOperationOption? _selectedOperation;
     private bool _isConnected;
 
     /// <summary>创建切分编辑器。</summary>
     /// <param name="apply">应用动作。</param>
-    public SplitEditorViewModel(Func<SplitEditorViewModel, Task> apply)
+    /// <param name="preferences">读取当前首选项，用于提供参数默认值。</param>
+    public SplitEditorViewModel(
+        Func<SplitEditorViewModel, Task> apply,
+        Func<AoPreferences> preferences)
     {
         _apply = apply;
+        _preferences = preferences;
         Operations = new ObservableCollection<EditOperationOption>
         {
             new(
@@ -262,7 +288,7 @@ public sealed class SplitEditorViewModel : ObservableObject
             {
                 foreach (TransformParameter parameter in value.Parameters)
                 {
-                    Parameters.Add(new OperationParameterViewModel(parameter));
+                    Parameters.Add(new OperationParameterViewModel(WithPreferenceDefault(parameter)));
                 }
             }
             OnPropertyChanged(nameof(Description));
@@ -295,6 +321,19 @@ public sealed class SplitEditorViewModel : ObservableObject
     public void RefreshAvailability() => ApplyCommand.RaiseCanExecuteChanged();
 
     private bool CanApply() => _isConnected && _selectedOperation != null;
+
+    private TransformParameter WithPreferenceDefault(TransformParameter parameter)
+    {
+        AoPreferences preferences = _preferences();
+        double value = parameter.Key switch
+        {
+            EditService.IntervalKey => preferences.Editing.SplitIntervalMs,
+            EditService.PartsKey => preferences.Editing.SplitParts,
+            _ => parameter.DefaultValue
+        };
+
+        return parameter with { DefaultValue = value };
+    }
 }
 
 /// <summary>列表中的一组基准物件。</summary>

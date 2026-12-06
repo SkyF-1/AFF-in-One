@@ -1,0 +1,428 @@
+using System.Globalization;
+using Ao.Core.Preferences;
+
+namespace Ao.App.ViewModels;
+
+/// <summary>
+/// 首选项对话框：编辑一份副本，点“确定/应用”后才提交。
+/// </summary>
+/// <remarks>
+/// 主题在修改时即时预览；取消或直接关闭窗口会恢复到上次提交的主题。
+/// 其余设置只在提交成功后生效。
+/// </remarks>
+public sealed class PreferencesViewModel : ObservableObject
+{
+    private readonly Func<AoPreferences, string?> _commit;
+    private readonly Action<ThemePreference> _previewTheme;
+
+    private int _themeIndex;
+    private string _host;
+    private string _portText;
+    private bool _autoConnect;
+    private bool _launchArcade;
+    private string _arcadePlusPath;
+    private string _timeoutText;
+    private string _translateXText;
+    private string _translateYText;
+    private string _scaleFactorText;
+    private string _scaleCenterText;
+    private string _splitIntervalText;
+    private string _splitPartsText;
+    private string _maxLinesText;
+    private string _errorMessage = "";
+    private bool _canSave = true;
+    private ThemePreference _baselineTheme;
+
+    /// <summary>创建对话框视图模型。</summary>
+    /// <param name="current">当前生效的首选项。</param>
+    /// <param name="commit">提交首选项；返回 <c>null</c> 表示成功，否则为错误说明。</param>
+    /// <param name="previewTheme">即时预览主题。</param>
+    public PreferencesViewModel(
+        AoPreferences current,
+        Func<AoPreferences, string?> commit,
+        Action<ThemePreference> previewTheme)
+    {
+        _commit = commit;
+        _previewTheme = previewTheme;
+        ThemeOptions = new[] { "跟随系统", "浅色", "深色" };
+
+        _baselineTheme = current.Appearance.Theme;
+        _themeIndex = (int)current.Appearance.Theme;
+        _host = current.Connection.Host;
+        _portText = current.Connection.Port.ToString(CultureInfo.InvariantCulture);
+        _autoConnect = current.Connection.AutoConnect;
+        _launchArcade = current.Connection.LaunchArcadeOnStartup;
+        _arcadePlusPath = current.Connection.ArcadePlusPath;
+        _timeoutText = current.Connection.TimeoutMs.ToString(CultureInfo.InvariantCulture);
+        _translateXText = FormatNumber(current.Editing.TranslateX);
+        _translateYText = FormatNumber(current.Editing.TranslateY);
+        _scaleFactorText = FormatNumber(current.Editing.ScaleFactor);
+        _scaleCenterText = FormatNumber(current.Editing.ScaleCenterMs);
+        _splitIntervalText = FormatNumber(current.Editing.SplitIntervalMs);
+        _splitPartsText = FormatNumber(current.Editing.SplitParts);
+        _maxLinesText = current.Logs.MaxLines.ToString(CultureInfo.InvariantCulture);
+
+        OkCommand = new RelayCommand(Ok, () => CanSave);
+        ApplyCommand = new RelayCommand(Apply, () => CanSave);
+        CancelCommand = new RelayCommand(Cancel);
+        ResetDefaultsCommand = new RelayCommand(ResetDefaults);
+    }
+
+    /// <summary>请求关闭对话框。</summary>
+    public event EventHandler? CloseRequested;
+
+    /// <summary>主题选项的显示文本。</summary>
+    public IReadOnlyList<string> ThemeOptions { get; }
+
+    /// <summary>主题选项索引：0 跟随系统、1 浅色、2 深色。</summary>
+    public int ThemeIndex
+    {
+        get => _themeIndex;
+        set
+        {
+            if (!Set(ref _themeIndex, value)) return;
+            if (value is >= 0 and <= 2) _previewTheme((ThemePreference)value);
+            Validate();
+        }
+    }
+
+    /// <summary>桥接地址。</summary>
+    public string Host
+    {
+        get => _host;
+        set { if (Set(ref _host, value)) Validate(); }
+    }
+
+    /// <summary>桥接端口。</summary>
+    public string PortText
+    {
+        get => _portText;
+        set { if (Set(ref _portText, value)) Validate(); }
+    }
+
+    /// <summary>启动后自动连接。</summary>
+    public bool AutoConnect
+    {
+        get => _autoConnect;
+        set { if (Set(ref _autoConnect, value)) Validate(); }
+    }
+
+    /// <summary>是否可以在界面上修改“自动连接”。勾选启动 Arcade-plus 时强制开启。</summary>
+    public bool IsAutoConnectEditable => !_launchArcade;
+
+    /// <summary>启动 AO 时是否启动 Arcade-plus；勾选后必然自动连接。</summary>
+    public bool LaunchArcadeOnStartup
+    {
+        get => _launchArcade;
+        set
+        {
+            if (!Set(ref _launchArcade, value)) return;
+
+            OnPropertyChanged(nameof(IsAutoConnectEditable));
+            if (value && !_autoConnect)
+            {
+                _autoConnect = true;
+                OnPropertyChanged(nameof(AutoConnect));
+            }
+
+            Validate();
+        }
+    }
+
+    /// <summary>Arcade-plus 可执行文件路径。</summary>
+    public string ArcadePlusPath
+    {
+        get => _arcadePlusPath;
+        set { if (Set(ref _arcadePlusPath, value)) Validate(); }
+    }
+
+    /// <summary>连接超时（毫秒）。</summary>
+    public string TimeoutText
+    {
+        get => _timeoutText;
+        set { if (Set(ref _timeoutText, value)) Validate(); }
+    }
+
+    /// <summary>平移默认 X 偏移量。</summary>
+    public string TranslateXText
+    {
+        get => _translateXText;
+        set { if (Set(ref _translateXText, value)) Validate(); }
+    }
+
+    /// <summary>平移默认 Y 偏移量。</summary>
+    public string TranslateYText
+    {
+        get => _translateYText;
+        set { if (Set(ref _translateYText, value)) Validate(); }
+    }
+
+    /// <summary>缩放默认倍率。</summary>
+    public string ScaleFactorText
+    {
+        get => _scaleFactorText;
+        set { if (Set(ref _scaleFactorText, value)) Validate(); }
+    }
+
+    /// <summary>缩放默认中心（毫秒）。</summary>
+    public string ScaleCenterText
+    {
+        get => _scaleCenterText;
+        set { if (Set(ref _scaleCenterText, value)) Validate(); }
+    }
+
+    /// <summary>按时间切分的默认间隔（毫秒）。</summary>
+    public string SplitIntervalText
+    {
+        get => _splitIntervalText;
+        set { if (Set(ref _splitIntervalText, value)) Validate(); }
+    }
+
+    /// <summary>按份数切分的默认份数。</summary>
+    public string SplitPartsText
+    {
+        get => _splitPartsText;
+        set { if (Set(ref _splitPartsText, value)) Validate(); }
+    }
+
+    /// <summary>日志最大行数。</summary>
+    public string MaxLinesText
+    {
+        get => _maxLinesText;
+        set { if (Set(ref _maxLinesText, value)) Validate(); }
+    }
+
+    /// <summary>当前输入是否有效。</summary>
+    public bool CanSave
+    {
+        get => _canSave;
+        private set
+        {
+            if (!Set(ref _canSave, value)) return;
+            OkCommand.RaiseCanExecuteChanged();
+            ApplyCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    /// <summary>错误提示；为空表示没有错误。</summary>
+    public string ErrorMessage
+    {
+        get => _errorMessage;
+        private set
+        {
+            if (Set(ref _errorMessage, value)) OnPropertyChanged(nameof(HasError));
+        }
+    }
+
+    /// <summary>是否显示错误提示。</summary>
+    public bool HasError => _errorMessage.Length > 0;
+
+    /// <summary>确定。</summary>
+    public RelayCommand OkCommand { get; }
+
+    /// <summary>应用但不关闭。</summary>
+    public RelayCommand ApplyCommand { get; }
+
+    /// <summary>取消。</summary>
+    public RelayCommand CancelCommand { get; }
+
+    /// <summary>把所有字段恢复为默认值（仍需点确定才会保存）。</summary>
+    public RelayCommand ResetDefaultsCommand { get; }
+
+    /// <summary>窗口正在关闭时调用；未提交的主题改动会被还原。</summary>
+    public void OnWindowClosing() => RevertPreview();
+
+    private void Ok()
+    {
+        if (TryApply()) CloseRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void Apply() => TryApply();
+
+    private void Cancel()
+    {
+        RevertPreview();
+        CloseRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RevertPreview() => _previewTheme(_baselineTheme);
+
+    private bool TryApply()
+    {
+        if (!TryBuild(out AoPreferences preferences, out string? error))
+        {
+            ErrorMessage = error ?? "输入无效。";
+            return false;
+        }
+
+        string? commitError = _commit(preferences);
+        if (commitError != null)
+        {
+            ErrorMessage = commitError;
+            return false;
+        }
+
+        _baselineTheme = preferences.Appearance.Theme;
+        ErrorMessage = "";
+        return true;
+    }
+
+    private void ResetDefaults()
+    {
+        AoPreferences defaults = AoPreferences.CreateDefault();
+        _themeIndex = (int)defaults.Appearance.Theme;
+        _host = defaults.Connection.Host;
+        _portText = defaults.Connection.Port.ToString(CultureInfo.InvariantCulture);
+        _autoConnect = defaults.Connection.AutoConnect;
+        _launchArcade = defaults.Connection.LaunchArcadeOnStartup;
+        _arcadePlusPath = defaults.Connection.ArcadePlusPath;
+        _timeoutText = defaults.Connection.TimeoutMs.ToString(CultureInfo.InvariantCulture);
+        _translateXText = FormatNumber(defaults.Editing.TranslateX);
+        _translateYText = FormatNumber(defaults.Editing.TranslateY);
+        _scaleFactorText = FormatNumber(defaults.Editing.ScaleFactor);
+        _scaleCenterText = FormatNumber(defaults.Editing.ScaleCenterMs);
+        _splitIntervalText = FormatNumber(defaults.Editing.SplitIntervalMs);
+        _splitPartsText = FormatNumber(defaults.Editing.SplitParts);
+        _maxLinesText = defaults.Logs.MaxLines.ToString(CultureInfo.InvariantCulture);
+
+        OnPropertyChanged(nameof(ThemeIndex));
+        OnPropertyChanged(nameof(Host));
+        OnPropertyChanged(nameof(PortText));
+        OnPropertyChanged(nameof(AutoConnect));
+        OnPropertyChanged(nameof(LaunchArcadeOnStartup));
+        OnPropertyChanged(nameof(IsAutoConnectEditable));
+        OnPropertyChanged(nameof(ArcadePlusPath));
+        OnPropertyChanged(nameof(TimeoutText));
+        OnPropertyChanged(nameof(TranslateXText));
+        OnPropertyChanged(nameof(TranslateYText));
+        OnPropertyChanged(nameof(ScaleFactorText));
+        OnPropertyChanged(nameof(ScaleCenterText));
+        OnPropertyChanged(nameof(SplitIntervalText));
+        OnPropertyChanged(nameof(SplitPartsText));
+        OnPropertyChanged(nameof(MaxLinesText));
+
+        _previewTheme(defaults.Appearance.Theme);
+        Validate();
+    }
+
+    private void Validate()
+    {
+        bool valid = TryBuild(out _, out string? error);
+        CanSave = valid;
+        ErrorMessage = valid ? "" : error ?? "输入无效。";
+    }
+
+    private bool TryBuild(out AoPreferences preferences, out string? error)
+    {
+        preferences = AoPreferences.CreateDefault();
+        error = null;
+
+        if (string.IsNullOrWhiteSpace(Host))
+        {
+            error = "连接地址不能为空。";
+            return false;
+        }
+
+        if (!TryParseInt(PortText, 1, 65535, out int port))
+        {
+            error = "端口必须是 1–65535 的整数。";
+            return false;
+        }
+
+        if (!TryParseInt(TimeoutText, 100, 30000, out int timeout))
+        {
+            error = "连接超时必须是 100–30000 毫秒的整数。";
+            return false;
+        }
+
+        if (LaunchArcadeOnStartup && !IsArcadePathValid(ArcadePlusPath))
+        {
+            error = "已勾选启动 Arcade-plus，请选择有效的 Arcade-plus.exe。";
+            return false;
+        }
+
+        if (!TryParseDouble(TranslateXText, -10, 10, out double translateX))
+        {
+            error = "平移 X 必须在 -10 到 10 之间。";
+            return false;
+        }
+
+        if (!TryParseDouble(TranslateYText, -10, 10, out double translateY))
+        {
+            error = "平移 Y 必须在 -10 到 10 之间。";
+            return false;
+        }
+
+        if (!TryParseDouble(ScaleFactorText, 0.01, 10, out double scaleFactor))
+        {
+            error = "缩放倍率必须在 0.01 到 10 之间。";
+            return false;
+        }
+
+        if (!TryParseDouble(ScaleCenterText, -1, 10_000_000, out double scaleCenter))
+        {
+            error = "缩放中心必须是 -1 到 10000000 之间的毫秒数。";
+            return false;
+        }
+
+        if (!TryParseDouble(SplitIntervalText, 1, 600_000, out double splitInterval))
+        {
+            error = "切分间隔必须在 1 到 600000 毫秒之间。";
+            return false;
+        }
+
+        if (!TryParseDouble(SplitPartsText, 2, 1000, out double splitParts))
+        {
+            error = "切分份数必须在 2 到 1000 之间。";
+            return false;
+        }
+
+        if (!TryParseInt(MaxLinesText, 100, 10000, out int maxLines))
+        {
+            error = "日志最大行数必须是 100–10000 的整数。";
+            return false;
+        }
+
+        preferences.Appearance.Theme = ThemeIndex is >= 0 and <= 2
+            ? (ThemePreference)ThemeIndex
+            : ThemePreference.System;
+        preferences.Connection.Host = Host.Trim();
+        preferences.Connection.Port = port;
+        preferences.Connection.AutoConnect = AutoConnect || LaunchArcadeOnStartup;
+        preferences.Connection.TimeoutMs = timeout;
+        preferences.Connection.LaunchArcadeOnStartup = LaunchArcadeOnStartup;
+        preferences.Connection.ArcadePlusPath = ArcadePlusPath.Trim();
+        preferences.Editing.TranslateX = translateX;
+        preferences.Editing.TranslateY = translateY;
+        preferences.Editing.ScaleFactor = scaleFactor;
+        preferences.Editing.ScaleCenterMs = scaleCenter;
+        preferences.Editing.SplitIntervalMs = splitInterval;
+        preferences.Editing.SplitParts = splitParts;
+        preferences.Logs.MaxLines = maxLines;
+        preferences.Normalize();
+        return true;
+    }
+
+    private static bool IsArcadePathValid(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+
+        string trimmed = path.Trim();
+        return string.Equals(Path.GetExtension(trimmed), ".exe", StringComparison.OrdinalIgnoreCase)
+               && File.Exists(trimmed);
+    }
+
+    private static bool TryParseInt(string? text, int minimum, int maximum, out int value)
+        => int.TryParse(text?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value)
+           && value >= minimum
+           && value <= maximum;
+
+    private static bool TryParseDouble(string? text, double minimum, double maximum, out double value)
+        => (double.TryParse(text?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+            || double.TryParse(text?.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out value))
+           && value >= minimum
+           && value <= maximum;
+
+    private static string FormatNumber(double value)
+        => value.ToString("0.####", CultureInfo.InvariantCulture);
+}

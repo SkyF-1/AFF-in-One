@@ -24,7 +24,7 @@ namespace AFFinOne.AoBridge
 		public const string PluginName = "AFF in One — AO Bridge";
 
 		/// <summary>插件版本。</summary>
-		public const string PluginVersion = "1.2.0";
+		public const string PluginVersion = "1.3.0";
 
 		private BridgeCore core;
 
@@ -39,6 +39,12 @@ namespace AFFinOne.AoBridge
 		private void Update()
 		{
 			if (core != null) core.Tick();
+		}
+
+		/// <summary>退出时尽早停止桥线程，避免 Mono 关闭域时仍有后台线程在运行。</summary>
+		private void OnApplicationQuit()
+		{
+			if (core != null) core.Stop();
 		}
 
 		private void OnDestroy()

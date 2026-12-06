@@ -1,26 +1,37 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
-using Ao.Bridge;
 using Ao.Bridge.V5;
 
 namespace Ao.App.ViewModels;
 
-/// <summary>工程面板：文件夹、难度、文件路径与连接参数。</summary>
+/// <summary>工程面板：文件夹、难度、文件路径与连接信息。</summary>
+/// <remarks>连接地址与端口在首选项中修改，这里只展示当前目标。</remarks>
 public sealed class ProjectContentViewModel : ObservableObject
 {
     private string _folder = "(未打开工程)";
     private string _difficulty = "-";
     private string _affPath = "(无)";
-    private string _host = "127.0.0.1";
-    private string _portText = Wire.DefaultPort.ToString(CultureInfo.InvariantCulture);
+    private string _host;
+    private string _portText;
 
     /// <summary>创建面板内容。</summary>
     /// <param name="connect">连接命令。</param>
     /// <param name="disconnect">断开命令。</param>
-    public ProjectContentViewModel(AsyncRelayCommand connect, AsyncRelayCommand disconnect)
+    /// <param name="openPreferences">打开首选项命令。</param>
+    /// <param name="host">当前连接地址。</param>
+    /// <param name="port">当前连接端口。</param>
+    public ProjectContentViewModel(
+        AsyncRelayCommand connect,
+        AsyncRelayCommand disconnect,
+        RelayCommand openPreferences,
+        string host,
+        int port)
     {
         ConnectCommand = connect;
         DisconnectCommand = disconnect;
+        OpenPreferencesCommand = openPreferences;
+        _host = host;
+        _portText = port.ToString(CultureInfo.InvariantCulture);
     }
 
     /// <summary>工程文件夹。</summary>
@@ -44,25 +55,35 @@ public sealed class ProjectContentViewModel : ObservableObject
         set => Set(ref _affPath, value);
     }
 
-    /// <summary>连接地址。</summary>
-    public string Host
-    {
-        get => _host;
-        set => Set(ref _host, value);
-    }
+    /// <summary>连接地址（只读；在首选项中修改）。</summary>
+    public string Host => _host;
 
-    /// <summary>连接端口。</summary>
-    public string PortText
-    {
-        get => _portText;
-        set => Set(ref _portText, value);
-    }
+    /// <summary>连接端口（只读；在首选项中修改）。</summary>
+    public string PortText => _portText;
+
+    /// <summary>连接目标的显示文本。</summary>
+    public string ConnectionText => $"{_host}:{_portText}";
 
     /// <summary>连接命令。</summary>
     public AsyncRelayCommand ConnectCommand { get; }
 
     /// <summary>断开命令。</summary>
     public AsyncRelayCommand DisconnectCommand { get; }
+
+    /// <summary>打开首选项命令。</summary>
+    public RelayCommand OpenPreferencesCommand { get; }
+
+    /// <summary>更新展示的连接目标。</summary>
+    /// <param name="host">地址。</param>
+    /// <param name="port">端口。</param>
+    public void SetConnection(string host, int port)
+    {
+        _host = host;
+        _portText = port.ToString(CultureInfo.InvariantCulture);
+        OnPropertyChanged(nameof(Host));
+        OnPropertyChanged(nameof(PortText));
+        OnPropertyChanged(nameof(ConnectionText));
+    }
 }
 
 /// <summary>选择面板：A+ 当前选中的物件。</summary>
@@ -107,10 +128,13 @@ public sealed class LogContentViewModel : ObservableObject
 {
     private readonly List<string> _lines = new();
     private string _text = "";
+    private int _maxLines;
 
     /// <summary>创建面板内容。</summary>
-    public LogContentViewModel()
+    /// <param name="maxLines">保留的最大行数。</param>
+    public LogContentViewModel(int maxLines = 500)
     {
+        _maxLines = Math.Clamp(maxLines, 100, 10000);
         ClearCommand = new RelayCommand(Clear);
     }
 
@@ -121,6 +145,21 @@ public sealed class LogContentViewModel : ObservableObject
         private set => Set(ref _text, value);
     }
 
+    /// <summary>保留的最大行数；调小时立即截断。</summary>
+    public int MaxLines
+    {
+        get => _maxLines;
+        set
+        {
+            int clamped = Math.Clamp(value, 100, 10000);
+            if (_maxLines == clamped) return;
+
+            _maxLines = clamped;
+            Trim();
+            Text = string.Join(Environment.NewLine, _lines);
+        }
+    }
+
     /// <summary>清空命令。</summary>
     public RelayCommand ClearCommand { get; }
 
@@ -129,7 +168,7 @@ public sealed class LogContentViewModel : ObservableObject
     public void Append(string message)
     {
         _lines.Add($"[{DateTime.Now:HH:mm:ss}] {message}");
-        if (_lines.Count > 500) _lines.RemoveRange(0, _lines.Count - 500);
+        Trim();
         Text = string.Join(Environment.NewLine, _lines);
     }
 
@@ -138,5 +177,10 @@ public sealed class LogContentViewModel : ObservableObject
     {
         _lines.Clear();
         Text = "";
+    }
+
+    private void Trim()
+    {
+        if (_lines.Count > _maxLines) _lines.RemoveRange(0, _lines.Count - _maxLines);
     }
 }

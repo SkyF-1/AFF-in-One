@@ -43,3 +43,31 @@ public sealed class BridgeException : Exception
     }
 }
 
+/// <summary>
+/// <c>ping</c> 的结果：判断 Arcade-plus 的主线程是否已经开始处理请求。
+/// </summary>
+/// <remarks>
+/// <para>
+/// 桥接端口在插件 <c>Awake</c> 阶段就会监听，但请求要等 Unity 主线程的
+/// <c>Update</c> 调用 <c>Tick</c> 后才处理。因此只检查 TCP 可连会造成误判；
+/// 能成功收到 <c>ping</c> 响应才说明主线程已经就绪。
+/// </para>
+/// <para>
+/// <see cref="Tick"/> 与 <see cref="Ready"/> 是后加字段。旧版补丁不返回它们，
+/// 反序列化结果为 <c>null</c>，调用方仍可把“收到响应”本身当作就绪信号。
+/// </para>
+/// </remarks>
+public sealed class PingInfo
+{
+    /// <summary>协议版本。</summary>
+    public string Version { get; set; } = "";
+
+    /// <summary>补丁主线程已经执行的 <c>Tick</c> 次数；旧版补丁为 <c>null</c>。</summary>
+    public long? Tick { get; set; }
+
+    /// <summary>
+    /// 编辑场景是否就绪（工程、选择、命令管理器都已存在）；旧版补丁为 <c>null</c>。
+    /// </summary>
+    public bool? Ready { get; set; }
+}
+

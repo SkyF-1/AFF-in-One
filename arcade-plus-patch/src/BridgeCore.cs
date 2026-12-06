@@ -51,6 +51,7 @@ namespace AFFinOne.AoBridge
 		private string chartId = Guid.NewGuid().ToString("N");
 		private long revision;
 		private long lastPublishedRevision = -1;
+		private long tickCount;
 		private ArcGameplayManager subscribedManager;
 		private AdeCommandManager subscribedCommandManager;
 		private string lastTransactionId;
@@ -86,6 +87,7 @@ namespace AFFinOne.AoBridge
 		/// <summary>停止监听并关闭所有客户端会话。</summary>
 		public void Stop()
 		{
+			if (!running && listener == null) return;
 			running = false;
 
 			try
@@ -94,6 +96,16 @@ namespace AFFinOne.AoBridge
 			}
 			catch (Exception)
 			{
+			}
+			listener = null;
+
+			// 先停掉接收线程，确保 Stop 之后不会再产生新会话。
+			Thread accept = acceptThread;
+			acceptThread = null;
+			if (accept != null && accept != Thread.CurrentThread)
+			{
+				try { accept.Join(500); }
+				catch (Exception) { }
 			}
 
 			Session[] snapshot;
@@ -104,7 +116,15 @@ namespace AFFinOne.AoBridge
 			}
 
 			for (int i = 0; i < snapshot.Length; i++) snapshot[i].Close();
-			listener = null;
+
+			// 等待读线程真正退出，避免 Mono 关闭域时仍有线程在托管代码里。
+			for (int i = 0; i < snapshot.Length; i++) snapshot[i].Join(500);
+
+			// 退出阶段不再处理残留请求，避免触碰已经销毁的 Unity 对象。
+			Action pending;
+			while (mainThreadQueue.TryDequeue(out pending))
+			{
+			}
 
 			if (subscribedManager != null)
 			{
@@ -130,11 +150,16 @@ namespace AFFinOne.AoBridge
 
 				subscribedCommandManager = null;
 			}
+
+			log("[AO] bridge stopped");
 		}
 
 		/// <summary>每帧由插件在主线程调用：处理排队请求并推送谱面变化。</summary>
 		public void Tick()
 		{
+			if (!running) return;
+
+			tickCount++;
 			EnsureSubscribed();
 			EnsureCommandSubscription();
 
@@ -297,7 +322,12 @@ namespace AFFinOne.AoBridge
 			switch (method)
 			{
 				case "ping":
-					return new JObject { ["Version"] = ProtocolVersion };
+					return new JObject
+					{
+						["Version"] = ProtocolVersion,
+						["Tick"] = tickCount,
+						["Ready"] = IsEditorReady
+					};
 
 				case "project.info":
 					return ProjectInfo();
@@ -345,6 +375,20 @@ namespace AFFinOne.AoBridge
 		private static bool IsChartLoaded
 		{
 			get { return ArcGameplayManager.Instance != null && ArcGameplayManager.Instance.Chart != null; }
+		}
+
+		/// <summary>
+		/// 编辑场景是否已经就绪。主菜单阶段这些管理器可能还不存在；
+		/// AO 用它判断“A+ 已能响应请求”还是“编辑器也准备好了”。
+		/// </summary>
+		private static bool IsEditorReady
+		{
+			get
+			{
+				return AdeProjectManager.Instance != null &&
+					AdeSelectionManager.Instance != null &&
+					AdeCommandManager.Instance != null;
+			}
 		}
 
 		private static void RequireChart()
@@ -1016,6 +1060,7 @@ namespace AFFinOne.AoBridge
 			private readonly StreamWriter writer;
 			private readonly object writeLock = new object();
 			private volatile bool closed;
+			private Thread readingThread;
 
 			public Session(TcpClient client)
 			{
@@ -1058,7 +1103,22 @@ namespace AFFinOne.AoBridge
 					Name = "AoBridgeClient"
 				};
 
+				readingThread = thread;
 				thread.Start();
+			}
+
+			public void Join(int millisecondsTimeout)
+			{
+				Thread thread = readingThread;
+				if (thread == null || thread == Thread.CurrentThread) return;
+
+				try
+				{
+					thread.Join(millisecondsTimeout);
+				}
+				catch (Exception)
+				{
+				}
 			}
 
 			public void Send(string json)

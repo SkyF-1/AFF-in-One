@@ -1,0 +1,46 @@
+using Ao.App.ViewModels;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+
+namespace Ao.App.Views;
+
+/// <summary>首选项对话框；关闭时还原未提交的主题预览。</summary>
+public partial class PreferencesWindow : Window
+{
+    /// <summary>创建窗口。</summary>
+    public PreferencesWindow()
+    {
+        InitializeComponent();
+    }
+
+    /// <inheritdoc />
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        if (DataContext is PreferencesViewModel viewModel) viewModel.OnWindowClosing();
+        base.OnClosing(e);
+    }
+
+    private async void OnBrowseArcadePlus(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not PreferencesViewModel viewModel) return;
+
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "选择 Arcade-plus.exe",
+            AllowMultiple = false,
+            FileTypeFilter = new[]
+            {
+                new FilePickerFileType("可执行文件")
+                {
+                    Patterns = new[] { "*.exe" }
+                }
+            }
+        });
+
+        if (files.Count == 0) return;
+
+        string? path = files[0].TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path)) viewModel.ArcadePlusPath = path;
+    }
+}

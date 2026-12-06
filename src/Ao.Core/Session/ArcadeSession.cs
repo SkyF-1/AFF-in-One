@@ -103,6 +103,22 @@ public sealed class ArcadeSession : IAsyncDisposable
         }
         catch (Exception ex)
         {
+            BridgeClient? client = _client;
+            _client = null;
+            if (client != null)
+            {
+                client.EventReceived -= OnBridgeEvent;
+                client.Closed -= OnBridgeClosed;
+                try
+                {
+                    await client.DisposeAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                    // 清理失败不应覆盖原始连接错误。
+                }
+            }
+
             LastError = ex.Message;
             Connection = ConnectionState.Disconnected;
             RaiseState();

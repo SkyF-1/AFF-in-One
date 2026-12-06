@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Ao.App.Settings;
 using Ao.App.ViewModels;
 using Avalonia;
 using Avalonia.Controls;
@@ -44,22 +45,111 @@ public partial class MainWindow : Window
         WindowShortcuts.HandlePreviewKeyDown(e, DataContext as MainWindowViewModel);
     }
 
+    /// <inheritdoc />
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        if (_viewModel == null) return;
+
+        RestoreWindowBounds(_viewModel.Workspace);
+
+        foreach (PanelViewModel panel in _viewModel.Panels)
+        {
+            if (panel.IsOpen && panel.IsFloating) ShowFloating(panel);
+        }
+
+        _ = _viewModel.StartupSequenceAsync();
+    }
+
+    /// <inheritdoc />
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        if (_viewModel != null)
+        {
+            CaptureDockMetrics();
+            PixelPoint position = Position;
+            _viewModel.SaveWorkspace(
+                _leftWidth,
+                _rightWidth,
+                _bottomHeight,
+                Width,
+                Height,
+                position.X,
+                position.Y,
+                WindowState == Avalonia.Controls.WindowState.Maximized);
+        }
+
+        base.OnClosing(e);
+    }
+
+    private void RestoreWindowBounds(WorkspaceState workspace)
+    {
+        Width = Math.Max(MinWidth, workspace.WindowWidth);
+        Height = Math.Max(MinHeight, workspace.WindowHeight);
+
+        if (workspace.WindowX is int x && workspace.WindowY is int y)
+        {
+            var point = new PixelPoint(x, y);
+            var rect = new PixelRect(
+                point,
+                new PixelSize((int)Width, (int)Height));
+
+            bool visible = Screens.All.Any(screen => screen.WorkingArea.Intersects(rect));
+            if (visible)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                Position = point;
+            }
+        }
+
+        if (workspace.WindowMaximized) WindowState = Avalonia.Controls.WindowState.Maximized;
+    }
+
+    private void CaptureDockMetrics()
+    {
+        if (LeftColumn.Width.Value > 0) _leftWidth = LeftColumn.Width.Value;
+        if (RightColumn.Width.Value > 0) _rightWidth = RightColumn.Width.Value;
+        if (BottomRow.Height.Value > 0) _bottomHeight = BottomRow.Height.Value;
+    }
+
     // ------------------------------------------------------------ 面板 / 浮动
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
-        if (_viewModel != null) _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        if (_viewModel != null)
+        {
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.PreferencesRequested -= OnPreferencesRequested;
+        }
 
         _viewModel = DataContext as MainWindowViewModel;
         if (_viewModel == null) return;
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        _viewModel.PreferencesRequested += OnPreferencesRequested;
         foreach (PanelViewModel panel in _viewModel.Panels)
         {
             panel.PropertyChanged += OnPanelPropertyChanged;
         }
 
+        _leftWidth = _viewModel.Workspace.LeftWidth;
+        _rightWidth = _viewModel.Workspace.RightWidth;
+        _bottomHeight = _viewModel.Workspace.BottomHeight;
         UpdateDockMetrics();
+    }
+
+    private async void OnPreferencesRequested(object? sender, EventArgs e)
+    {
+        if (_viewModel == null) return;
+
+        var dialogViewModel = new PreferencesViewModel(
+            _viewModel.Preferences,
+            _viewModel.CommitPreferences,
+            _viewModel.PreviewTheme);
+        var window = new PreferencesWindow { DataContext = dialogViewModel };
+        dialogViewModel.CloseRequested += (_, _) => window.Close();
+
+        await window.ShowDialog(this);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)

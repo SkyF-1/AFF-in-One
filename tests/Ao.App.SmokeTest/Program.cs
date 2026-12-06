@@ -6,6 +6,10 @@ using Avalonia.Input;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
 
+string smokeConfig = Path.Combine(Path.GetTempPath(), "ao-smoke-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(smokeConfig);
+Environment.SetEnvironmentVariable("AO_CONFIG_DIR", smokeConfig);
+
 AppBuilder.Configure<Ao.App.App>()
     .UsePlatformDetect()
     .SetupWithoutStarting();
@@ -24,6 +28,9 @@ void Check(string name, bool ok)
     failures++;
     Console.WriteLine($"FAIL  {name}");
 }
+
+Check("测试配置目录已隔离",
+    Ao.Core.Preferences.SettingsPaths.ConfigDirectory == Path.GetFullPath(smokeConfig));
 
 Check("默认布局",
     viewModel.LeftPanel?.Id == "project" &&
@@ -172,6 +179,62 @@ viewModel.CycleThemeCommand.Execute(null);
 Check("回到跟随系统", viewModel.ThemeLabel.Contains("跟随系统") &&
                      Application.Current?.RequestedThemeVariant == ThemeVariant.Default);
 
+// ------------------------------------------------------------ 首选项对话框
+
+var dialogPreferences = Ao.Core.Preferences.AoPreferences.CreateDefault();
+Ao.Core.Preferences.AoPreferences? committed = null;
+var previewedTheme = Ao.Core.Preferences.ThemePreference.System;
+var preferencesViewModel = new PreferencesViewModel(
+    dialogPreferences,
+    preferences =>
+    {
+        committed = preferences;
+        return null;
+    },
+    theme => previewedTheme = theme);
+
+preferencesViewModel.PortText = "70000";
+Check("端口越界时禁止保存", !preferencesViewModel.CanSave);
+preferencesViewModel.PortText = "40513";
+Check("端口合法时允许保存", preferencesViewModel.CanSave);
+
+preferencesViewModel.LaunchArcadeOnStartup = true;
+Check("勾选启动 A+ 会强制自动连接",
+    preferencesViewModel.AutoConnect && !preferencesViewModel.IsAutoConnectEditable);
+Check("勾选启动但未选路径时禁止保存", !preferencesViewModel.CanSave);
+
+string dummyArcade = Path.Combine(smokeConfig, "Arcade-plus.exe");
+File.WriteAllText(dummyArcade, "");
+preferencesViewModel.ArcadePlusPath = dummyArcade;
+Check("选择有效路径后允许保存", preferencesViewModel.CanSave);
+
+preferencesViewModel.ThemeIndex = 2;
+Check("切换主题会即时预览",
+    previewedTheme == Ao.Core.Preferences.ThemePreference.Dark);
+preferencesViewModel.ApplyCommand.Execute(null);
+Check("应用会提交首选项",
+    committed != null &&
+    committed.Appearance.Theme == Ao.Core.Preferences.ThemePreference.Dark &&
+    committed.Connection.Port == 40513 &&
+    committed.Connection.LaunchArcadeOnStartup &&
+    committed.Connection.AutoConnect &&
+    committed.Connection.ArcadePlusPath == dummyArcade);
+
+var cancelViewModel = new PreferencesViewModel(
+    dialogPreferences,
+    _ => null,
+    theme => previewedTheme = theme);
+cancelViewModel.ThemeIndex = 1;
+cancelViewModel.CancelCommand.Execute(null);
+Check("取消会还原主题预览",
+    previewedTheme == Ao.Core.Preferences.ThemePreference.System);
+
+var preferencesWindow = new PreferencesWindow { DataContext = cancelViewModel };
+preferencesWindow.Measure(new Size(560, 680));
+preferencesWindow.Arrange(new Rect(0, 0, 560, 680));
+Check("首选项窗口包含主题下拉框",
+    preferencesWindow.GetVisualDescendants().OfType<ComboBox>().Any());
+
 var window = new MainWindow { DataContext = viewModel };
 window.Measure(new Size(1180, 760));
 window.Arrange(new Rect(0, 0, 1180, 760));
@@ -196,6 +259,15 @@ Check("浮动窗口提供八个边缘拉伸区",
     floating.GetVisualDescendants().OfType<Border>().Count(b => b.Name?.StartsWith("Resize") == true) == 8);
 Check("日志为可选择复制的只读文本框",
     floating.GetVisualDescendants().OfType<TextBox>().Any(t => t.IsReadOnly && t.IsHitTestVisible));
+
+try
+{
+    Directory.Delete(smokeConfig, recursive: true);
+}
+catch
+{
+    // 临时目录清理失败不影响测试结果。
+}
 
 Console.WriteLine();
 Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} TEST(S) FAILED");

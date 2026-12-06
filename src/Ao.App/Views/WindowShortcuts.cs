@@ -36,6 +36,10 @@ internal static class WindowShortcuts
                 viewModel.UndoCommand.Execute(null);
                 e.Handled = true;
                 break;
+            case Key.OemComma:
+                viewModel.OpenPreferencesCommand.Execute(null);
+                e.Handled = true;
+                break;
             case Key.Y when viewModel.RedoCommand.CanExecute(null):
                 viewModel.RedoCommand.Execute(null);
                 e.Handled = true;

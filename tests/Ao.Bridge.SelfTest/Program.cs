@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -25,6 +26,35 @@ double GetUpdatedValue(EditTransactionRequest request, long id, string field)
 {
     EditOperationDto op = request.Operations.First(item => item.Op == "update" && item.Id == id);
     return op.Changes!.Value.GetProperty("Data").GetProperty(field).GetDouble();
+}
+
+PingInfo? ping = JsonSerializer.Deserialize<PingInfo>(
+    "{\"Version\":\"ao-bridge-5\",\"Tick\":12,\"Ready\":true}",
+    Wire.Options);
+Check("ping 就绪信息可反序列化",
+    ping != null && ping.Version == Wire.Version && ping.Tick == 12 && ping.Ready == true);
+
+PingInfo? legacyPing = JsonSerializer.Deserialize<PingInfo>(
+    "{\"Version\":\"ao-bridge-5\"}",
+    Wire.Options);
+Check("旧版 ping 缺少就绪字段时仍可解析",
+    legacyPing != null && legacyPing.Tick == null && legacyPing.Ready == null);
+
+await using (var slowBridge = new FakeBridge(TimeSpan.FromMilliseconds(1200)))
+{
+    await slowBridge.StartAsync();
+
+    var probeWatch = Stopwatch.StartNew();
+    PingInfo? ready = await BridgeProbe.WaitForReadyAsync(
+        "127.0.0.1",
+        slowBridge.Port,
+        TimeSpan.FromSeconds(5),
+        CancellationToken.None);
+    probeWatch.Stop();
+
+    Check("端口已连但主线程未响应时不会提前就绪",
+        ready != null && ready.Ready == true && probeWatch.ElapsedMilliseconds >= 1000,
+        $"elapsed={probeWatch.ElapsedMilliseconds}");
 }
 
 await using var server = new FakeBridge();
@@ -193,9 +223,12 @@ internal sealed class FakeBridge : IAsyncDisposable
     private Task? _loop;
     private long _nextId = 10;
     private long _revision = 5;
+    private readonly TimeSpan _pingDelay;
+    private bool _pingDelayApplied;
 
-    public FakeBridge()
+    public FakeBridge(TimeSpan pingDelay = default)
     {
+        _pingDelay = pingDelay;
         _objects[1] = Arc(1, 1, 0, 1000, 0.5, 0.5, 0.75, 0.75, null);
     }
 
@@ -268,7 +301,12 @@ internal sealed class FakeBridge : IAsyncDisposable
         switch (method)
         {
             case "ping":
-                Respond(id, new { Version = Wire.Version });
+                if (_pingDelay > TimeSpan.Zero && !_pingDelayApplied)
+                {
+                    _pingDelayApplied = true;
+                    Thread.Sleep(_pingDelay);
+                }
+                Respond(id, new { Version = Wire.Version, Tick = 1L, Ready = true });
                 break;
             case "chart.info":
                 Respond(id, new AffChartInfo

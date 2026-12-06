@@ -29,6 +29,8 @@
                   <Button Classes="menuItem" Content="打开工程文件夹"
                           Command="{Binding OpenFolderCommand}" />
                   <Separator Margin="6,4" />
+                  <Button Classes="menuItem" Content="首选项…" Command="{Binding OpenPreferencesCommand}" />
+                  <Separator Margin="6,4" />
                   <Button Classes="menuItem" Content="退出" Command="{Binding ExitCommand}" />
                 </StackPanel>
               </Flyout>

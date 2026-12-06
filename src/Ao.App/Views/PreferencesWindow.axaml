@@ -1,0 +1,118 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Ao.App.ViewModels"
+        x:Class="Ao.App.Views.PreferencesWindow"
+        x:DataType="vm:PreferencesViewModel"
+        Title="首选项"
+        Width="560" Height="680"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource AppBackground}">
+
+  <Window.Styles>
+    <Style Selector="TextBlock.group">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
+      <Setter Property="Margin" Value="0,10,0,4" />
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource SubtleForeground}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.hint">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="Foreground" Value="{DynamicResource MutedForeground}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+  </Window.Styles>
+
+  <Grid RowDefinitions="*,Auto">
+
+    <ScrollViewer>
+      <StackPanel Margin="20,14" Spacing="2">
+
+        <TextBlock Text="外观" Classes="group" />
+        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto" RowSpacing="6">
+          <TextBlock Text="主题" Classes="label" />
+          <ComboBox Grid.Column="1"
+                    ItemsSource="{Binding ThemeOptions}"
+                    SelectedIndex="{Binding ThemeIndex, Mode=TwoWay}"
+                    HorizontalAlignment="Stretch" />
+          <TextBlock Grid.Row="1" Grid.Column="1" Classes="hint"
+                     Text="跟随系统会随 Windows 的应用主题切换。" />
+        </Grid>
+
+        <TextBlock Text="连接" Classes="group" />
+        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
+          <TextBlock Text="地址" Classes="label" />
+          <TextBox Grid.Column="1" Text="{Binding Host, Mode=TwoWay}" />
+          <TextBlock Grid.Row="1" Text="端口" Classes="label" />
+          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding PortText, Mode=TwoWay}" />
+          <TextBlock Grid.Row="2" Text="连接超时 (ms)" Classes="label" />
+          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding TimeoutText, Mode=TwoWay}" />
+          <CheckBox Grid.Row="3" Grid.Column="1" Margin="0,4,0,0"
+                    IsChecked="{Binding AutoConnect, Mode=TwoWay}"
+                    IsEnabled="{Binding IsAutoConnectEditable}"
+                    Content="启动 AO 后自动连接" />
+          <CheckBox Grid.Row="4" Grid.Column="1" Margin="0,4,0,0"
+                    IsChecked="{Binding LaunchArcadeOnStartup, Mode=TwoWay}"
+                    Content="启动 AO 时启动 Arcade-plus 并连接" />
+          <TextBlock Grid.Row="5" Text="Arcade-plus 路径" Classes="label" />
+          <Grid Grid.Row="5" Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+            <TextBox Text="{Binding ArcadePlusPath, Mode=TwoWay}"
+                     Watermark="…\x64 - patched\Arcade-plus.exe" />
+            <Button Grid.Column="1" Content="浏览…" Click="OnBrowseArcadePlus" />
+          </Grid>
+        </Grid>
+        <TextBlock Classes="hint" Margin="0,4,0,0"
+                   Text="地址与端口只在这里修改；工程面板展示当前连接目标。路径请选择带 BepInEx 补丁的 Arcade-plus.exe，启动后最多等待 60 秒桥接端口。" />
+
+        <TextBlock Text="编辑默认值" Classes="group" />
+        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
+          <TextBlock Text="平移 X 偏移量" Classes="label" />
+          <TextBox Grid.Column="1" Text="{Binding TranslateXText, Mode=TwoWay}" />
+          <TextBlock Grid.Row="1" Text="平移 Y 偏移量" Classes="label" />
+          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding TranslateYText, Mode=TwoWay}" />
+          <TextBlock Grid.Row="2" Text="缩放倍率" Classes="label" />
+          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding ScaleFactorText, Mode=TwoWay}" />
+          <TextBlock Grid.Row="3" Text="缩放中心 (ms)" Classes="label" />
+          <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding ScaleCenterText, Mode=TwoWay}" />
+          <TextBlock Grid.Row="4" Text="切分间隔 (ms)" Classes="label" />
+          <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding SplitIntervalText, Mode=TwoWay}" />
+          <TextBlock Grid.Row="5" Text="切分份数" Classes="label" />
+          <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding SplitPartsText, Mode=TwoWay}" />
+        </Grid>
+        <TextBlock Classes="hint" Margin="0,4,0,0"
+                   Text="这些值在切换编辑操作或下次启动时作为参数的初始值。" />
+
+        <TextBlock Text="日志" Classes="group" />
+        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto" RowSpacing="6">
+          <TextBlock Text="保留最大行数" Classes="label" />
+          <TextBox Grid.Column="1" Text="{Binding MaxLinesText, Mode=TwoWay}" />
+          <TextBlock Grid.Row="1" Grid.Column="1" Classes="hint"
+                     Text="范围 100–10000；超出后自动丢弃最早的行。" />
+        </Grid>
+
+        <TextBlock Text="{Binding ErrorMessage}" IsVisible="{Binding HasError}"
+                   Foreground="#D9534F" TextWrapping="Wrap" Margin="0,10,0,0" />
+      </StackPanel>
+    </ScrollViewer>
+
+    <Border Grid.Row="1" Padding="16,12"
+            Background="{DynamicResource MenuBackground}"
+            BorderBrush="{DynamicResource PanelBorderBrush}"
+            BorderThickness="0,1,0,0">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <Button Content="恢复默认" Command="{Binding ResetDefaultsCommand}" />
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+          <Button Content="取消" Command="{Binding CancelCommand}" IsCancel="True" />
+          <Button Content="应用" Command="{Binding ApplyCommand}" />
+          <Button Content="确定" Command="{Binding OkCommand}" IsDefault="True" />
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

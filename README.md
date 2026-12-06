@@ -28,7 +28,7 @@ Arcade-plus 游戏本体或 BepInEx 运行包。
 |---|---|
 | 系统 | Windows 10 / 11 x64 |
 | Arcade-plus | 0.6.11（32 位构建） |
-| BepInEx | 5.4.23.5，**win_x86** 包 |
+| BepInEx | 5.4.23.6（推荐）或 5.4.23.5，**win_x86** 包 |
 | 运行 AO | .NET 8 桌面运行时 |
 | 从源码构建 | .NET 8 SDK；Visual Studio 2022 17.10 及以上 |
 
@@ -37,22 +37,28 @@ Arcade-plus 游戏本体或 BepInEx 运行包。
 ### 1. 给 Arcade-plus 安装桥接补丁
 
 1. 先备份整个 Arcade-plus 文件夹。
-2. 下载 **BepInEx 5.4.23.5 的 win_x86 包**，解压到 `Arcade-plus.exe` 所在目录。
+2. 下载 **BepInEx 5.4.23.6 的 win_x86 包**（或 5.4.23.5），解压到 `Arcade-plus.exe` 所在目录。
 3. 启动一次游戏再退出，让 BepInEx 生成 `BepInEx\plugins`。
 4. 把 `arcade-plus-patch\dist\AFFinOne.Bridge.BepInEx5.dll` 复制到 `BepInEx\plugins`。
+   从旧版升级时，用这个新 DLL 覆盖原文件。
 5. 重新启动游戏，日志出现 `AO bridge listening on 127.0.0.1:40513` 即成功。
 
 详细步骤、位数检查与排错见
 [补丁使用说明](arcade-plus-patch/使用说明.md)。
 
 > 注意：发行包目录名虽然带 `x64`，游戏本体实际是 **32 位**，必须使用 BepInEx 的 win_x86 包。
-> AO 与补丁必须同时更新到协议 `ao-bridge-5`；旧版 DLL 不能与新版 AO 混用。
+> 协议仍为 `ao-bridge-5`。旧版 DLL 仍可连接，但不会返回 `ping` 的 `Tick/Ready` 字段；
+> 建议用 `dist` 中的新 DLL 覆盖，以便 AO 更准确地判断 Arcade-plus 是否初始化完成。
 
 ### 2. 启动 AO
 
 如果你拿到的是发布包，解压后运行 `AFF in One.exe`。
 
-从源码运行：
+从源码运行，最方便的方式是双击仓库根目录的 `AO.cmd`。它会先增量构建
+`src/Ao.App`，再启动程序，避免运行到旧的 exe；首次使用需要 .NET 8 SDK。
+设置环境变量 `AO_NO_LAUNCH=1` 可以只构建、不启动。
+
+也可以手动执行：
 
 ```powershell
 dotnet build "AFF in One.sln"
@@ -62,7 +68,8 @@ dotnet run --project "src\Ao.App\AFF in One.App.csproj"
 ## 使用
 
 1. 启动带补丁的 Arcade-plus，打开自制谱文件夹，切到目标难度。
-2. 启动 AO，点「连接」（默认 `127.0.0.1:40513`）。
+   也可以在首选项里勾选“启动 AO 时启动 Arcade-plus 并连接”，让 AO 代劳。
+2. 启动 AO，点「连接」（默认 `127.0.0.1:40513`）；已开启自动连接时无需手动点。
 3. 在 A+ 里选中若干 **Arc**。
 4. 在 AO 的「编辑」面板选择「变换 / 切分 / 停靠」标签，填写参数后点应用。
 5. 需要保存时，在 A+ 里按 Ctrl+S。
@@ -89,7 +96,56 @@ dotnet run --project "src\Ao.App\AFF in One.App.csproj"
 - Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y、Ctrl+R、F5 在主窗口和浮动窗口中都可使用。
 - 日志为只读文本，但可以鼠标选中并复制。
 - 右上角主题按钮：跟随系统 → 浅色 → 深色循环切换。
+- 「文件 → 首选项…」（Ctrl+,）集中修改主题、连接、编辑默认值与日志设置。
 - 「窗口 → 恢复默认布局」可以一键复位所有面板。
+
+## 首选项
+
+「文件 → 首选项…」或 Ctrl+, 打开。修改主题会即时预览；取消或直接关闭窗口会还原。
+其余设置在点「确定/应用」并成功写入后才生效。
+
+| 分组 | 内容 |
+|---|---|
+| 外观 | 主题：跟随系统 / 浅色 / 深色 |
+| 连接 | 地址、端口、连接超时、启动后自动连接、启动 AO 时启动 Arcade-plus 并连接、Arcade-plus 路径 |
+| 编辑默认值 | 平移 X/Y、缩放倍率与中心、切分间隔与份数 |
+| 日志 | 日志面板保留的最大行数（100–10000） |
+
+连接地址与端口只在首选项中修改，工程面板只展示当前目标；这适合本机只有一个
+Arcade-plus 的常见情况。右上角主题按钮与首选项共用同一份配置。
+
+勾选“启动 AO 时启动 Arcade-plus 并连接”后，AO 启动时会：
+
+1. 检查 Arcade-plus 是否已在运行；已运行则跳过启动，避免开出第二个实例。
+2. 用配置的路径启动 `Arcade-plus.exe`，工作目录设为该 exe 所在目录，并传入
+   `--ao-bridge=<端口> -silent-crashes`，让补丁监听与 AO 相同的端口。
+3. 不把“TCP 端口可连接”当作就绪：端口在补丁 `Awake` 阶段就会监听，但请求要等
+   Unity 主线程 `Tick` 后才处理。AO 会反复发送 `ping`，收到响应后才发起完整连接，
+   最多等待 60 秒。
+4. 新补丁的 `ping` 还会返回 `Tick` 和 `Ready`，AO 会在日志里标明主线程是否已响应、
+   编辑场景是否已就绪；旧版补丁不返回这两个字段，AO 仍以 ping 响应作为就绪信号。
+5. 连接成功后日志会带上各阶段耗时（进程启动、主线程就绪、连接完成），便于排查慢在
+   A+ 启动还是 AO 连接。
+
+路径必须指向**带 BepInEx 补丁的** `Arcade-plus.exe`（例如
+`...\x64 - patched\Arcade-plus.exe`，而不是未打补丁的 `x64` 目录）。如果路径无效、
+启动失败或等待超时，AO 只记日志，不会阻止主窗口继续使用。勾选启动后“启动后自动连接”
+会强制开启，不再单独配置。
+
+窗口大小与位置、面板停靠/浮动/置顶、分隔条宽度会自动保存，下次启动时恢复。
+「恢复默认布局」只复位面板，不会清理首选项。
+
+配置文件默认位于：
+
+```
+%APPDATA%\AFF in One\preferences.json   用户首选项
+%APPDATA%\AFF in One\workspace.json     自动保存的界面状态
+```
+
+- 便携模式：在 `AFF in One.exe` 同目录放一个 `portable.marker` 文件，或用
+  `--portable` 启动，配置改存到程序目录的 `config\` 下。
+- 也可以用环境变量 `AO_CONFIG_DIR` 指定配置目录。
+- 配置文件损坏时会改名为 `*.bak.<时间戳>` 并回退默认值，日志面板会给出提示。
 
 ## 常见问题
 
@@ -97,7 +153,7 @@ dotnet run --project "src\Ao.App\AFF in One.App.csproj"
 
 - 确认 A+ 已经启动并进入主界面；
 - 确认补丁已加载：`BepInEx\LogOutput.log` 中有 `AO bridge listening`；
-- 确认 AO 的端口与补丁一致（默认 40513）。
+- 确认 AO 首选项里的端口与补丁一致（默认 40513）。
 
 **为什么选中的 Tap / Hold 不能参与编辑操作？**
 
@@ -115,6 +171,17 @@ AO 不写文件。请在 A+ 里保存，A+ 才会把当前谱面写入磁盘。
 
 不需要。连接会保持，AO 也不持有 aff 文件副本。A+ 保存后如果界面没有及时刷新，
 点一次「刷新选择」（快捷键 Ctrl+R）即可。只有 A+ 重新载入或切换谱面时，工程信息才会随之更新。
+
+**关闭 A+ 时弹出 Unity 崩溃窗口怎么办？**
+
+这是 BepInEx 5 在 Unity 6 上的退出崩溃：`mono_jit_cleanup → mono_domain_free`
+访问违例，发生在谱面和设置保存完成之后。它可以在禁用 AO 插件、0 插件、默认配置、
+BepInEx 5.4.23.4 / 5.4.23.5 / 5.4.23.6 下复现，因此不是 AO 插件导致的。
+
+- AO 自动启动 A+ 时会传入 `-silent-crashes`，不会显示这个弹窗。
+- 手动启动请使用游戏目录下的 `Start Arcade-plus (silent).cmd`。
+- 数据在崩溃前已经保存；这不会损坏谱面。
+- 若要从根源消除崩溃，需要等待 BepInEx / 游戏更新；目前 BepInEx 5 没有可用的配置开关。
 
 ## 已知限制
 
