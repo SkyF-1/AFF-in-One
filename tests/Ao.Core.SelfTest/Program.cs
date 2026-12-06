@@ -95,6 +95,7 @@ try
     initial.Connection.Host = " 192.168.1.2 ";
     initial.Connection.Port = 50000;
     initial.Connection.LaunchArcadeOnStartup = true;
+    initial.Connection.OpenLastChartOnStartup = true;
     initial.Connection.ArcadePlusPath = @"C:\Games\Arcade-plus\Arcade-plus.exe";
     initial.Editing.TranslateX = 3.5;
     initial.Logs.MaxLines = 1200;
@@ -108,9 +109,17 @@ try
         loaded.Connection.Host == "192.168.1.2" &&
         loaded.Connection.Port == 50000 &&
         loaded.Connection.LaunchArcadeOnStartup &&
+        loaded.Connection.OpenLastChartOnStartup &&
         loaded.Connection.ArcadePlusPath == @"C:\Games\Arcade-plus\Arcade-plus.exe" &&
         Math.Abs(loaded.Editing.TranslateX - 3.5) < 1e-9 &&
         loaded.Logs.MaxLines == 1200);
+
+    var dependentPreference = new AoPreferences();
+    dependentPreference.Connection.LaunchArcadeOnStartup = false;
+    dependentPreference.Connection.OpenLastChartOnStartup = true;
+    dependentPreference.Normalize();
+    Check("未启动 A+ 时清除打开上次谱面",
+        !dependentPreference.Connection.OpenLastChartOnStartup);
 
     File.WriteAllText(preferencesPath, "{ \"connection\": { \"port\": 1234 } }");
     AoPreferences partial = store.Load(out _);

@@ -28,9 +28,11 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     private readonly EditService _editService;
     private readonly PreferencesStore _preferencesStore;
     private readonly WorkspaceState _workspace;
+    private readonly RecentChartsState _recentCharts;
     private readonly CancellationTokenSource _startupCancellation = new();
 
     private AoPreferences _preferences;
+    private string? _lastRecordedAffPath;
     private bool _startupStarted;
     private string _statusText = "未连接";
     private bool _isConnected;
@@ -45,6 +47,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         ApplyTheme(_preferences.Appearance.Theme);
 
         _workspace = WorkspaceStore.Load(SettingsPaths.WorkspaceFile, out string? workspaceWarning);
+        _recentCharts = RecentChartsStore.Load(SettingsPaths.RecentChartsFile, out string? recentWarning);
 
         Log = new LogContentViewModel(_preferences.Logs.MaxLines);
 
@@ -90,10 +93,12 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         ExitCommand = new RelayCommand(Exit);
 
         ApplyWorkspacePanels();
+        RefreshRecentMenus();
 
         Log.Append("就绪。");
         if (preferencesWarning != null) Log.Append(preferencesWarning);
         if (workspaceWarning != null) Log.Append(workspaceWarning);
+        if (recentWarning != null) Log.Append(recentWarning);
     }
 
     /// <summary>工程面板内容。</summary>
@@ -119,6 +124,9 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
     /// <summary>所有面板。</summary>
     public ObservableCollection<PanelViewModel> Panels { get; }
+
+    /// <summary>“最近所用谱面”的文件夹列表；打开菜单前会重新扫描。</summary>
+    public ObservableCollection<RecentFolderMenuItemViewModel> RecentFolders { get; } = new();
 
     /// <summary>左侧面板。</summary>
     public PanelViewModel? LeftPanel => Find(DockPosition.Left);
@@ -179,6 +187,9 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
     /// <summary>请求打开首选项对话框；由主窗口负责创建对话框。</summary>
     public event EventHandler? PreferencesRequested;
+
+    /// <summary>请求选择 aff 文件；由主窗口负责弹出文件选择器。</summary>
+    public event EventHandler? OpenChartFileRequested;
 
     /// <summary>当前生效的首选项（只读使用；修改请通过 <see cref="CommitPreferences"/>）。</summary>
     public AoPreferences Preferences => _preferences;
@@ -414,6 +425,9 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
     private void RequestPreferences() => PreferencesRequested?.Invoke(this, EventArgs.Empty);
 
+    /// <summary>请求主窗口弹出 aff 文件选择器（供快捷键调用）。</summary>
+    public void RequestOpenChartFile() => OpenChartFileRequested?.Invoke(this, EventArgs.Empty);
+
     /// <summary>提交首选项：保存成功后才生效。</summary>
     /// <param name="preferences">新的首选项。</param>
     /// <returns>成功时为 <c>null</c>，否则为错误说明。</returns>
@@ -532,6 +546,15 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         if (!_preferences.Connection.LaunchArcadeOnStartup && !_preferences.Connection.AutoConnect) return;
 
         await ConnectWhenBridgeReadyAsync(state, stopwatch, cancellationToken);
+
+        if (state == ArcadeStartState.Launched &&
+            _preferences.Connection.LaunchArcadeOnStartup &&
+            _preferences.Connection.OpenLastChartOnStartup &&
+            _session.IsConnected &&
+            !cancellationToken.IsCancellationRequested)
+        {
+            await OpenLastChartOnStartupAsync(cancellationToken);
+        }
     }
 
     private async Task<ArcadeStartState> LaunchArcadeIfNeededAsync(
@@ -690,6 +713,76 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         if (!cancellationToken.IsCancellationRequested && lastError != null)
             Log.Append($"启动后连接失败：{lastError}");
     }
+
+    /// <summary>
+    /// 启动序列的最后一步：让刚由 AO 启动的 A+ 打开最近使用的谱面。
+    /// A+ 的编辑器可能晚于桥接就绪，因此“尚未就绪”会短暂重试。
+    /// </summary>
+    private async Task OpenLastChartOnStartupAsync(CancellationToken cancellationToken)
+    {
+        RecentChartEntry? last = _recentCharts.Entries
+            .OrderByDescending(entry => entry.LastUsed)
+            .FirstOrDefault(entry => File.Exists(entry.AffPath));
+
+        if (last == null)
+        {
+            Log.Append("启动设置：没有可打开的上次谱面。");
+            return;
+        }
+
+        if (!TryParseDifficulty(last.AffPath, out int difficulty))
+        {
+            Log.Append($"启动设置：上次谱面不是可打开的 0.aff–4.aff（{last.AffPath}）。");
+            return;
+        }
+
+        string folder = Path.GetDirectoryName(last.AffPath)!;
+        Log.Append($"启动设置：正在打开上次编辑的谱面 {last.AffPath}…");
+
+        const int maxAttempts = 20;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            if (cancellationToken.IsCancellationRequested) return;
+
+            try
+            {
+                OpenChartResult result = await _session.OpenChartAsync(folder, difficulty, cancellationToken);
+                Log.Append($"已请求 Arcade-plus 打开 {result.AffPath ?? last.AffPath}。");
+                return;
+            }
+            catch (BridgeException ex) when (attempt < maxAttempts && IsEditorPending(ex.Message))
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+            catch (BridgeException ex)
+            {
+                Log.Append(ex.Message.Contains("unknown method", StringComparison.OrdinalIgnoreCase)
+                    ? "打开上次谱面失败：Arcade-plus 的桥接补丁版本过旧，请更新 BepInEx 插件。"
+                    : $"打开上次谱面失败：{ex.Message}");
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                Log.Append($"打开上次谱面失败：{ex.Message}");
+                return;
+            }
+        }
+    }
+
+    private static bool IsEditorPending(string message)
+        => message.Contains("尚未就绪", StringComparison.Ordinal) ||
+           message.Contains("正在加载谱面", StringComparison.Ordinal);
 
     private static bool IsValidArcadePath(string path)
         => !string.IsNullOrWhiteSpace(path)
@@ -979,6 +1072,109 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         }
     }
 
+    /// <summary>
+    /// 重新扫描“最近所用谱面”的文件夹，让菜单反映磁盘上新增或删除的 aff 文件。
+    /// </summary>
+    public void RefreshRecentMenus()
+    {
+        RecentFolders.Clear();
+
+        foreach (string folder in RecentChartsStore.FolderOrder(_recentCharts))
+        {
+            var item = new RecentFolderMenuItemViewModel(folder, OpenChartFromMenu);
+            if (item.HasCharts) RecentFolders.Add(item);
+        }
+    }
+
+    /// <summary>让 Arcade-plus 打开一个 aff 文件。</summary>
+    /// <param name="affPath">aff 文件路径；文件名必须是 <c>0.aff</c>–<c>4.aff</c>。</param>
+    /// <returns>请求发送完成的任务。</returns>
+    public async Task OpenChartAsync(string affPath)
+    {
+        if (string.IsNullOrWhiteSpace(affPath))
+        {
+            Log.Append("打开谱面失败：没有选择文件。");
+            return;
+        }
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(affPath);
+        }
+        catch (Exception ex)
+        {
+            Log.Append($"打开谱面失败：{ex.Message}");
+            return;
+        }
+
+        if (!TryParseDifficulty(fullPath, out int difficulty))
+        {
+            Log.Append("打开谱面失败：Arcade-plus 只能打开以难度编号命名的文件（0.aff–4.aff）。");
+            return;
+        }
+
+        if (!File.Exists(fullPath))
+        {
+            Log.Append($"打开谱面失败：文件不存在（{fullPath}）。");
+            return;
+        }
+
+        if (!_session.IsConnected)
+        {
+            Log.Append("打开谱面失败：尚未连接 Arcade-plus。");
+            return;
+        }
+
+        string folder = Path.GetDirectoryName(fullPath)!;
+        try
+        {
+            OpenChartResult result = await _session.OpenChartAsync(folder, difficulty, CancellationToken.None);
+            Log.Append($"已请求 Arcade-plus 打开 {result.AffPath ?? fullPath}。");
+        }
+        catch (BridgeException ex)
+        {
+            Log.Append(ex.Message.Contains("unknown method", StringComparison.OrdinalIgnoreCase)
+                ? "打开谱面失败：Arcade-plus 的桥接补丁版本过旧，请更新 BepInEx 插件。"
+                : $"打开谱面失败：{ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            Log.Append($"打开谱面失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>判断文件是否是可被 A+ 打开的 <c>{0-4}.aff</c>。</summary>
+    private static bool TryParseDifficulty(string affPath, out int difficulty)
+    {
+        difficulty = -1;
+        string name = Path.GetFileName(affPath);
+        string stem = Path.GetFileNameWithoutExtension(name);
+        if (!int.TryParse(stem, out int parsed)) return false;
+        if (parsed < 0 || parsed > 4) return false;
+        if (!string.Equals(name, parsed + ".aff", StringComparison.OrdinalIgnoreCase)) return false;
+
+        difficulty = parsed;
+        return true;
+    }
+
+    private void OpenChartFromMenu(string affPath) => _ = OpenChartAsync(affPath);
+
+    /// <summary>把当前谱面路径记入最近列表；同一路径只在切换后更新。</summary>
+    private void RecordRecentChart()
+    {
+        string? affPath = _session.Project.AffPath;
+        if (string.IsNullOrEmpty(affPath)) return;
+        if (string.Equals(affPath, _lastRecordedAffPath, StringComparison.OrdinalIgnoreCase)) return;
+
+        _lastRecordedAffPath = affPath;
+        if (!RecentChartsStore.Touch(_recentCharts, affPath, DateTimeOffset.Now)) return;
+
+        string? error = RecentChartsStore.Save(SettingsPaths.RecentChartsFile, _recentCharts);
+        if (error != null) Log.Append($"保存最近谱面失败：{error}");
+        RefreshRecentMenus();
+    }
+
     private void OpenFolder()
     {
         string? folder = _session.Project.Folder;
@@ -1014,6 +1210,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         Project.Folder = _session.Project.Folder ?? "(未打开工程)";
         Project.Difficulty = _session.Project.DifficultyDisplay;
         Project.AffPath = _session.Project.AffPath ?? "(无)";
+        RecordRecentChart();
 
         Selection.SetRows(_session.Selection);
         Edit.SetConnected(_session.IsConnected);

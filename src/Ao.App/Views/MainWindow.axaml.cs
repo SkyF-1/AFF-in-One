@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 
 namespace Ao.App.Views;
 
@@ -34,6 +35,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         AttachMenuHandlers();
+        if (FileButton.Flyout is MenuFlyout fileMenu) fileMenu.Opening += OnFileMenuOpening;
         DataContextChanged += OnDataContextChanged;
 
         // 在文本框/数值框之前拦截快捷键，保证 A+ 的撤销/重做始终可用
@@ -120,6 +122,7 @@ public partial class MainWindow : Window
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _viewModel.PreferencesRequested -= OnPreferencesRequested;
+            _viewModel.OpenChartFileRequested -= OnOpenChartFileRequested;
         }
 
         _viewModel = DataContext as MainWindowViewModel;
@@ -127,6 +130,7 @@ public partial class MainWindow : Window
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.PreferencesRequested += OnPreferencesRequested;
+        _viewModel.OpenChartFileRequested += OnOpenChartFileRequested;
         foreach (PanelViewModel panel in _viewModel.Panels)
         {
             panel.PropertyChanged += OnPanelPropertyChanged;
@@ -299,6 +303,79 @@ public partial class MainWindow : Window
     }
 
     // ------------------------------------------------------------ 菜单
+
+    private void OnFileMenuOpening(object? sender, EventArgs e)
+    {
+        if (_viewModel == null) return;
+
+        // 文件夹内容可能已在外部变化；每次展开都重新扫描。
+        _viewModel.RefreshRecentMenus();
+        PopulateRecentChartsMenu();
+    }
+
+    private void PopulateRecentChartsMenu()
+    {
+        RecentChartsMenuItem.Items.Clear();
+
+        if (_viewModel == null || _viewModel.RecentFolders.Count == 0)
+        {
+            RecentChartsMenuItem.Items.Add(new MenuItem
+            {
+                Header = "(无)",
+                IsEnabled = false
+            });
+            return;
+        }
+
+        foreach (RecentFolderMenuItemViewModel folder in _viewModel.RecentFolders)
+        {
+            var folderItem = new MenuItem { Header = folder.DisplayName };
+            ToolTip.SetTip(folderItem, folder.FullPath);
+
+            foreach (RecentChartMenuItemViewModel chart in folder.Charts)
+            {
+                folderItem.Items.Add(new MenuItem
+                {
+                    Header = chart.FileName,
+                    Command = chart.OpenCommand
+                });
+            }
+
+            RecentChartsMenuItem.Items.Add(folderItem);
+        }
+    }
+
+    private async void OnOpenChartFileClick(object? sender, RoutedEventArgs e)
+        => await OpenChartFileDialogAsync();
+
+    private async void OnOpenChartFileRequested(object? sender, EventArgs e)
+        => await OpenChartFileDialogAsync();
+
+    private async Task OpenChartFileDialogAsync()
+    {
+        if (_viewModel == null) return;
+
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(
+            new FilePickerOpenOptions
+            {
+                Title = "打开谱面",
+                AllowMultiple = false,
+                FileTypeFilter = new[]
+                {
+                    new FilePickerFileType("Arcaea 谱面 (*.aff)")
+                    {
+                        Patterns = new[] { "*.aff" }
+                    }
+                }
+            });
+
+        if (files.Count == 0) return;
+
+        string? path = files[0].TryGetLocalPath();
+        if (string.IsNullOrEmpty(path)) return;
+
+        await _viewModel.OpenChartAsync(path);
+    }
 
     private void AttachMenuHandlers()
     {

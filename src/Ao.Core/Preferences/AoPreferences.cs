@@ -52,6 +52,7 @@ public sealed class AoPreferences
             AutoConnect = Connection.AutoConnect,
             TimeoutMs = Connection.TimeoutMs,
             LaunchArcadeOnStartup = Connection.LaunchArcadeOnStartup,
+            OpenLastChartOnStartup = Connection.OpenLastChartOnStartup,
             ArcadePlusPath = Connection.ArcadePlusPath
         },
         Editing = new EditDefaultsPreferences
@@ -84,6 +85,10 @@ public sealed class AoPreferences
         Connection.Port = Math.Clamp(Connection.Port, 1, 65535);
         Connection.TimeoutMs = Math.Clamp(Connection.TimeoutMs, 100, 30000);
         Connection.ArcadePlusPath = (Connection.ArcadePlusPath ?? "").Trim();
+
+        // “打开上次编辑的谱面”依赖 AO 启动 Arcade-plus；否则 A+ 自己打开哪个谱面
+        // 无法预期，也不应该被 AO 覆盖。
+        if (!Connection.LaunchArcadeOnStartup) Connection.OpenLastChartOnStartup = false;
 
         Editing.TranslateX = Math.Clamp(Editing.TranslateX, -10, 10);
         Editing.TranslateY = Math.Clamp(Editing.TranslateY, -10, 10);
@@ -120,6 +125,12 @@ public sealed class ConnectionPreferences
 
     /// <summary>启动 AO 时是否启动 Arcade-plus；勾选后必然自动连接。</summary>
     public bool LaunchArcadeOnStartup { get; set; }
+
+    /// <summary>
+    /// 启动 AO 并连接后，是否让 Arcade-plus 打开最近使用的谱面。
+    /// 只有 <see cref="LaunchArcadeOnStartup"/> 为 <c>true</c> 时才有效。
+    /// </summary>
+    public bool OpenLastChartOnStartup { get; set; }
 
     /// <summary>
     /// Arcade-plus 可执行文件路径。

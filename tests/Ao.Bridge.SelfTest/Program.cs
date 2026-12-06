@@ -81,6 +81,15 @@ IReadOnlyList<long> selectedByProtocol = await session.SelectObjectsAsync(new[] 
 Check("selection.set 可重新选中基准物件",
     selectedByProtocol.SequenceEqual(new[] { 1L }));
 
+OpenChartResult opened = await session.OpenChartAsync(@"D:\chart", 3, CancellationToken.None);
+Check("chart.open 传回文件夹与难度",
+    opened.Accepted &&
+    opened.Folder == @"D:\chart" &&
+    opened.Difficulty == 3 &&
+    opened.AffPath == @"D:\chart\3.aff" &&
+    server.LastOpenChart?.Folder == @"D:\chart" &&
+    server.LastOpenChart?.Difficulty == 3);
+
 var editService = new EditService(session);
 EditOutcome shifted = await editService.ApplyTransformAsync(
     TransformEditKind.Translate,
@@ -234,6 +243,7 @@ internal sealed class FakeBridge : IAsyncDisposable
 
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
     public EditTransactionRequest? LastTransaction { get; private set; }
+    public OpenChartRequest? LastOpenChart { get; private set; }
 
     public Task StartAsync()
     {
@@ -352,6 +362,18 @@ internal sealed class FakeBridge : IAsyncDisposable
                 break;
             case "edit.transaction":
                 Transaction(id, parameters);
+                break;
+            case "chart.open":
+                LastOpenChart = JsonSerializer.Deserialize<OpenChartRequest>(parameters.GetRawText(), Wire.Options);
+                Respond(id, new OpenChartResult
+                {
+                    Accepted = true,
+                    Folder = LastOpenChart?.Folder,
+                    Difficulty = LastOpenChart?.Difficulty ?? -1,
+                    AffPath = LastOpenChart == null
+                        ? null
+                        : Path.Combine(LastOpenChart.Folder, LastOpenChart.Difficulty + ".aff")
+                });
                 break;
             default:
                 Write(new { Id = id, Ok = false, Error = "unknown method" });

@@ -22,6 +22,9 @@ public static class SettingsPaths
     /// <summary>工作区状态文件。</summary>
     public static string WorkspaceFile => Path.Combine(ConfigDirectory, "workspace.json");
 
+    /// <summary>最近打开过的谱面列表。</summary>
+    public static string RecentChartsFile => Path.Combine(ConfigDirectory, "recent-charts.json");
+
     private static bool DetectPortable()
     {
         string marker = Path.Combine(AppContext.BaseDirectory, PortableMarker);

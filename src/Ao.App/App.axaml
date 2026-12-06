@@ -144,6 +144,17 @@
       <Setter Property="CornerRadius" Value="4" />
     </Style>
 
+    <Style Selector="MenuFlyoutPresenter">
+      <Setter Property="Background" Value="{DynamicResource MenuBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource PanelBorderBrush}" />
+      <Setter Property="Padding" Value="4" />
+    </Style>
+
+    <Style Selector="MenuItem">
+      <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
+      <Setter Property="Padding" Value="10,5" />
+    </Style>
+
     <Style Selector="Button.menu">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />

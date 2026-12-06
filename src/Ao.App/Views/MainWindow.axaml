@@ -19,21 +19,16 @@
 
           <Button x:Name="FileButton" Classes="menu" Content="文件(_F)">
             <Button.Flyout>
-              <Flyout Placement="BottomEdgeAlignedLeft">
-                <StackPanel Width="210" Background="Transparent">
-                  <StackPanel.Transitions>
-                    <Transitions>
-                      <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
-                    </Transitions>
-                  </StackPanel.Transitions>
-                  <Button Classes="menuItem" Content="打开工程文件夹"
-                          Command="{Binding OpenFolderCommand}" />
-                  <Separator Margin="6,4" />
-                  <Button Classes="menuItem" Content="首选项…" Command="{Binding OpenPreferencesCommand}" />
-                  <Separator Margin="6,4" />
-                  <Button Classes="menuItem" Content="退出" Command="{Binding ExitCommand}" />
-                </StackPanel>
-              </Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                <MenuItem Header="打开(O)..." InputGesture="Ctrl+O" Click="OnOpenChartFileClick" />
+                <MenuItem x:Name="RecentChartsMenuItem" Header="最近所用谱面" />
+                <Separator />
+                <MenuItem Header="打开工程文件夹" Command="{Binding OpenFolderCommand}" />
+                <Separator />
+                <MenuItem Header="首选项…" Command="{Binding OpenPreferencesCommand}" />
+                <Separator />
+                <MenuItem Header="退出" Command="{Binding ExitCommand}" />
+              </MenuFlyout>
             </Button.Flyout>
           </Button>
 

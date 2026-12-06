@@ -439,6 +439,51 @@ public sealed class ChartReloaded
     public int Difficulty { get; set; } = -1;
 }
 
+/// <summary><c>chart.open</c> 请求：让 A+ 打开指定文件夹下的某个难度谱面。</summary>
+/// <remarks>
+/// A+ 的谱面文件名固定为难度编号（<c>0.aff</c>–<c>4.aff</c>），
+/// 因此只传文件夹与难度，不传任意路径。
+/// </remarks>
+public sealed class OpenChartRequest
+{
+    /// <summary>谱面文件夹（包含 <c>0.aff</c> 等文件与音频）。</summary>
+    public string Folder { get; set; } = "";
+
+    /// <summary>难度编号，0–4。</summary>
+    public int Difficulty { get; set; } = -1;
+}
+
+/// <summary><c>chart.open</c> 结果：请求已被 A+ 接受并开始加载。</summary>
+/// <remarks>加载在 A+ 的协程中完成，完成（或失败）通过 <c>chart.reloaded</c> /
+/// <c>chart.open.failed</c> 事件通知。</remarks>
+public sealed class OpenChartResult
+{
+    /// <summary>是否已开始加载。</summary>
+    public bool Accepted { get; set; }
+
+    /// <summary>A+ 实际使用的谱面文件夹。</summary>
+    public string? Folder { get; set; }
+
+    /// <summary>A+ 实际使用的难度编号。</summary>
+    public int Difficulty { get; set; } = -1;
+
+    /// <summary>目标 aff 文件的完整路径。</summary>
+    public string? AffPath { get; set; }
+}
+
+/// <summary><c>chart.open.failed</c> 事件：A+ 没能加载请求的谱面。</summary>
+public sealed class ChartOpenFailed
+{
+    /// <summary>请求的谱面文件夹。</summary>
+    public string? Folder { get; set; }
+
+    /// <summary>请求的难度编号。</summary>
+    public int Difficulty { get; set; } = -1;
+
+    /// <summary>失败原因。</summary>
+    public string? Error { get; set; }
+}
+
 /// <summary>读取类型专属字段的辅助方法。</summary>
 public static class AffObjectData
 {

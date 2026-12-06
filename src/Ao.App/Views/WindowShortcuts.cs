@@ -40,6 +40,10 @@ internal static class WindowShortcuts
                 viewModel.OpenPreferencesCommand.Execute(null);
                 e.Handled = true;
                 break;
+            case Key.O:
+                viewModel.RequestOpenChartFile();
+                e.Handled = true;
+                break;
             case Key.Y when viewModel.RedoCommand.CanExecute(null):
                 viewModel.RedoCommand.Execute(null);
                 e.Handled = true;

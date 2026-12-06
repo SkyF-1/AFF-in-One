@@ -1,10 +1,12 @@
 using System;
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Text;
 using System.Threading;
 using Arcade.Compose;
@@ -41,6 +43,24 @@ namespace AFFinOne.AoBridge
 		private readonly Action<string> log;
 		private readonly int port;
 		private readonly ObjectIdentityMap objectIds = new ObjectIdentityMap();
+
+		// A+ 没有公开“按路径打开谱面”的 API；加载流程是私有的，只能反射调用。
+		// 版本不匹配时这些字段为 null，chart.open 会给出明确错误。
+		private static readonly MethodInfo LoadProjectMethod = typeof(AdeProjectManager).GetMethod(
+			"LoadProject",
+			BindingFlags.Instance | BindingFlags.NonPublic,
+			null,
+			new[] { typeof(string) },
+			null);
+		private static readonly MethodInfo LoadDifficultyMethod = typeof(AdeProjectManager).GetMethod(
+			"LoadDifficulty",
+			BindingFlags.Instance | BindingFlags.NonPublic,
+			null,
+			new[] { typeof(int) },
+			null);
+		private static readonly FieldInfo LoadingCoroutineField = typeof(AdeProjectManager).GetField(
+			"loadingCoroutine",
+			BindingFlags.Instance | BindingFlags.NonPublic);
 
 		private TcpListener listener;
 		private Thread acceptThread;
@@ -353,6 +373,9 @@ namespace AFFinOne.AoBridge
 				case "edit.transaction":
 					return EditTransaction(parameters);
 
+				case "chart.open":
+					return OpenChart(parameters);
+
 				case "undo":
 					RequireChart();
 					EnsureCommandCallbacks();
@@ -422,6 +445,123 @@ namespace AFFinOne.AoBridge
 				["ChartLoaded"] = IsChartLoaded,
 				["Revision"] = revision
 			};
+		}
+
+		/// <summary>
+		/// 让 A+ 打开指定文件夹下的 <c>{difficulty}.aff</c>。
+		/// 加载在 Unity 协程里完成，本方法只负责校验与启动，结果通过事件通知 AO。
+		/// </summary>
+		private JObject OpenChart(JObject parameters)
+		{
+			if (!IsEditorReady) throw new Exception("A+ 编辑器尚未就绪");
+
+			AdeProjectManager manager = AdeProjectManager.Instance;
+			if (manager == null) throw new Exception("A+ 工程管理器尚未就绪");
+
+			string folder = (string)parameters["Folder"];
+			int difficulty = parameters.Value<int?>("Difficulty") ?? -1;
+			if (string.IsNullOrWhiteSpace(folder)) throw new Exception("缺少谱面文件夹");
+			folder = Path.GetFullPath(folder);
+			if (!Directory.Exists(folder)) throw new Exception("谱面文件夹不存在: " + folder);
+			if (difficulty < 0 || difficulty >= AdeProjectManager.DIFFICULTY_COUNT)
+			{
+				throw new Exception("难度编号无效: " + difficulty);
+			}
+
+			string affPath = Path.Combine(folder, difficulty + ".aff");
+			if (!File.Exists(affPath)) throw new Exception("谱面文件不存在: " + affPath);
+
+			if (LoadProjectMethod == null || LoadDifficultyMethod == null || LoadingCoroutineField == null)
+			{
+				throw new Exception("当前 Arcade-plus 版本不支持从外部打开谱面");
+			}
+
+			if (LoadingCoroutineField.GetValue(manager) != null)
+			{
+				throw new Exception("Arcade-plus 正在加载谱面，请稍后再试");
+			}
+
+			IEnumerator routine = OpenChartRoutine(manager, folder, difficulty);
+			Coroutine coroutine = manager.StartCoroutine(routine);
+			LoadingCoroutineField.SetValue(manager, coroutine);
+
+			log("[AO] chart.open requested: " + affPath);
+			return new JObject
+			{
+				["Accepted"] = true,
+				["Folder"] = folder,
+				["Difficulty"] = difficulty,
+				["AffPath"] = affPath
+			};
+		}
+
+		/// <summary>
+		/// 与 <c>AdeProjectManager.OpenProject</c> 相同的加载顺序：关闭遮罩 → 载入工程 →
+		/// 切到目标难度 → 打开遮罩。私有的 <c>LoadProject</c> 会按工程记录的
+		/// <c>LastWorkingDifficulty</c> 先载入一次，因此目标难度不同时再切一次。
+		/// </summary>
+		private IEnumerator OpenChartRoutine(AdeProjectManager manager, string folder, int difficulty)
+		{
+			// 先让出一帧，确保 OpenChart 已经把返回值写进 loadingCoroutine 字段。
+			yield return null;
+
+			AdeShutterManager shutter = AdeShutterManager.Instance;
+			if (shutter != null) yield return shutter.CloseCoroutine();
+
+			string error = null;
+			try
+			{
+				// 先指向目标难度：LoadProject 内部会按 LastWorkingDifficulty 载入一次，
+				// 这样中途产生的 chart.reloaded 也会报告目标 aff 路径。
+				manager.CurrentDifficulty = difficulty;
+				LoadProjectMethod.Invoke(manager, new object[] { folder });
+
+				// LoadProject 先按工程记录的 LastWorkingDifficulty 载入。目标难度不同，
+				// 或该难度没有音频导致首次载入失败时，都再显式载入一次目标难度。
+				bool targetLoaded = ArcGameplayManager.Instance != null &&
+					ArcGameplayManager.Instance.IsLoaded &&
+					manager.CurrentDifficulty == difficulty;
+				if (!targetLoaded &&
+					manager.CurrentProjectMetadata != null &&
+					string.Equals(manager.CurrentProjectFolder, folder, StringComparison.OrdinalIgnoreCase))
+				{
+					LoadDifficultyMethod.Invoke(manager, new object[] { difficulty });
+				}
+			}
+			catch (TargetInvocationException ex)
+			{
+				error = (ex.InnerException ?? ex).Message;
+			}
+			catch (Exception ex)
+			{
+				error = ex.Message;
+			}
+
+			bool loaded = ArcGameplayManager.Instance != null &&
+				ArcGameplayManager.Instance.IsLoaded &&
+				manager.CurrentDifficulty == difficulty;
+			if (!loaded && error == null)
+			{
+				error = "Arcade-plus 未能加载该谱面（请检查 aff 格式与音频文件）";
+			}
+
+			if (shutter != null) yield return shutter.OpenCoroutine();
+			LoadingCoroutineField.SetValue(manager, null);
+
+			if (!loaded)
+			{
+				log("[AO] chart.open failed: " + error);
+				Broadcast("chart.open.failed", new JObject
+				{
+					["Folder"] = folder,
+					["Difficulty"] = difficulty,
+					["Error"] = error
+				});
+			}
+			else
+			{
+				log("[AO] chart.open loaded: " + Path.Combine(folder, difficulty + ".aff"));
+			}
 		}
 
 		private JObject ChartInfo()

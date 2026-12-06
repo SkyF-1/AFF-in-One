@@ -46,7 +46,7 @@
         </Grid>
 
         <TextBlock Text="连接" Classes="group" />
-        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
+        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
           <TextBlock Text="地址" Classes="label" />
           <TextBox Grid.Column="1" Text="{Binding Host, Mode=TwoWay}" />
           <TextBlock Grid.Row="1" Text="端口" Classes="label" />
@@ -60,8 +60,12 @@
           <CheckBox Grid.Row="4" Grid.Column="1" Margin="0,4,0,0"
                     IsChecked="{Binding LaunchArcadeOnStartup, Mode=TwoWay}"
                     Content="启动 AO 时启动 Arcade-plus 并连接" />
-          <TextBlock Grid.Row="5" Text="Arcade-plus 路径" Classes="label" />
-          <Grid Grid.Row="5" Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+          <CheckBox Grid.Row="5" Grid.Column="1" Margin="0,4,0,0"
+                    IsChecked="{Binding OpenLastChartOnStartup, Mode=TwoWay}"
+                    IsEnabled="{Binding IsOpenLastChartEditable}"
+                    Content="启动 AO 时打开上次编辑的谱面" />
+          <TextBlock Grid.Row="6" Text="Arcade-plus 路径" Classes="label" />
+          <Grid Grid.Row="6" Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="6">
             <TextBox Text="{Binding ArcadePlusPath, Mode=TwoWay}"
                      Watermark="…\x64 - patched\Arcade-plus.exe" />
             <Button Grid.Column="1" Content="浏览…" Click="OnBrowseArcadePlus" />

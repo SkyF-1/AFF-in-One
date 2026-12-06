@@ -1,3 +1,4 @@
+using Ao.App.Settings;
 using Ao.App.ViewModels;
 using Ao.App.Views;
 using Avalonia;
@@ -198,9 +199,26 @@ Check("端口越界时禁止保存", !preferencesViewModel.CanSave);
 preferencesViewModel.PortText = "40513";
 Check("端口合法时允许保存", preferencesViewModel.CanSave);
 
+Check("未启动 A+ 时不能勾选打开上次谱面",
+    !preferencesViewModel.IsOpenLastChartEditable);
+preferencesViewModel.OpenLastChartOnStartup = true;
+Check("未启动 A+ 时忽略打开上次谱面",
+    !preferencesViewModel.OpenLastChartOnStartup);
+
 preferencesViewModel.LaunchArcadeOnStartup = true;
 Check("勾选启动 A+ 会强制自动连接",
     preferencesViewModel.AutoConnect && !preferencesViewModel.IsAutoConnectEditable);
+Check("勾选启动 A+ 后可以勾选打开上次谱面",
+    preferencesViewModel.IsOpenLastChartEditable);
+preferencesViewModel.OpenLastChartOnStartup = true;
+Check("打开上次谱面已勾选", preferencesViewModel.OpenLastChartOnStartup);
+
+preferencesViewModel.LaunchArcadeOnStartup = false;
+Check("取消启动 A+ 会清除打开上次谱面",
+    !preferencesViewModel.OpenLastChartOnStartup && !preferencesViewModel.IsOpenLastChartEditable);
+preferencesViewModel.LaunchArcadeOnStartup = true;
+preferencesViewModel.OpenLastChartOnStartup = true;
+
 Check("勾选启动但未选路径时禁止保存", !preferencesViewModel.CanSave);
 
 string dummyArcade = Path.Combine(smokeConfig, "Arcade-plus.exe");
@@ -217,6 +235,7 @@ Check("应用会提交首选项",
     committed.Appearance.Theme == Ao.Core.Preferences.ThemePreference.Dark &&
     committed.Connection.Port == 40513 &&
     committed.Connection.LaunchArcadeOnStartup &&
+    committed.Connection.OpenLastChartOnStartup &&
     committed.Connection.AutoConnect &&
     committed.Connection.ArcadePlusPath == dummyArcade);
 
@@ -234,6 +253,61 @@ preferencesWindow.Measure(new Size(560, 680));
 preferencesWindow.Arrange(new Rect(0, 0, 560, 680));
 Check("首选项窗口包含主题下拉框",
     preferencesWindow.GetVisualDescendants().OfType<ComboBox>().Any());
+Check("首选项窗口包含打开上次谱面选项",
+    preferencesWindow.GetVisualDescendants().OfType<CheckBox>()
+        .Any(box => box.Content?.ToString()?.Contains("上次编辑的谱面") == true));
+
+var recentFolder = Path.Combine(smokeConfig, "chart-folder");
+Directory.CreateDirectory(recentFolder);
+string recentZero = Path.Combine(recentFolder, "0.aff");
+string recentTwo = Path.Combine(recentFolder, "2.aff");
+File.WriteAllText(recentZero, "");
+File.WriteAllText(recentTwo, "");
+File.WriteAllText(Path.Combine(recentFolder, "song.aff"), "");
+File.WriteAllText(Path.Combine(recentFolder, "02.aff"), "");
+
+var recentState = new RecentChartsState();
+Check("最近谱面先记录 2.aff",
+    RecentChartsStore.Touch(recentState, recentTwo, DateTimeOffset.Now));
+Check("最近谱面重复记录不新增条目",
+    RecentChartsStore.Touch(recentState, recentTwo, DateTimeOffset.Now.AddSeconds(5)) &&
+    recentState.Entries.Count == 1);
+RecentChartsStore.Touch(recentState, recentZero, DateTimeOffset.Now.AddSeconds(10));
+Check("最近谱面按时间倒序", recentState.Entries[0].AffPath == recentZero);
+Check("最近谱面文件夹去重",
+    RecentChartsStore.FolderOrder(recentState).Count == 1 &&
+    RecentChartsStore.FolderOrder(recentState)[0] == recentFolder);
+
+string recentFile = Path.Combine(smokeConfig, "recent-charts.json");
+Check("最近谱面可保存", RecentChartsStore.Save(recentFile, recentState) == null);
+RecentChartsState reloadedRecent = RecentChartsStore.Load(recentFile, out string? recentWarning);
+Check("最近谱面往返一致",
+    recentWarning == null &&
+    reloadedRecent.Entries.Count == 2 &&
+    reloadedRecent.Entries[0].AffPath == recentZero);
+
+var recentFolderVm = new RecentFolderMenuItemViewModel(recentFolder, _ => { });
+Check("最近谱面文件夹只列出 A+ 可打开的文件",
+    recentFolderVm.Charts.Select(c => c.FileName).SequenceEqual(new[] { "0.aff", "2.aff" }));
+
+using (var recentViewModel = new MainWindowViewModel())
+{
+    recentViewModel.RefreshRecentMenus();
+    Check("最近谱面菜单按持久化记录生成",
+        recentViewModel.RecentFolders.Any(folder =>
+            folder.FullPath == recentFolder &&
+            folder.Charts.Select(chart => chart.FileName).SequenceEqual(new[] { "0.aff", "2.aff" })));
+
+    var recentWindow = new MainWindow { DataContext = recentViewModel };
+    System.Reflection.MethodInfo? populate = typeof(MainWindow).GetMethod(
+        "PopulateRecentChartsMenu",
+        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+    populate?.Invoke(recentWindow, null);
+
+    MenuItem? recentMenu = recentWindow.FindControl<MenuItem>("RecentChartsMenuItem");
+    Check("文件菜单生成最近谱面子菜单",
+        recentMenu != null && recentMenu.Items.Count == 1);
+}
 
 var window = new MainWindow { DataContext = viewModel };
 window.Measure(new Size(1180, 760));

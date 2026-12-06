@@ -20,6 +20,7 @@ public sealed class PreferencesViewModel : ObservableObject
     private string _portText;
     private bool _autoConnect;
     private bool _launchArcade;
+    private bool _openLastChart;
     private string _arcadePlusPath;
     private string _timeoutText;
     private string _translateXText;
@@ -52,6 +53,7 @@ public sealed class PreferencesViewModel : ObservableObject
         _portText = current.Connection.Port.ToString(CultureInfo.InvariantCulture);
         _autoConnect = current.Connection.AutoConnect;
         _launchArcade = current.Connection.LaunchArcadeOnStartup;
+        _openLastChart = current.Connection.OpenLastChartOnStartup && _launchArcade;
         _arcadePlusPath = current.Connection.ArcadePlusPath;
         _timeoutText = current.Connection.TimeoutMs.ToString(CultureInfo.InvariantCulture);
         _translateXText = FormatNumber(current.Editing.TranslateX);
@@ -119,13 +121,35 @@ public sealed class PreferencesViewModel : ObservableObject
             if (!Set(ref _launchArcade, value)) return;
 
             OnPropertyChanged(nameof(IsAutoConnectEditable));
+            OnPropertyChanged(nameof(IsOpenLastChartEditable));
             if (value && !_autoConnect)
             {
                 _autoConnect = true;
                 OnPropertyChanged(nameof(AutoConnect));
             }
 
+            if (!value && _openLastChart)
+            {
+                _openLastChart = false;
+                OnPropertyChanged(nameof(OpenLastChartOnStartup));
+            }
+
             Validate();
+        }
+    }
+
+    /// <summary>是否可以在界面上修改“打开上次编辑的谱面”。</summary>
+    public bool IsOpenLastChartEditable => _launchArcade;
+
+    /// <summary>启动 AO 并连接后是否打开最近使用的谱面。</summary>
+    public bool OpenLastChartOnStartup
+    {
+        get => _openLastChart;
+        set
+        {
+            // 界面已禁用；这里再兜底，避免手改或绑定顺序造成非法组合。
+            bool normalized = value && _launchArcade;
+            if (Set(ref _openLastChart, normalized)) Validate();
         }
     }
 
@@ -275,6 +299,7 @@ public sealed class PreferencesViewModel : ObservableObject
         _portText = defaults.Connection.Port.ToString(CultureInfo.InvariantCulture);
         _autoConnect = defaults.Connection.AutoConnect;
         _launchArcade = defaults.Connection.LaunchArcadeOnStartup;
+        _openLastChart = defaults.Connection.OpenLastChartOnStartup;
         _arcadePlusPath = defaults.Connection.ArcadePlusPath;
         _timeoutText = defaults.Connection.TimeoutMs.ToString(CultureInfo.InvariantCulture);
         _translateXText = FormatNumber(defaults.Editing.TranslateX);
@@ -291,6 +316,8 @@ public sealed class PreferencesViewModel : ObservableObject
         OnPropertyChanged(nameof(AutoConnect));
         OnPropertyChanged(nameof(LaunchArcadeOnStartup));
         OnPropertyChanged(nameof(IsAutoConnectEditable));
+        OnPropertyChanged(nameof(OpenLastChartOnStartup));
+        OnPropertyChanged(nameof(IsOpenLastChartEditable));
         OnPropertyChanged(nameof(ArcadePlusPath));
         OnPropertyChanged(nameof(TimeoutText));
         OnPropertyChanged(nameof(TranslateXText));
@@ -391,6 +418,7 @@ public sealed class PreferencesViewModel : ObservableObject
         preferences.Connection.AutoConnect = AutoConnect || LaunchArcadeOnStartup;
         preferences.Connection.TimeoutMs = timeout;
         preferences.Connection.LaunchArcadeOnStartup = LaunchArcadeOnStartup;
+        preferences.Connection.OpenLastChartOnStartup = LaunchArcadeOnStartup && OpenLastChartOnStartup;
         preferences.Connection.ArcadePlusPath = ArcadePlusPath.Trim();
         preferences.Editing.TranslateX = translateX;
         preferences.Editing.TranslateY = translateY;

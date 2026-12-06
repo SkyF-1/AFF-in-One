@@ -383,6 +383,33 @@ public sealed class ArcadeSession : IAsyncDisposable
     /// <param name="ct">取消标记。</param>
     public Task RedoAsync(CancellationToken ct) => SendSimpleAsync("redo", ct);
 
+    /// <summary>请求 A+ 打开指定文件夹下的某个难度谱面。</summary>
+    /// <param name="folder">谱面文件夹。</param>
+    /// <param name="difficulty">难度编号 0–4。</param>
+    /// <param name="ct">取消标记。</param>
+    /// <returns>A+ 接受的打开请求；真正的加载结果通过谱面事件反映。</returns>
+    /// <exception cref="BridgeException">未连接、参数无效或 A+ 拒绝请求。</exception>
+    public async Task<OpenChartResult> OpenChartAsync(string folder, int difficulty, CancellationToken ct)
+    {
+        if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+
+        var request = new OpenChartRequest
+        {
+            Folder = folder,
+            Difficulty = difficulty
+        };
+
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await _client.RequestAsync<OpenChartResult>("chart.open", request, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _op.Release();
+        }
+    }
+
     /// <summary>关闭连接并释放内部资源。</summary>
     /// <returns>释放完成的任务。</returns>
     public async ValueTask DisposeAsync()
@@ -487,6 +514,20 @@ public sealed class ArcadeSession : IAsyncDisposable
 
     private void OnBridgeEvent(string name, JsonElement data)
     {
+        if (name == "chart.open.failed")
+        {
+            ChartOpenFailed? failed = data.Deserialize<ChartOpenFailed>(Wire.Options);
+            if (failed != null)
+            {
+                string target = string.IsNullOrEmpty(failed.Folder)
+                    ? $"难度 {failed.Difficulty}"
+                    : $"{failed.Folder}\\{failed.Difficulty}.aff";
+                Log?.Invoke($"打开谱面失败：{target}。{failed.Error}");
+            }
+
+            return;
+        }
+
         if (name is not ("chart.reloaded" or "chart.delta")) return;
 
         _ = Task.Run(async () =>
