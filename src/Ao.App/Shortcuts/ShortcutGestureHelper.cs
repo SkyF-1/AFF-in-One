@@ -1,0 +1,105 @@
+using Avalonia.Input;
+
+namespace Ao.App.Shortcuts;
+
+/// <summary>编辑快捷键的解析、显示与桥接键名转换。</summary>
+public static class ShortcutGestureHelper
+{
+    /// <summary>固定的系统/菜单快捷键，不能被编辑快捷键占用。</summary>
+    public static IReadOnlyList<KeyGesture> ReservedGestures { get; } = new[]
+    {
+        new KeyGesture(Key.Z, KeyModifiers.Control),
+        new KeyGesture(Key.Z, KeyModifiers.Control | KeyModifiers.Shift),
+        new KeyGesture(Key.Y, KeyModifiers.Control),
+        new KeyGesture(Key.X, KeyModifiers.Control),
+        new KeyGesture(Key.C, KeyModifiers.Control),
+        new KeyGesture(Key.V, KeyModifiers.Control),
+        new KeyGesture(Key.O, KeyModifiers.Control),
+        new KeyGesture(Key.R, KeyModifiers.Control),
+        new KeyGesture(Key.OemComma, KeyModifiers.Control),
+        new KeyGesture(Key.F5, KeyModifiers.None),
+        new KeyGesture(Key.F, KeyModifiers.Alt),
+        new KeyGesture(Key.E, KeyModifiers.Alt),
+        new KeyGesture(Key.W, KeyModifiers.Alt),
+        new KeyGesture(Key.X, KeyModifiers.Alt),
+        new KeyGesture(Key.O, KeyModifiers.Alt)
+    };
+
+    /// <summary>尝试解析保存的快捷键文本。</summary>
+    /// <param name="text">快捷键文本；空字符串表示未设置。</param>
+    /// <param name="gesture">解析结果。</param>
+    /// <returns>是否解析成功。</returns>
+    public static bool TryParse(string? text, out KeyGesture? gesture)
+    {
+        gesture = null;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+
+        try
+        {
+            gesture = KeyGesture.Parse(text);
+            return IsSupportedKey(gesture.Key) &&
+                   gesture.KeyModifiers != KeyModifiers.None &&
+                   (gesture.KeyModifiers & KeyModifiers.Meta) == 0;
+        }
+        catch (Exception)
+        {
+            gesture = null;
+            return false;
+        }
+    }
+
+    /// <summary>判断一个键是否可用于编辑快捷键。</summary>
+    /// <param name="key">按键。</param>
+    /// <returns>是否支持。</returns>
+    public static bool IsSupportedKey(Key key)
+    {
+        if (key is >= Key.A and <= Key.Z) return true;
+        if (key is >= Key.D0 and <= Key.D9) return true;
+        if (key is >= Key.F1 and <= Key.F12) return true;
+
+        return key is Key.Left or Key.Right or Key.Up or Key.Down
+            or Key.Home or Key.End or Key.PageUp or Key.PageDown
+            or Key.Space or Key.Enter or Key.Tab or Key.Delete or Key.Back;
+    }
+
+    /// <summary>把 Avalonia 按键转换为 Unity Input System 的 <c>Key</c> 枚举名。</summary>
+    /// <param name="key">按键。</param>
+    /// <returns>枚举名；不支持时返回 <c>null</c>。</returns>
+    public static string? ToUnityKeyName(Key key)
+    {
+        if (key is >= Key.A and <= Key.Z) return key.ToString();
+        if (key is >= Key.D0 and <= Key.D9) return "Digit" + ((int)key - (int)Key.D0);
+        if (key is >= Key.F1 and <= Key.F12) return key.ToString();
+
+        return key switch
+        {
+            Key.Left => "LeftArrow",
+            Key.Right => "RightArrow",
+            Key.Up => "UpArrow",
+            Key.Down => "DownArrow",
+            Key.Home => "Home",
+            Key.End => "End",
+            Key.PageUp => "PageUp",
+            Key.PageDown => "PageDown",
+            Key.Space => "Space",
+            Key.Enter => "Enter",
+            Key.Tab => "Tab",
+            Key.Delete => "Delete",
+            Key.Back => "Backspace",
+            _ => null
+        };
+    }
+
+    /// <summary>把按键事件转换为可保存的快捷键文本。</summary>
+    /// <param name="key">按键。</param>
+    /// <param name="modifiers">修饰键。</param>
+    /// <returns>快捷键文本；不支持时返回 <c>null</c>。</returns>
+    public static string? Format(Key key, KeyModifiers modifiers)
+    {
+        if (!IsSupportedKey(key)) return null;
+        if (modifiers == KeyModifiers.None) return null;
+        if ((modifiers & KeyModifiers.Meta) != 0) return null;
+
+        return new KeyGesture(key, modifiers).ToString();
+    }
+}

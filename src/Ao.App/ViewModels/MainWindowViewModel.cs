@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using Ao.App.Settings;
+using Ao.App.Shortcuts;
 using Ao.Bridge;
 using Ao.Bridge.V5;
 using Ao.Core;
@@ -11,6 +12,7 @@ using Ao.Core.Preferences;
 using Ao.Core.Session;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
 using Avalonia.Styling;
 using Avalonia.Threading;
 
@@ -30,6 +32,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     private readonly WorkspaceState _workspace;
     private readonly RecentChartsState _recentCharts;
     private readonly CancellationTokenSource _startupCancellation = new();
+    private readonly SemaphoreSlim _editGate = new(1, 1);
+    private readonly List<(string Action, KeyGesture Gesture)> _editShortcuts = new();
 
     private AoPreferences _preferences;
     private string? _lastRecordedAffPath;
@@ -54,6 +58,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         _session = new ArcadeSession(action => Dispatcher.UIThread.Post(action));
         _session.StateChanged += OnSessionStateChanged;
         _session.Log += message => Dispatcher.UIThread.Post(() => Log.Append(message));
+        _session.ShortcutInvoked += OnShortcutInvoked;
         _editService = new EditService(_session);
 
         ConnectCommand = new AsyncRelayCommand(ConnectAsync);
@@ -61,7 +66,13 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         RefreshCommand = new AsyncRelayCommand(RefreshAsync, () => _session.IsConnected);
         UndoCommand = new AsyncRelayCommand(UndoAsync, () => _session.IsConnected);
         RedoCommand = new AsyncRelayCommand(RedoAsync, () => _session.IsConnected);
+        CutCommand = new AsyncRelayCommand(CutAsync, () => _session.IsConnected);
+        CopyCommand = new AsyncRelayCommand(CopyAsync, () => _session.IsConnected);
+        PasteCommand = new AsyncRelayCommand(
+            PasteAsync,
+            () => _session.IsConnected && UsesClipboardPaste);
         OpenPreferencesCommand = new RelayCommand(RequestPreferences);
+        OpenShortcutSettingsCommand = new RelayCommand(RequestShortcutSettings);
 
         Project = new ProjectContentViewModel(
             ConnectCommand,
@@ -94,6 +105,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
         ApplyWorkspacePanels();
         RefreshRecentMenus();
+        RefreshEditShortcuts();
 
         Log.Append("就绪。");
         if (preferencesWarning != null) Log.Append(preferencesWarning);
@@ -167,6 +179,15 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     /// <summary>A+ 重做。</summary>
     public AsyncRelayCommand RedoCommand { get; }
 
+    /// <summary>剪切当前选择。</summary>
+    public AsyncRelayCommand CutCommand { get; }
+
+    /// <summary>拷贝当前选择。</summary>
+    public AsyncRelayCommand CopyCommand { get; }
+
+    /// <summary>粘贴 AO 剪贴板（仅“剪贴版”偏好下可用）。</summary>
+    public AsyncRelayCommand PasteCommand { get; }
+
     /// <summary>打开/关闭某个面板。</summary>
     public RelayCommand<PanelViewModel> TogglePanelCommand { get; }
 
@@ -179,6 +200,9 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     /// <summary>打开首选项。</summary>
     public RelayCommand OpenPreferencesCommand { get; }
 
+    /// <summary>打开快捷键设置。</summary>
+    public RelayCommand OpenShortcutSettingsCommand { get; }
+
     /// <summary>打开工程文件夹。</summary>
     public RelayCommand OpenFolderCommand { get; }
 
@@ -188,11 +212,17 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     /// <summary>请求打开首选项对话框；由主窗口负责创建对话框。</summary>
     public event EventHandler? PreferencesRequested;
 
+    /// <summary>请求打开快捷键设置对话框；由主窗口负责创建对话框。</summary>
+    public event EventHandler? ShortcutSettingsRequested;
+
     /// <summary>请求选择 aff 文件；由主窗口负责弹出文件选择器。</summary>
     public event EventHandler? OpenChartFileRequested;
 
     /// <summary>当前生效的首选项（只读使用；修改请通过 <see cref="CommitPreferences"/>）。</summary>
     public AoPreferences Preferences => _preferences;
+
+    /// <summary>是否使用 AO 剪贴板完成剪切/拷贝/粘贴。</summary>
+    private bool UsesClipboardPaste => _preferences.Clipboard.PasteMode == PastePreference.Clipboard;
 
     /// <summary>启动时恢复的工作区状态。</summary>
     public WorkspaceState Workspace => _workspace;
@@ -262,7 +292,9 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     public void Dispose()
     {
         _session.StateChanged -= OnSessionStateChanged;
+        _session.ShortcutInvoked -= OnShortcutInvoked;
         _startupCancellation.Cancel();
+        _editGate.Dispose();
         _ = _session.DisposeAsync();
     }
 
@@ -425,6 +457,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
     private void RequestPreferences() => PreferencesRequested?.Invoke(this, EventArgs.Empty);
 
+    private void RequestShortcutSettings() => ShortcutSettingsRequested?.Invoke(this, EventArgs.Empty);
+
     /// <summary>请求主窗口弹出 aff 文件选择器（供快捷键调用）。</summary>
     public void RequestOpenChartFile() => OpenChartFileRequested?.Invoke(this, EventArgs.Empty);
 
@@ -432,6 +466,19 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     /// <param name="preferences">新的首选项。</param>
     /// <returns>成功时为 <c>null</c>，否则为错误说明。</returns>
     public string? CommitPreferences(AoPreferences preferences) => SavePreferences(preferences, logSuccess: true);
+
+    /// <summary>提交编辑快捷键：保存成功后才生效。</summary>
+    /// <param name="shortcuts">新的快捷键配置。</param>
+    /// <returns>成功时为 <c>null</c>，否则为错误说明。</returns>
+    public string? CommitShortcutSettings(ShortcutPreferences shortcuts)
+    {
+        AoPreferences updated = _preferences.Clone();
+        updated.Shortcuts = new ShortcutPreferences
+        {
+            Edit = new Dictionary<string, string>(shortcuts.Edit, StringComparer.Ordinal)
+        };
+        return SavePreferences(updated, logSuccess: true);
+    }
 
     private string? SavePreferences(AoPreferences preferences, bool logSuccess)
     {
@@ -447,6 +494,10 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         Project.SetConnection(updated.Connection.Host, updated.Connection.Port);
         OnPropertyChanged(nameof(ThemeLabel));
         OnPropertyChanged(nameof(Preferences));
+        PasteCommand.RaiseCanExecuteChanged();
+        RefreshEditShortcuts();
+        _ = PushClipboardModeAsync();
+        _ = PushShortcutConfigAsync();
         if (logSuccess) Log.Append("首选项已保存。");
         return null;
     }
@@ -862,6 +913,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         {
             using var cancellation = new CancellationTokenSource(timeoutMs);
             await _session.ConnectAsync(host, port, cancellation.Token);
+            await PushClipboardModeAsync();
+            await PushShortcutConfigAsync();
             return null;
         }
         catch (OperationCanceledException)
@@ -891,6 +944,59 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         }
     }
 
+    /// <summary>把当前粘贴偏好推送给桥接插件；失败只记日志，不影响连接。</summary>
+    private async Task PushClipboardModeAsync()
+    {
+        if (!_session.IsConnected) return;
+
+        try
+        {
+            await _session.ConfigureClipboardAsync(
+                UsesClipboardPaste ? "clipboard" : "native",
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Log.Append($"同步粘贴偏好失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>把编辑快捷键推送给桥接插件；失败只记日志。</summary>
+    private async Task PushShortcutConfigAsync()
+    {
+        if (!_session.IsConnected) return;
+
+        var bindings = new List<ShortcutBindingDto>();
+        foreach (EditShortcutDefinition definition in EditShortcutCatalog.All)
+        {
+            string text = _preferences.Shortcuts.Edit.TryGetValue(definition.Id, out string? value)
+                ? value ?? ""
+                : "";
+            if (!ShortcutGestureHelper.TryParse(text, out KeyGesture? gesture) || gesture == null) continue;
+
+            string? unityKey = ShortcutGestureHelper.ToUnityKeyName(gesture.Key);
+            if (unityKey == null) continue;
+
+            bindings.Add(new ShortcutBindingDto
+            {
+                Action = definition.Id,
+                Key = unityKey,
+                Ctrl = (gesture.KeyModifiers & KeyModifiers.Control) != 0,
+                Shift = (gesture.KeyModifiers & KeyModifiers.Shift) != 0,
+                Alt = (gesture.KeyModifiers & KeyModifiers.Alt) != 0
+            });
+        }
+
+        try
+        {
+            await _session.ConfigureShortcutsAsync(bindings, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Log.Append($"同步快捷键失败：{ex.Message}");
+        }
+    }
+
     private async Task RefreshAsync()
     {
         Busy = true;
@@ -913,7 +1019,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     {
         if (!_session.IsConnected)
         {
-            Log.Append("撤销不可用：尚未连接 Arcade-plus。");
+            Log.Append("还原不可用：尚未连接 Arcade-plus。");
             return;
         }
 
@@ -924,12 +1030,12 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
             await _session.RefreshSelectionAsync(CancellationToken.None);
             string after = DescribeSelection();
             Log.Append(before == after
-                ? "已请求 A+ 撤销；选择集未变化（撤销栈可能为空，或撤销的不是当前选中物件）。"
-                : "已撤销，选择集已更新。");
+                ? "已请求 A+ 还原；选择集未变化（撤销栈可能为空，或还原的不是当前选中物件）。"
+                : "已还原，选择集已更新。");
         }
         catch (Exception ex)
         {
-            Log.Append($"撤销失败：{ex.Message}");
+            Log.Append($"还原失败：{ex.Message}");
         }
     }
 
@@ -957,13 +1063,230 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         }
     }
 
+    private async Task CutAsync()
+    {
+        if (!_session.IsConnected)
+        {
+            Log.Append("剪切不可用：尚未连接 Arcade-plus。");
+            return;
+        }
+
+        try
+        {
+            if (UsesClipboardPaste)
+            {
+                ClipboardResult result = await _session.CutSelectionAsync(CancellationToken.None);
+                Log.Append(result.Count > 0
+                    ? $"已剪切 {result.Count} 个物件。"
+                    : "剪切：当前没有选中物件。");
+            }
+            else
+            {
+                await _session.NativeCutAsync(CancellationToken.None);
+                Log.Append("已请求 A+ 剪切：请在 A+ 中点击目标时间落点。");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Append($"剪切失败：{ex.Message}");
+        }
+    }
+
+    private async Task CopyAsync()
+    {
+        if (!_session.IsConnected)
+        {
+            Log.Append("拷贝不可用：尚未连接 Arcade-plus。");
+            return;
+        }
+
+        try
+        {
+            if (UsesClipboardPaste)
+            {
+                ClipboardResult result = await _session.CopySelectionAsync(CancellationToken.None);
+                Log.Append(result.Count > 0
+                    ? $"已拷贝 {result.Count} 个物件。"
+                    : "拷贝：当前没有选中物件。");
+            }
+            else
+            {
+                await _session.NativeCopyAsync(CancellationToken.None);
+                Log.Append("已请求 A+ 复制：请在 A+ 中点击目标时间落点。");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Append($"拷贝失败：{ex.Message}");
+        }
+    }
+
+    private async Task PasteAsync()
+    {
+        if (!_session.IsConnected)
+        {
+            Log.Append("粘贴不可用：尚未连接 Arcade-plus。");
+            return;
+        }
+
+        if (!UsesClipboardPaste)
+        {
+            Log.Append("原版粘贴偏好下没有独立粘贴：请先在 A+ 中复制并点击时间线，或在首选项切换为剪贴版。");
+            return;
+        }
+
+        try
+        {
+            ClipboardResult result = await _session.PasteSelectionAsync(CancellationToken.None);
+            Log.Append(result.Count > 0
+                ? $"已在 {result.Timing} ms 粘贴 {result.Count} 个物件。"
+                : "粘贴：剪贴板为空。");
+        }
+        catch (Exception ex)
+        {
+            Log.Append($"粘贴失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>按当前偏好重新解析编辑快捷键。</summary>
+    private void RefreshEditShortcuts()
+    {
+        _editShortcuts.Clear();
+        foreach (EditShortcutDefinition definition in EditShortcutCatalog.All)
+        {
+            string text = _preferences.Shortcuts.Edit.TryGetValue(definition.Id, out string? value)
+                ? value ?? ""
+                : "";
+            if (ShortcutGestureHelper.TryParse(text, out KeyGesture? gesture) && gesture != null)
+            {
+                _editShortcuts.Add((definition.Id, gesture));
+            }
+        }
+    }
+
+    /// <summary>按当前命令键匹配编辑快捷键；命中时执行并返回 <c>true</c>。</summary>
+    /// <param name="key">按键。</param>
+    /// <param name="modifiers">修饰键，必须完全一致。</param>
+    public bool TryHandleEditShortcut(Key key, KeyModifiers modifiers)
+    {
+        foreach ((string action, KeyGesture gesture) in _editShortcuts)
+        {
+            if (gesture.Key != key || gesture.KeyModifiers != modifiers) continue;
+            ExecuteEditShortcut(action);
+            return true;
+        }
+
+        return false;
+    }
+
+    private void OnShortcutInvoked(object? sender, string action)
+        => Dispatcher.UIThread.Post(() => ExecuteEditShortcut(action));
+
+    private void ExecuteEditShortcut(string action)
+    {
+        if (!_session.IsConnected || Busy) return;
+
+        double step = _preferences.Editing.TranslateStep;
+        switch (action)
+        {
+            case EditShortcutCatalog.TranslateLeft:
+                _ = TranslateStepAsync(-step, 0);
+                break;
+            case EditShortcutCatalog.TranslateRight:
+                _ = TranslateStepAsync(step, 0);
+                break;
+            case EditShortcutCatalog.TranslateUp:
+                _ = TranslateStepAsync(0, step);
+                break;
+            case EditShortcutCatalog.TranslateDown:
+                _ = TranslateStepAsync(0, -step);
+                break;
+            case EditShortcutCatalog.QuickSplit:
+                _ = QuickSplitAsync();
+                break;
+        }
+    }
+
+    private async Task TranslateStepAsync(double dx, double dy)
+    {
+        await _editGate.WaitAsync();
+        try
+        {
+            if (Busy) return;
+
+            var parameters = new Dictionary<string, double>
+            {
+                [EditService.TranslateXKey] = dx,
+                [EditService.TranslateYKey] = dy
+            };
+
+            EditOutcome outcome = await _editService.ApplyTransformAsync(
+                TransformEditKind.Translate, parameters, CancellationToken.None);
+
+            // 没有选中 Arc 是快捷键的常态，静默忽略；其他失败记日志。
+            if (!outcome.Success &&
+                !string.IsNullOrEmpty(outcome.Error) &&
+                !outcome.Error.Contains("没有 Arc", StringComparison.Ordinal))
+            {
+                Log.Append($"平移失败：{outcome.Error}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Append($"平移失败：{ex.Message}");
+        }
+        finally
+        {
+            _editGate.Release();
+        }
+    }
+
+    private async Task QuickSplitAsync()
+    {
+        await _editGate.WaitAsync();
+        try
+        {
+            if (Busy) return;
+
+            EditOutcome outcome = await _editService.ApplySplitAsync(
+                SplitEditKind.BeatSubdivision,
+                new Dictionary<string, double>(),
+                CancellationToken.None);
+
+            Log.Append(outcome.Success
+                ? $"快速切分：处理 {outcome.Applied} 条原始 arc，生成 {outcome.Created} 条新 arc。"
+                : $"快速切分失败：{outcome.Error}");
+        }
+        catch (Exception ex)
+        {
+            Log.Append($"快速切分失败：{ex.Message}");
+        }
+        finally
+        {
+            _editGate.Release();
+        }
+    }
+
+    private async Task<T> RunEditExclusiveAsync<T>(Func<Task<T>> action)
+    {
+        await _editGate.WaitAsync();
+        try
+        {
+            return await action();
+        }
+        finally
+        {
+            _editGate.Release();
+        }
+    }
+
     private async Task ApplyTransformEditAsync(TransformEditorViewModel editor)
     {
         Busy = true;
         try
         {
-            EditOutcome outcome = await _editService.ApplyTransformAsync(
-                editor.SelectedKind, editor.CollectParameters(), CancellationToken.None);
+            EditOutcome outcome = await RunEditExclusiveAsync(() => _editService.ApplyTransformAsync(
+                editor.SelectedKind, editor.CollectParameters(), CancellationToken.None));
 
             if (outcome.Success)
             {
@@ -990,8 +1313,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         Busy = true;
         try
         {
-            EditOutcome outcome = await _editService.ApplySplitAsync(
-                editor.SelectedKind, editor.CollectParameters(), CancellationToken.None);
+            EditOutcome outcome = await RunEditExclusiveAsync(() => _editService.ApplySplitAsync(
+                editor.SelectedKind, editor.CollectParameters(), CancellationToken.None));
             if (outcome.Success)
             {
                 Log.Append($"切分：处理 {outcome.Applied} 条原始 arc，生成 {outcome.Created} 条新 arc。");
@@ -1017,7 +1340,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         try
         {
             DockRequest request = editor.CreateRequest();
-            EditOutcome outcome = await _editService.ApplyDockAsync(request, CancellationToken.None);
+            EditOutcome outcome = await RunEditExclusiveAsync(() =>
+                _editService.ApplyDockAsync(request, CancellationToken.None));
             if (outcome.Success)
             {
                 Log.Append($"停靠：修改 {outcome.Applied} 条 arc。");
@@ -1224,6 +1548,9 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         RefreshCommand.RaiseCanExecuteChanged();
         UndoCommand.RaiseCanExecuteChanged();
         RedoCommand.RaiseCanExecuteChanged();
+        CutCommand.RaiseCanExecuteChanged();
+        CopyCommand.RaiseCanExecuteChanged();
+        PasteCommand.RaiseCanExecuteChanged();
         Edit.SetConnected(_session.IsConnected);
         Edit.RefreshAvailability();
     }

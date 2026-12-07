@@ -1,4 +1,5 @@
 using Ao.App.ViewModels;
+using Avalonia.Controls;
 using Avalonia.Input;
 
 namespace Ao.App.Views;
@@ -12,6 +13,13 @@ internal static class WindowShortcuts
     public static void HandlePreviewKeyDown(KeyEventArgs e, MainWindowViewModel? viewModel)
     {
         if (viewModel == null) return;
+
+        bool textInput = e.Source is TextBox;
+        if (!textInput && viewModel.TryHandleEditShortcut(e.Key, e.KeyModifiers))
+        {
+            e.Handled = true;
+            return;
+        }
 
         if (e.Key == Key.F5)
         {
@@ -34,6 +42,18 @@ internal static class WindowShortcuts
                 break;
             case Key.Z when viewModel.UndoCommand.CanExecute(null):
                 viewModel.UndoCommand.Execute(null);
+                e.Handled = true;
+                break;
+            case Key.X when !shift && !textInput && viewModel.CutCommand.CanExecute(null):
+                viewModel.CutCommand.Execute(null);
+                e.Handled = true;
+                break;
+            case Key.C when !shift && !textInput && viewModel.CopyCommand.CanExecute(null):
+                viewModel.CopyCommand.Execute(null);
+                e.Handled = true;
+                break;
+            case Key.V when !shift && !textInput && viewModel.PasteCommand.CanExecute(null):
+                viewModel.PasteCommand.Execute(null);
                 e.Handled = true;
                 break;
             case Key.OemComma:

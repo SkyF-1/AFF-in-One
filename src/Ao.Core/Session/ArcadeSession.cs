@@ -68,6 +68,9 @@ public sealed class ArcadeSession : IAsyncDisposable
     /// <summary>诊断日志。</summary>
     public event Action<string>? Log;
 
+    /// <summary>A+ 前台按下了某个编辑快捷键；参数为动作标识。可能在桥接线程触发。</summary>
+    public event EventHandler<string>? ShortcutInvoked;
+
     /// <summary>连接并做一次完整刷新。</summary>
     /// <param name="host">主机名。</param>
     /// <param name="port">端口。</param>
@@ -383,6 +386,82 @@ public sealed class ArcadeSession : IAsyncDisposable
     /// <param name="ct">取消标记。</param>
     public Task RedoAsync(CancellationToken ct) => SendSimpleAsync("redo", ct);
 
+    /// <summary>把当前选择拷贝到 AO 剪贴板。</summary>
+    /// <param name="ct">取消标记。</param>
+    /// <returns>拷贝的顶层物件数量。</returns>
+    public Task<ClipboardResult> CopySelectionAsync(CancellationToken ct)
+        => SendClipboardAsync("clipboard.copy", ct);
+
+    /// <summary>把当前选择剪切到 AO 剪贴板。</summary>
+    /// <param name="ct">取消标记。</param>
+    /// <returns>剪切的顶层物件数量。</returns>
+    public async Task<ClipboardResult> CutSelectionAsync(CancellationToken ct)
+    {
+        ClipboardResult result = await SendClipboardAsync("clipboard.cut", ct).ConfigureAwait(false);
+        await RefreshSelectionAsync(ct).ConfigureAwait(false);
+        RaiseState();
+        return result;
+    }
+
+    /// <summary>把 AO 剪贴板内容粘贴到 A+ 当前时间轴位置。</summary>
+    /// <param name="ct">取消标记。</param>
+    /// <returns>粘贴的物件数量与基准时间。</returns>
+    public async Task<ClipboardResult> PasteSelectionAsync(CancellationToken ct)
+    {
+        ClipboardResult result = await SendClipboardAsync("clipboard.paste", ct).ConfigureAwait(false);
+        await RefreshSelectionAsync(ct).ConfigureAwait(false);
+        RaiseState();
+        return result;
+    }
+
+    /// <summary>调用 A+ 原生的交互复制：出现副本预览，等待用户点击时间线落点。</summary>
+    /// <param name="ct">取消标记。</param>
+    public async Task NativeCopyAsync(CancellationToken ct)
+        => await SendClipboardAsync("clipboard.nativeCopy", ct).ConfigureAwait(false);
+
+    /// <summary>调用 A+ 原生的交互剪切：出现副本预览，等待用户点击时间线落点。</summary>
+    /// <param name="ct">取消标记。</param>
+    public async Task NativeCutAsync(CancellationToken ct)
+        => await SendClipboardAsync("clipboard.nativeCut", ct).ConfigureAwait(false);
+
+    /// <summary>把粘贴偏好推送给桥接插件；未连接时忽略。</summary>
+    /// <param name="mode"><c>native</c> 或 <c>clipboard</c>。</param>
+    /// <param name="ct">取消标记。</param>
+    public async Task ConfigureClipboardAsync(string mode, CancellationToken ct)
+    {
+        if (_client == null || !_client.IsConnected) return;
+
+        var request = new ClipboardConfigureRequest { Mode = mode };
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await _client.RequestAsync("clipboard.configure", request, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _op.Release();
+        }
+    }
+
+    /// <summary>把编辑快捷键配置推送给桥接插件；未连接时忽略。</summary>
+    /// <param name="bindings">绑定列表。</param>
+    /// <param name="ct">取消标记。</param>
+    public async Task ConfigureShortcutsAsync(IReadOnlyList<ShortcutBindingDto> bindings, CancellationToken ct)
+    {
+        if (_client == null || !_client.IsConnected) return;
+
+        var request = new ConfigureShortcutsRequest { Bindings = bindings.ToList() };
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await _client.RequestAsync("shortcuts.configure", request, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _op.Release();
+        }
+    }
+
     /// <summary>请求 A+ 打开指定文件夹下的某个难度谱面。</summary>
     /// <param name="folder">谱面文件夹。</param>
     /// <param name="difficulty">难度编号 0–4。</param>
@@ -427,6 +506,22 @@ public sealed class ArcadeSession : IAsyncDisposable
         try
         {
             await _client.RequestAsync(method, null, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _op.Release();
+        }
+    }
+
+    private async Task<ClipboardResult> SendClipboardAsync(string method, CancellationToken ct)
+    {
+        if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+
+        var request = new { ChartId = _chartId };
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await _client.RequestAsync<ClipboardResult>(method, request, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -514,6 +609,13 @@ public sealed class ArcadeSession : IAsyncDisposable
 
     private void OnBridgeEvent(string name, JsonElement data)
     {
+        if (name == "shortcut.invoked")
+        {
+            ShortcutInvokedEvent? invoked = data.Deserialize<ShortcutInvokedEvent>(Wire.Options);
+            if (!string.IsNullOrEmpty(invoked?.Action)) ShortcutInvoked?.Invoke(this, invoked.Action);
+            return;
+        }
+
         if (name == "chart.open.failed")
         {
             ChartOpenFailed? failed = data.Deserialize<ChartOpenFailed>(Wire.Options);

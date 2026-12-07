@@ -4,7 +4,7 @@
         x:Class="Ao.App.Views.PreferencesWindow"
         x:DataType="vm:PreferencesViewModel"
         Title="首选项"
-        Width="560" Height="680"
+        Width="560" Height="700"
         CanResize="False"
         ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner"
@@ -75,22 +75,37 @@
                    Text="地址与端口只在这里修改；工程面板展示当前连接目标。路径请选择带 BepInEx 补丁的 Arcade-plus.exe，启动后最多等待 60 秒桥接端口。" />
 
         <TextBlock Text="编辑默认值" Classes="group" />
-        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
+        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
           <TextBlock Text="平移 X 偏移量" Classes="label" />
           <TextBox Grid.Column="1" Text="{Binding TranslateXText, Mode=TwoWay}" />
           <TextBlock Grid.Row="1" Text="平移 Y 偏移量" Classes="label" />
           <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding TranslateYText, Mode=TwoWay}" />
-          <TextBlock Grid.Row="2" Text="缩放倍率" Classes="label" />
-          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding ScaleFactorText, Mode=TwoWay}" />
-          <TextBlock Grid.Row="3" Text="缩放中心 (ms)" Classes="label" />
-          <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding ScaleCenterText, Mode=TwoWay}" />
-          <TextBlock Grid.Row="4" Text="切分间隔 (ms)" Classes="label" />
-          <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding SplitIntervalText, Mode=TwoWay}" />
-          <TextBlock Grid.Row="5" Text="切分份数" Classes="label" />
-          <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding SplitPartsText, Mode=TwoWay}" />
+          <TextBlock Grid.Row="2" Text="平移步长" Classes="label" />
+          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding TranslateStepText, Mode=TwoWay}" />
+          <TextBlock Grid.Row="3" Text="缩放倍率" Classes="label" />
+          <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding ScaleFactorText, Mode=TwoWay}" />
+          <TextBlock Grid.Row="4" Text="缩放中心 (ms)" Classes="label" />
+          <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding ScaleCenterText, Mode=TwoWay}" />
+          <TextBlock Grid.Row="5" Text="切分间隔 (ms)" Classes="label" />
+          <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding SplitIntervalText, Mode=TwoWay}" />
+          <TextBlock Grid.Row="6" Text="切分份数" Classes="label" />
+          <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding SplitPartsText, Mode=TwoWay}" />
         </Grid>
         <TextBlock Classes="hint" Margin="0,4,0,0"
                    Text="这些值在切换编辑操作或下次启动时作为参数的初始值。" />
+
+        <TextBlock Text="剪贴板" Classes="group" />
+        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto" RowSpacing="6">
+          <TextBlock Text="粘贴偏好" Classes="label" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16">
+            <RadioButton GroupName="PastePreference" Content="原版"
+                         IsChecked="{Binding PasteNative, Mode=TwoWay}" />
+            <RadioButton GroupName="PastePreference" Content="剪贴版"
+                         IsChecked="{Binding PasteClipboard, Mode=TwoWay}" />
+          </StackPanel>
+          <TextBlock Grid.Row="1" Grid.Column="1" Classes="hint"
+                     Text="原版：A+ 原生复制/剪切，出现副本预览后点击时间线落点；剪贴版：Ctrl+C/X 记录，Ctrl+V 粘贴到当前时间轴。" />
+        </Grid>
 
         <TextBlock Text="日志" Classes="group" />
         <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto" RowSpacing="6">

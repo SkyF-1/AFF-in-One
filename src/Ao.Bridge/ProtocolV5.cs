@@ -471,6 +471,56 @@ public sealed class OpenChartResult
     public string? AffPath { get; set; }
 }
 
+/// <summary><c>clipboard.copy</c> / <c>clipboard.cut</c> / <c>clipboard.paste</c> 的结果。</summary>
+public sealed class ClipboardResult
+{
+    /// <summary>本次拷贝/剪切/粘贴涉及的顶层物件数量。</summary>
+    public int Count { get; set; }
+
+    /// <summary>粘贴使用的基准时间（毫秒）；拷贝/剪切时为 0。</summary>
+    public int Timing { get; set; }
+}
+
+/// <summary><c>clipboard.configure</c> 请求：设置插件侧的粘贴偏好。</summary>
+public sealed class ClipboardConfigureRequest
+{
+    /// <summary>模式：<c>native</c>（A+ 原版）或 <c>clipboard</c>（AO 剪贴板）。</summary>
+    public string Mode { get; set; } = "native";
+}
+
+/// <summary>一条编辑快捷键绑定。</summary>
+public sealed class ShortcutBindingDto
+{
+    /// <summary>动作标识，对应 <c>EditShortcutCatalog</c>。</summary>
+    public string Action { get; set; } = "";
+
+    /// <summary>Unity Input System 的 Key 枚举名，例如 <c>LeftArrow</c>。</summary>
+    public string Key { get; set; } = "";
+
+    /// <summary>是否需要 Ctrl。</summary>
+    public bool Ctrl { get; set; }
+
+    /// <summary>是否需要 Shift。</summary>
+    public bool Shift { get; set; }
+
+    /// <summary>是否需要 Alt。</summary>
+    public bool Alt { get; set; }
+}
+
+/// <summary><c>shortcuts.configure</c> 请求：把 AO 的编辑快捷键推送给插件。</summary>
+public sealed class ConfigureShortcutsRequest
+{
+    /// <summary>绑定列表；空列表表示不拦截任何按键。</summary>
+    public List<ShortcutBindingDto> Bindings { get; set; } = new();
+}
+
+/// <summary><c>shortcut.invoked</c> 事件：A+ 前台按下了某个编辑快捷键。</summary>
+public sealed class ShortcutInvokedEvent
+{
+    /// <summary>动作标识。</summary>
+    public string Action { get; set; } = "";
+}
+
 /// <summary><c>chart.open.failed</c> 事件：A+ 没能加载请求的谱面。</summary>
 public sealed class ChartOpenFailed
 {

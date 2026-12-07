@@ -21,6 +21,11 @@
           <SolidColorBrush x:Key="MutedForeground" Color="#8A8A8A" />
           <SolidColorBrush x:Key="TableHeaderForeground" Color="#BDBDBD" />
           <SolidColorBrush x:Key="DropHighlight" Color="#334A9EFF" />
+          <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#2B2B2B" />
+          <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#3F3F46" />
+          <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#DDDDDD" />
+          <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#3A3A3D" />
+          <SolidColorBrush x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" Color="#8A8A8A" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Light">
@@ -35,6 +40,11 @@
           <SolidColorBrush x:Key="MutedForeground" Color="#777777" />
           <SolidColorBrush x:Key="TableHeaderForeground" Color="#444444" />
           <SolidColorBrush x:Key="DropHighlight" Color="#334A9EFF" />
+          <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#EAEAEA" />
+          <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#D0D0D0" />
+          <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#202020" />
+          <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#E2E2E2" />
+          <SolidColorBrush x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" Color="#777777" />
         </ResourceDictionary>
 
       </ResourceDictionary.ThemeDictionaries>
@@ -166,16 +176,15 @@
       <Setter Property="Background" Value="{DynamicResource HoverBackground}" />
     </Style>
 
-    <Style Selector="Button.menuItem">
+    <Style Selector="Menu">
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="HorizontalContentAlignment" Value="Left" />
-      <Setter Property="Padding" Value="10,6" />
+    </Style>
+    <Style Selector="Menu > MenuItem">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="10,4" />
       <Setter Property="CornerRadius" Value="3" />
     </Style>
-    <Style Selector="Button.menuItem:pointerover /template/ ContentPresenter">
+    <Style Selector="Menu > MenuItem:selected /template/ Border#PART_LayoutRoot">
       <Setter Property="Background" Value="{DynamicResource HoverBackground}" />
     </Style>
 

@@ -14,6 +14,7 @@ public sealed class PreferencesViewModel : ObservableObject
 {
     private readonly Func<AoPreferences, string?> _commit;
     private readonly Action<ThemePreference> _previewTheme;
+    private readonly ShortcutPreferences _shortcuts;
 
     private int _themeIndex;
     private string _host;
@@ -25,11 +26,14 @@ public sealed class PreferencesViewModel : ObservableObject
     private string _timeoutText;
     private string _translateXText;
     private string _translateYText;
+    private string _translateStepText;
     private string _scaleFactorText;
     private string _scaleCenterText;
     private string _splitIntervalText;
     private string _splitPartsText;
     private string _maxLinesText;
+    private bool _pasteNative = true;
+    private bool _pasteClipboard;
     private string _errorMessage = "";
     private bool _canSave = true;
     private ThemePreference _baselineTheme;
@@ -45,6 +49,10 @@ public sealed class PreferencesViewModel : ObservableObject
     {
         _commit = commit;
         _previewTheme = previewTheme;
+        _shortcuts = new ShortcutPreferences
+        {
+            Edit = new Dictionary<string, string>(current.Shortcuts.Edit, StringComparer.Ordinal)
+        };
         ThemeOptions = new[] { "跟随系统", "浅色", "深色" };
 
         _baselineTheme = current.Appearance.Theme;
@@ -58,11 +66,14 @@ public sealed class PreferencesViewModel : ObservableObject
         _timeoutText = current.Connection.TimeoutMs.ToString(CultureInfo.InvariantCulture);
         _translateXText = FormatNumber(current.Editing.TranslateX);
         _translateYText = FormatNumber(current.Editing.TranslateY);
+        _translateStepText = FormatNumber(current.Editing.TranslateStep);
         _scaleFactorText = FormatNumber(current.Editing.ScaleFactor);
         _scaleCenterText = FormatNumber(current.Editing.ScaleCenterMs);
         _splitIntervalText = FormatNumber(current.Editing.SplitIntervalMs);
         _splitPartsText = FormatNumber(current.Editing.SplitParts);
         _maxLinesText = current.Logs.MaxLines.ToString(CultureInfo.InvariantCulture);
+        _pasteNative = current.Clipboard.PasteMode != PastePreference.Clipboard;
+        _pasteClipboard = !_pasteNative;
 
         OkCommand = new RelayCommand(Ok, () => CanSave);
         ApplyCommand = new RelayCommand(Apply, () => CanSave);
@@ -181,6 +192,13 @@ public sealed class PreferencesViewModel : ObservableObject
         set { if (Set(ref _translateYText, value)) Validate(); }
     }
 
+    /// <summary>方向键平移步长。</summary>
+    public string TranslateStepText
+    {
+        get => _translateStepText;
+        set { if (Set(ref _translateStepText, value)) Validate(); }
+    }
+
     /// <summary>缩放默认倍率。</summary>
     public string ScaleFactorText
     {
@@ -214,6 +232,34 @@ public sealed class PreferencesViewModel : ObservableObject
     {
         get => _maxLinesText;
         set { if (Set(ref _maxLinesText, value)) Validate(); }
+    }
+
+    /// <summary>粘贴偏好：使用 A+ 原版交互复制。</summary>
+    public bool PasteNative
+    {
+        get => _pasteNative;
+        set
+        {
+            if (!value || _pasteNative) return;
+            _pasteNative = true;
+            _pasteClipboard = false;
+            OnPropertyChanged(nameof(PasteNative));
+            OnPropertyChanged(nameof(PasteClipboard));
+        }
+    }
+
+    /// <summary>粘贴偏好：使用 AO 剪贴板。</summary>
+    public bool PasteClipboard
+    {
+        get => _pasteClipboard;
+        set
+        {
+            if (!value || _pasteClipboard) return;
+            _pasteClipboard = true;
+            _pasteNative = false;
+            OnPropertyChanged(nameof(PasteClipboard));
+            OnPropertyChanged(nameof(PasteNative));
+        }
     }
 
     /// <summary>当前输入是否有效。</summary>
@@ -304,11 +350,14 @@ public sealed class PreferencesViewModel : ObservableObject
         _timeoutText = defaults.Connection.TimeoutMs.ToString(CultureInfo.InvariantCulture);
         _translateXText = FormatNumber(defaults.Editing.TranslateX);
         _translateYText = FormatNumber(defaults.Editing.TranslateY);
+        _translateStepText = FormatNumber(defaults.Editing.TranslateStep);
         _scaleFactorText = FormatNumber(defaults.Editing.ScaleFactor);
         _scaleCenterText = FormatNumber(defaults.Editing.ScaleCenterMs);
         _splitIntervalText = FormatNumber(defaults.Editing.SplitIntervalMs);
         _splitPartsText = FormatNumber(defaults.Editing.SplitParts);
         _maxLinesText = defaults.Logs.MaxLines.ToString(CultureInfo.InvariantCulture);
+        _pasteNative = defaults.Clipboard.PasteMode != PastePreference.Clipboard;
+        _pasteClipboard = !_pasteNative;
 
         OnPropertyChanged(nameof(ThemeIndex));
         OnPropertyChanged(nameof(Host));
@@ -322,11 +371,14 @@ public sealed class PreferencesViewModel : ObservableObject
         OnPropertyChanged(nameof(TimeoutText));
         OnPropertyChanged(nameof(TranslateXText));
         OnPropertyChanged(nameof(TranslateYText));
+        OnPropertyChanged(nameof(TranslateStepText));
         OnPropertyChanged(nameof(ScaleFactorText));
         OnPropertyChanged(nameof(ScaleCenterText));
         OnPropertyChanged(nameof(SplitIntervalText));
         OnPropertyChanged(nameof(SplitPartsText));
         OnPropertyChanged(nameof(MaxLinesText));
+        OnPropertyChanged(nameof(PasteNative));
+        OnPropertyChanged(nameof(PasteClipboard));
 
         _previewTheme(defaults.Appearance.Theme);
         Validate();
@@ -380,6 +432,12 @@ public sealed class PreferencesViewModel : ObservableObject
             return false;
         }
 
+        if (!TryParseDouble(TranslateStepText, 0.01, 10, out double translateStep))
+        {
+            error = "平移步长必须在 0.01 到 10 之间。";
+            return false;
+        }
+
         if (!TryParseDouble(ScaleFactorText, 0.01, 10, out double scaleFactor))
         {
             error = "缩放倍率必须在 0.01 到 10 之间。";
@@ -422,10 +480,18 @@ public sealed class PreferencesViewModel : ObservableObject
         preferences.Connection.ArcadePlusPath = ArcadePlusPath.Trim();
         preferences.Editing.TranslateX = translateX;
         preferences.Editing.TranslateY = translateY;
+        preferences.Editing.TranslateStep = translateStep;
         preferences.Editing.ScaleFactor = scaleFactor;
         preferences.Editing.ScaleCenterMs = scaleCenter;
         preferences.Editing.SplitIntervalMs = splitInterval;
         preferences.Editing.SplitParts = splitParts;
+        preferences.Clipboard.PasteMode = PasteClipboard
+            ? PastePreference.Clipboard
+            : PastePreference.Native;
+        preferences.Shortcuts = new ShortcutPreferences
+        {
+            Edit = new Dictionary<string, string>(_shortcuts.Edit, StringComparer.Ordinal)
+        };
         preferences.Logs.MaxLines = maxLines;
         preferences.Normalize();
         return true;

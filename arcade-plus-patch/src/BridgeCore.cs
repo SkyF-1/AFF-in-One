@@ -180,6 +180,11 @@ namespace AFFinOne.AoBridge
 			if (!running) return;
 
 			tickCount++;
+			AoClipboard.Tick();
+			AoShortcuts.Tick(HasClients, action => Broadcast("shortcut.invoked", new JObject
+			{
+				["Action"] = action
+			}));
 			EnsureSubscribed();
 			EnsureCommandSubscription();
 
@@ -375,6 +380,27 @@ namespace AFFinOne.AoBridge
 
 				case "chart.open":
 					return OpenChart(parameters);
+
+				case "clipboard.configure":
+					return ConfigureClipboard(parameters);
+
+				case "clipboard.copy":
+					return ClipboardCopy(parameters);
+
+				case "clipboard.cut":
+					return ClipboardCut(parameters);
+
+				case "clipboard.paste":
+					return ClipboardPaste(parameters);
+
+				case "clipboard.nativeCopy":
+					return ClipboardNativeCopy(parameters);
+
+				case "clipboard.nativeCut":
+					return ClipboardNativeCut(parameters);
+
+				case "shortcuts.configure":
+					return ConfigureShortcuts(parameters);
 
 				case "undo":
 					RequireChart();
@@ -1042,6 +1068,87 @@ namespace AFFinOne.AoBridge
 			return result;
 		}
 
+		private JObject ConfigureClipboard(JObject parameters)
+		{
+			string requested = (string)parameters["Mode"] ?? "native";
+			ClipboardMode clipboardMode = string.Equals(requested, "clipboard", StringComparison.OrdinalIgnoreCase)
+				? ClipboardMode.Clipboard
+				: ClipboardMode.Native;
+
+			AoClipboard.Mode = clipboardMode;
+			return new JObject
+			{
+				["Mode"] = clipboardMode == ClipboardMode.Clipboard ? "clipboard" : "native"
+			};
+		}
+
+		private JObject ConfigureShortcuts(JObject parameters)
+		{
+			AoShortcuts.Configure(parameters["Bindings"] as JArray);
+			return new JObject { ["Ok"] = true };
+		}
+
+		private JObject ClipboardCopy(JObject parameters)
+		{
+			RequireChart();
+			RequireChartId(parameters);
+			EnsureCommandCallbacks();
+
+			return new JObject
+			{
+				["Count"] = AoClipboard.CopySelection(),
+				["Timing"] = 0
+			};
+		}
+
+		private JObject ClipboardCut(JObject parameters)
+		{
+			RequireChart();
+			RequireChartId(parameters);
+			EnsureCommandCallbacks();
+
+			return new JObject
+			{
+				["Count"] = AoClipboard.CutSelection(),
+				["Timing"] = 0
+			};
+		}
+
+		private JObject ClipboardPaste(JObject parameters)
+		{
+			RequireChart();
+			RequireChartId(parameters);
+			EnsureCommandCallbacks();
+
+			int timing;
+			int count = AoClipboard.Paste(out timing);
+			return new JObject
+			{
+				["Count"] = count,
+				["Timing"] = timing
+			};
+		}
+
+		private JObject ClipboardNativeCopy(JObject parameters)
+		{
+			RequireChart();
+			RequireChartId(parameters);
+			EnsureCommandCallbacks();
+
+			AoClipboard.NativeCopy();
+			return new JObject { ["Count"] = 0, ["Timing"] = 0 };
+		}
+
+		private JObject ClipboardNativeCut(JObject parameters)
+		{
+			RequireChart();
+			RequireChartId(parameters);
+			EnsureCommandCallbacks();
+
+			AoClipboard.NativeCut();
+			return new JObject { ["Count"] = 0, ["Timing"] = 0 };
+		}
+
 		private JArray SelectionIds()
 		{
 			JArray ids = new JArray();
@@ -1148,6 +1255,15 @@ namespace AFFinOne.AoBridge
 		{
 			ArcChart chart = ArcGameplayManager.Instance != null ? ArcGameplayManager.Instance.Chart : null;
 			return chart != null ? chart.Holds.IndexOf(hold) : -1;
+		}
+
+		/// <summary>是否有 AO 客户端连接；没有连接时不拦截 A+ 前台快捷键。</summary>
+		private bool HasClients
+		{
+			get
+			{
+				lock (sessions) return sessions.Count > 0;
+			}
 		}
 
 		private void Broadcast(string name, JObject data)

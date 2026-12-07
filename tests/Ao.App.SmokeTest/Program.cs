@@ -256,6 +256,66 @@ Check("首选项窗口包含主题下拉框",
 Check("首选项窗口包含打开上次谱面选项",
     preferencesWindow.GetVisualDescendants().OfType<CheckBox>()
         .Any(box => box.Content?.ToString()?.Contains("上次编辑的谱面") == true));
+Check("默认粘贴偏好为原版",
+    viewModel.Preferences.Clipboard.PasteMode == Ao.Core.Preferences.PastePreference.Native);
+Check("首选项窗口包含粘贴偏好单选框",
+    preferencesWindow.GetVisualDescendants().OfType<RadioButton>()
+        .Any(button => button.Content?.ToString() == "原版") &&
+    preferencesWindow.GetVisualDescendants().OfType<RadioButton>()
+        .Any(button => button.Content?.ToString() == "剪贴版"));
+
+Check("默认平移步长为 0.1", Math.Abs(viewModel.Preferences.Editing.TranslateStep - 0.1) < 1e-9);
+Check("默认快速切分快捷键",
+    viewModel.Preferences.Shortcuts.Edit[Ao.Core.Editing.EditShortcutCatalog.QuickSplit] == "Ctrl+Shift+C");
+Check("默认快捷键文本可以解析",
+    Ao.App.Shortcuts.ShortcutGestureHelper.TryParse("Ctrl+Shift+C", out _) &&
+    Ao.App.Shortcuts.ShortcutGestureHelper.TryParse("Ctrl+Left", out _));
+
+foreach (Key key in new[] { Key.D1, Key.F5, Key.Space, Key.Enter })
+{
+    string? text = Ao.App.Shortcuts.ShortcutGestureHelper.Format(key, KeyModifiers.Control);
+    Check($"快捷键往返 {key}",
+        text != null &&
+        Ao.App.Shortcuts.ShortcutGestureHelper.TryParse(text, out KeyGesture? parsed) &&
+        parsed != null && parsed.Key == key);
+}
+
+var shortcutViewModel = new ShortcutSettingsViewModel(
+    viewModel.Preferences.Shortcuts,
+    _ => null);
+Check("快捷键设置包含 5 项", shortcutViewModel.Rows.Count == 5);
+
+var quickSplitRow = shortcutViewModel.Rows
+    .First(row => row.ActionId == Ao.Core.Editing.EditShortcutCatalog.QuickSplit);
+quickSplitRow.ClearCommand.Execute(null);
+Check("快捷键可以清除", quickSplitRow.Gesture.Length == 0);
+shortcutViewModel.ResetDefaultsCommand.Execute(null);
+Check("快捷键可以恢复默认", quickSplitRow.Gesture == "Ctrl+Shift+C");
+
+var keepShortcuts = Ao.Core.Preferences.AoPreferences.CreateDefault();
+keepShortcuts.Normalize();
+keepShortcuts.Shortcuts.Edit[Ao.Core.Editing.EditShortcutCatalog.QuickSplit] = "Ctrl+Alt+K";
+Ao.Core.Preferences.AoPreferences? kept = null;
+var keepViewModel = new PreferencesViewModel(
+    keepShortcuts,
+    preferences => { kept = preferences; return null; },
+    _ => { });
+keepViewModel.ApplyCommand.Execute(null);
+Check("保存首选项不会重置快捷键",
+    kept?.Shortcuts.Edit[Ao.Core.Editing.EditShortcutCatalog.QuickSplit] == "Ctrl+Alt+K");
+
+shortcutViewModel.Rows[1].ChangeCommand.Execute(null);
+bool conflictHandled = shortcutViewModel.HandleKey(Key.Left, KeyModifiers.Control);
+Check("快捷键冲突会被拒绝", conflictHandled && shortcutViewModel.HasError);
+shortcutViewModel.HandleKey(Key.Escape, KeyModifiers.None);
+Check("Esc 取消捕获", !shortcutViewModel.IsCapturing);
+
+var shortcutWindow = new ShortcutSettingsWindow { DataContext = shortcutViewModel };
+shortcutWindow.Measure(new Size(500, 360));
+shortcutWindow.Arrange(new Rect(0, 0, 500, 360));
+Check("快捷键设置窗口包含 5 个更改按钮",
+    shortcutWindow.GetVisualDescendants().OfType<Button>()
+        .Count(button => button.Content?.ToString() == "更改") == 5);
 
 var recentFolder = Path.Combine(smokeConfig, "chart-folder");
 Directory.CreateDirectory(recentFolder);
@@ -307,6 +367,13 @@ using (var recentViewModel = new MainWindowViewModel())
     MenuItem? recentMenu = recentWindow.FindControl<MenuItem>("RecentChartsMenuItem");
     Check("文件菜单生成最近谱面子菜单",
         recentMenu != null && recentMenu.Items.Count == 1);
+
+    MenuItem? folderItem = recentMenu?.Items.OfType<MenuItem>().FirstOrDefault();
+    if (folderItem != null) folderItem.IsSubMenuOpen = true;
+    Check("展开文件夹子菜单不会重建最近谱面列表",
+        recentMenu != null &&
+        ReferenceEquals(recentMenu.Items.OfType<MenuItem>().FirstOrDefault(), folderItem) &&
+        folderItem?.Items.Count > 0);
 }
 
 var window = new MainWindow { DataContext = viewModel };

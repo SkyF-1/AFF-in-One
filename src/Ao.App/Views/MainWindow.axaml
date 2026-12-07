@@ -15,89 +15,47 @@
     <!-- 顶部菜单栏 -->
     <Border DockPanel.Dock="Top" Background="{DynamicResource MenuBackground}">
       <Grid ColumnDefinitions="*,Auto" Margin="6,2">
-        <StackPanel Orientation="Horizontal" Spacing="2">
+        <Menu x:Name="MainMenu" Height="30" VerticalAlignment="Center">
 
-          <Button x:Name="FileButton" Classes="menu" Content="文件(_F)">
-            <Button.Flyout>
-              <MenuFlyout Placement="BottomEdgeAlignedLeft">
-                <MenuItem Header="打开(O)..." InputGesture="Ctrl+O" Click="OnOpenChartFileClick" />
-                <MenuItem x:Name="RecentChartsMenuItem" Header="最近所用谱面" />
-                <Separator />
-                <MenuItem Header="打开工程文件夹" Command="{Binding OpenFolderCommand}" />
-                <Separator />
-                <MenuItem Header="首选项…" Command="{Binding OpenPreferencesCommand}" />
-                <Separator />
-                <MenuItem Header="退出" Command="{Binding ExitCommand}" />
-              </MenuFlyout>
-            </Button.Flyout>
-          </Button>
+          <MenuItem x:Name="FileMenuItem" Header="文件(_F)" SubmenuOpened="OnFileMenuSubmenuOpened">
+            <MenuItem Header="打开(_K)…" InputGesture="Ctrl+O" Click="OnOpenChartFileClick" />
+            <MenuItem x:Name="RecentChartsMenuItem" Header="最近所用谱面(_R)"
+                      SubmenuOpened="OnRecentChartsSubmenuOpened" />
+            <Separator />
+            <MenuItem Header="打开工程文件夹(_G)" Command="{Binding OpenFolderCommand}" />
+            <Separator />
+            <MenuItem Header="首选项(_P)…" Command="{Binding OpenPreferencesCommand}" />
+            <Separator />
+            <MenuItem Header="退出(_Q)" Command="{Binding ExitCommand}" />
+          </MenuItem>
 
-          <Button x:Name="EditButton" Classes="menu" Content="编辑(_E)">
-            <Button.Flyout>
-              <Flyout Placement="BottomEdgeAlignedLeft">
-                <StackPanel Width="210" Background="Transparent">
-                  <StackPanel.Transitions>
-                    <Transitions>
-                      <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
-                    </Transitions>
-                  </StackPanel.Transitions>
-                  <Button Classes="menuItem" Content="撤销 (A+)" Command="{Binding UndoCommand}" />
-                  <Button Classes="menuItem" Content="重做 (A+)" Command="{Binding RedoCommand}" />
-                  <Separator Margin="6,4" />
-                  <Button Classes="menuItem" Content="刷新选择" Command="{Binding RefreshCommand}" />
-                  <Button Classes="menuItem" Content="清空日志" Command="{Binding Log.ClearCommand}" />
-                </StackPanel>
-              </Flyout>
-            </Button.Flyout>
-          </Button>
+          <MenuItem x:Name="EditMenuItem" Header="编辑(_E)">
+            <MenuItem Header="还原(_U)" InputGesture="Ctrl+Z" Command="{Binding UndoCommand}" />
+            <MenuItem Header="重做(_R)" InputGesture="Ctrl+Y" Command="{Binding RedoCommand}" />
+            <Separator />
+            <MenuItem Header="剪切(_T)" InputGesture="Ctrl+X" Command="{Binding CutCommand}" />
+            <MenuItem Header="拷贝(_C)" InputGesture="Ctrl+C" Command="{Binding CopyCommand}" />
+            <MenuItem Header="粘贴(_P)" InputGesture="Ctrl+V" Command="{Binding PasteCommand}" />
+            <Separator />
+            <MenuItem Header="刷新选择(_S)" InputGesture="Ctrl+R" Command="{Binding RefreshCommand}" />
+            <MenuItem Header="清空日志(_L)" Command="{Binding Log.ClearCommand}" />
+          </MenuItem>
 
-          <Button x:Name="WindowButton" Classes="menu" Content="窗口(_W)">
-            <Button.Flyout>
-              <Flyout Placement="BottomEdgeAlignedLeft">
-                <StackPanel Width="210" Background="Transparent">
-                  <StackPanel.Transitions>
-                    <Transitions>
-                      <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
-                    </Transitions>
-                  </StackPanel.Transitions>
-                  <ItemsControl ItemsSource="{Binding Panels}">
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="vm:PanelViewModel">
-                        <Button Classes="menuItem"
-                                Command="{Binding $parent[ItemsControl].DataContext.TogglePanelCommand}"
-                                CommandParameter="{Binding}">
-                          <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock Text="{Binding CheckMark}" Width="14" />
-                            <TextBlock Text="{Binding Title}" />
-                          </StackPanel>
-                        </Button>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-                  <Separator Margin="6,4" />
-                  <Button Classes="menuItem" Content="恢复默认布局"
-                          Command="{Binding ResetLayoutCommand}" />
-                </StackPanel>
-              </Flyout>
-            </Button.Flyout>
-          </Button>
+          <MenuItem x:Name="WindowMenuItem" Header="窗口(_W)"
+                    SubmenuOpened="OnWindowMenuSubmenuOpened">
+            <MenuItem Header="(无)" IsEnabled="False" />
+          </MenuItem>
 
-          <Button x:Name="CommButton" Classes="menu" Content="通信(_C)">
-            <Button.Flyout>
-              <Flyout Placement="BottomEdgeAlignedLeft">
-                <StackPanel Width="210" Background="Transparent">
-                  <StackPanel.Transitions>
-                    <Transitions>
-                      <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
-                    </Transitions>
-                  </StackPanel.Transitions>
-                  <Button Classes="menuItem" Content="连接" Command="{Binding ConnectCommand}" />
-                  <Button Classes="menuItem" Content="断开" Command="{Binding DisconnectCommand}" />
-                </StackPanel>
-              </Flyout>
-            </Button.Flyout>
-          </Button>
-        </StackPanel>
+          <MenuItem x:Name="CommMenuItem" Header="通信(_X)">
+            <MenuItem Header="连接(_C)" InputGesture="F5" Command="{Binding ConnectCommand}" />
+            <MenuItem Header="断开(_D)" Command="{Binding DisconnectCommand}" />
+          </MenuItem>
+
+          <MenuItem x:Name="OtherMenuItem" Header="其他(_O)">
+            <MenuItem Header="快捷键设置(_K)…" Command="{Binding OpenShortcutSettingsCommand}" />
+          </MenuItem>
+
+        </Menu>
 
         <Button Grid.Column="1" Classes="menu" Content="{Binding ThemeLabel}"
                 Command="{Binding CycleThemeCommand}" ToolTip.Tip="切换主题：跟随系统 / 浅色 / 深色" />

@@ -34,6 +34,8 @@
 
   <ItemGroup>
     <Compile Include="BridgeCore.cs" />
+    <Compile Include="AoClipboard.cs" />
+    <Compile Include="AoShortcuts.cs" />
     <Compile Include="ObjectIdentityMap.cs" />
     <Compile Include="AffObjectCodec.cs" />
     <Compile Include="AffEditTransaction.cs" />
@@ -55,6 +57,14 @@
     </Reference>
     <Reference Include="Newtonsoft.Json">
       <HintPath>$(ManagedDir)\Newtonsoft.Json.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.InputSystem">
+      <HintPath>$(ManagedDir)\Unity.InputSystem.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(ManagedDir)\UnityEngine.UI.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

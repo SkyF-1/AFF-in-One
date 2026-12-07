@@ -1,4 +1,5 @@
 using Ao.Bridge;
+using Ao.Core.Editing;
 
 namespace Ao.Core.Preferences;
 
@@ -32,6 +33,12 @@ public sealed class AoPreferences
     /// <summary>编辑操作的默认参数。</summary>
     public EditDefaultsPreferences Editing { get; set; } = new();
 
+    /// <summary>剪贴板行为。</summary>
+    public ClipboardPreferences Clipboard { get; set; } = new();
+
+    /// <summary>可配置的编辑操作快捷键。</summary>
+    public ShortcutPreferences Shortcuts { get; set; } = new();
+
     /// <summary>日志。</summary>
     public LogPreferences Logs { get; set; } = new();
 
@@ -59,10 +66,16 @@ public sealed class AoPreferences
         {
             TranslateX = Editing.TranslateX,
             TranslateY = Editing.TranslateY,
+            TranslateStep = Editing.TranslateStep,
             ScaleFactor = Editing.ScaleFactor,
             ScaleCenterMs = Editing.ScaleCenterMs,
             SplitIntervalMs = Editing.SplitIntervalMs,
             SplitParts = Editing.SplitParts
+        },
+        Clipboard = new ClipboardPreferences { PasteMode = Clipboard.PasteMode },
+        Shortcuts = new ShortcutPreferences
+        {
+            Edit = new Dictionary<string, string>(Shortcuts.Edit, StringComparer.Ordinal)
         },
         Logs = new LogPreferences { MaxLines = Logs.MaxLines }
     };
@@ -75,9 +88,21 @@ public sealed class AoPreferences
         Appearance ??= new AppearancePreferences();
         Connection ??= new ConnectionPreferences();
         Editing ??= new EditDefaultsPreferences();
+        Clipboard ??= new ClipboardPreferences();
+        Shortcuts ??= new ShortcutPreferences();
         Logs ??= new LogPreferences();
 
         if (!Enum.IsDefined(Appearance.Theme)) Appearance.Theme = ThemePreference.System;
+        if (!Enum.IsDefined(Clipboard.PasteMode)) Clipboard.PasteMode = PastePreference.Native;
+
+        Shortcuts.Edit ??= new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (EditShortcutDefinition definition in EditShortcutCatalog.All)
+        {
+            if (!Shortcuts.Edit.TryGetValue(definition.Id, out string? gesture) || gesture == null)
+            {
+                Shortcuts.Edit[definition.Id] = definition.DefaultGesture;
+            }
+        }
 
         Connection.Host = string.IsNullOrWhiteSpace(Connection.Host)
             ? "127.0.0.1"
@@ -92,6 +117,7 @@ public sealed class AoPreferences
 
         Editing.TranslateX = Math.Clamp(Editing.TranslateX, -10, 10);
         Editing.TranslateY = Math.Clamp(Editing.TranslateY, -10, 10);
+        Editing.TranslateStep = Math.Clamp(Editing.TranslateStep, 0.01, 10);
         Editing.ScaleFactor = Math.Clamp(Editing.ScaleFactor, 0.01, 10);
         Editing.ScaleCenterMs = Math.Clamp(Editing.ScaleCenterMs, -1, 10_000_000);
         Editing.SplitIntervalMs = Math.Clamp(Editing.SplitIntervalMs, 1, 600_000);
@@ -151,6 +177,9 @@ public sealed class EditDefaultsPreferences
     /// <summary>平移默认 Y 偏移量。</summary>
     public double TranslateY { get; set; }
 
+    /// <summary>方向键平移每次移动的步长。</summary>
+    public double TranslateStep { get; set; } = 0.1;
+
     /// <summary>缩放默认倍率。</summary>
     public double ScaleFactor { get; set; } = 1;
 
@@ -169,4 +198,29 @@ public sealed class LogPreferences
 {
     /// <summary>日志面板保留的最大行数。</summary>
     public int MaxLines { get; set; } = 500;
+}
+
+/// <summary>粘贴偏好的两种模式。</summary>
+public enum PastePreference
+{
+    /// <summary>使用 Arcade-plus 原生的交互复制/剪切：出现副本预览，点击时间线落点。</summary>
+    Native,
+
+    /// <summary>使用 AO 剪贴板：Ctrl+C/X 记录，Ctrl+V 粘贴到当前时间轴位置。</summary>
+    Clipboard
+}
+
+/// <summary>剪贴板行为偏好。</summary>
+public sealed class ClipboardPreferences
+{
+    /// <summary>粘贴偏好；默认为 Arcade-plus 原版行为。</summary>
+    public PastePreference PasteMode { get; set; } = PastePreference.Native;
+}
+
+/// <summary>可配置的编辑操作快捷键。</summary>
+/// <remarks>键为 <see cref="EditShortcutCatalog"/> 中的动作标识；空字符串表示禁用。</remarks>
+public sealed class ShortcutPreferences
+{
+    /// <summary>动作标识 → 快捷键文本，例如 <c>Ctrl+Left</c>。</summary>
+    public Dictionary<string, string> Edit { get; set; } = new(StringComparer.Ordinal);
 }

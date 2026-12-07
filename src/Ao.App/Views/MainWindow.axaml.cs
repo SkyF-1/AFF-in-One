@@ -17,7 +17,6 @@ public partial class MainWindow : Window
 {
     private readonly Dictionary<PanelViewModel, FloatingPanelWindow> _floating = new();
     private MainWindowViewModel? _viewModel;
-    private int _menuCloseVersion;
 
     private double _leftWidth = 300;
     private double _rightWidth = 320;
@@ -34,8 +33,6 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        AttachMenuHandlers();
-        if (FileButton.Flyout is MenuFlyout fileMenu) fileMenu.Opening += OnFileMenuOpening;
         DataContextChanged += OnDataContextChanged;
 
         // 在文本框/数值框之前拦截快捷键，保证 A+ 的撤销/重做始终可用
@@ -122,6 +119,7 @@ public partial class MainWindow : Window
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _viewModel.PreferencesRequested -= OnPreferencesRequested;
+            _viewModel.ShortcutSettingsRequested -= OnShortcutSettingsRequested;
             _viewModel.OpenChartFileRequested -= OnOpenChartFileRequested;
         }
 
@@ -130,6 +128,7 @@ public partial class MainWindow : Window
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.PreferencesRequested += OnPreferencesRequested;
+        _viewModel.ShortcutSettingsRequested += OnShortcutSettingsRequested;
         _viewModel.OpenChartFileRequested += OnOpenChartFileRequested;
         foreach (PanelViewModel panel in _viewModel.Panels)
         {
@@ -140,6 +139,7 @@ public partial class MainWindow : Window
         _rightWidth = _viewModel.Workspace.RightWidth;
         _bottomHeight = _viewModel.Workspace.BottomHeight;
         UpdateDockMetrics();
+        PopulateWindowMenu();
     }
 
     private async void OnPreferencesRequested(object? sender, EventArgs e)
@@ -151,6 +151,19 @@ public partial class MainWindow : Window
             _viewModel.CommitPreferences,
             _viewModel.PreviewTheme);
         var window = new PreferencesWindow { DataContext = dialogViewModel };
+        dialogViewModel.CloseRequested += (_, _) => window.Close();
+
+        await window.ShowDialog(this);
+    }
+
+    private async void OnShortcutSettingsRequested(object? sender, EventArgs e)
+    {
+        if (_viewModel == null) return;
+
+        var dialogViewModel = new ShortcutSettingsViewModel(
+            _viewModel.Preferences.Shortcuts,
+            _viewModel.CommitShortcutSettings);
+        var window = new ShortcutSettingsWindow { DataContext = dialogViewModel };
         dialogViewModel.CloseRequested += (_, _) => window.Close();
 
         await window.ShowDialog(this);
@@ -304,12 +317,21 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------ 菜单
 
-    private void OnFileMenuOpening(object? sender, EventArgs e)
+    private void OnFileMenuSubmenuOpened(object? sender, RoutedEventArgs e)
     {
+        // SubmenuOpened 会从嵌套子菜单冒泡上来；只在文件菜单本身展开时刷新。
+        if (!ReferenceEquals(e.Source, FileMenuItem)) return;
         if (_viewModel == null) return;
 
         // 文件夹内容可能已在外部变化；每次展开都重新扫描。
         _viewModel.RefreshRecentMenus();
+        PopulateRecentChartsMenu();
+    }
+
+    private void OnRecentChartsSubmenuOpened(object? sender, RoutedEventArgs e)
+    {
+        // 文件夹子菜单展开时不要重建父列表，否则会销毁正在使用的文件夹子菜单。
+        if (!ReferenceEquals(e.Source, RecentChartsMenuItem)) return;
         PopulateRecentChartsMenu();
     }
 
@@ -345,6 +367,35 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnWindowMenuSubmenuOpened(object? sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(e.Source, WindowMenuItem)) return;
+        PopulateWindowMenu();
+    }
+
+    private void PopulateWindowMenu()
+    {
+        if (_viewModel == null) return;
+
+        WindowMenuItem.Items.Clear();
+        foreach (PanelViewModel panel in _viewModel.Panels)
+        {
+            WindowMenuItem.Items.Add(new MenuItem
+            {
+                Header = $"{panel.CheckMark}  {panel.Title}",
+                Command = _viewModel.TogglePanelCommand,
+                CommandParameter = panel
+            });
+        }
+
+        WindowMenuItem.Items.Add(new Separator());
+        WindowMenuItem.Items.Add(new MenuItem
+        {
+            Header = "恢复默认布局(_R)",
+            Command = _viewModel.ResetLayoutCommand
+        });
+    }
+
     private async void OnOpenChartFileClick(object? sender, RoutedEventArgs e)
         => await OpenChartFileDialogAsync();
 
@@ -375,60 +426,5 @@ public partial class MainWindow : Window
         if (string.IsNullOrEmpty(path)) return;
 
         await _viewModel.OpenChartAsync(path);
-    }
-
-    private void AttachMenuHandlers()
-    {
-        AttachMenu(FileButton);
-        AttachMenu(EditButton);
-        AttachMenu(WindowButton);
-        AttachMenu(CommButton);
-    }
-
-    private void AttachMenu(Button button)
-    {
-        if (button.Flyout is not Flyout flyout || flyout.Content is not Control content) return;
-
-        content.PointerEntered += OnMenuPointerEntered;
-        content.PointerExited += OnMenuPointerExited;
-        content.AddHandler(Button.ClickEvent, OnMenuButtonClick, RoutingStrategies.Bubble);
-    }
-
-    private void OnMenuPointerEntered(object? sender, PointerEventArgs e)
-    {
-        _menuCloseVersion++;
-        if (sender is Control content) content.Opacity = 1;
-    }
-
-    private async void OnMenuPointerExited(object? sender, PointerEventArgs e)
-    {
-        if (sender is Control content) await FadeOutAndHideAsync(content);
-        else HideMenus();
-    }
-
-    private void OnMenuButtonClick(object? sender, RoutedEventArgs e)
-    {
-        if (e.Source is Control source && source.DataContext is PanelViewModel) return;
-        if (sender is Control content) _ = FadeOutAndHideAsync(content);
-    }
-
-    private async Task FadeOutAndHideAsync(Control content)
-    {
-        int version = ++_menuCloseVersion;
-        content.Opacity = 0;
-        await Task.Delay(130);
-
-        if (version != _menuCloseVersion) return;
-
-        HideMenus();
-        content.Opacity = 1;
-    }
-
-    private void HideMenus()
-    {
-        FileButton.Flyout?.Hide();
-        EditButton.Flyout?.Hide();
-        WindowButton.Flyout?.Hide();
-        CommButton.Flyout?.Hide();
     }
 }
