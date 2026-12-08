@@ -303,6 +303,31 @@ public sealed class ArcadeSession : IAsyncDisposable
         }
     }
 
+    /// <summary>读取当前谱面的统计快照。</summary>
+    /// <param name="ct">取消标记。</param>
+    /// <returns>A+ 返回的物件与判定点数据。</returns>
+    /// <exception cref="BridgeException">未连接、A+ 未加载谱面或插件版本过旧。</exception>
+    public async Task<ChartStatisticsResult> GetChartStatisticsAsync(CancellationToken ct)
+    {
+        if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+
+        var request = new ChartStatisticsRequest { ChartId = _chartId };
+
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ChartStatisticsResult result = await _client
+                .RequestAsync<ChartStatisticsResult>("chart.statistics", request, ct)
+                .ConfigureAwait(false);
+            _revision = result.Revision;
+            return result;
+        }
+        finally
+        {
+            _op.Release();
+        }
+    }
+
     /// <summary>把变换结果作为一组成员修改事务交给 A+ 执行。</summary>
     /// <param name="values">要写入的弧坐标。</param>
     /// <param name="description">操作名，仅用于说明。</param>

@@ -17,6 +17,7 @@ public partial class MainWindow : Window
 {
     private readonly Dictionary<PanelViewModel, FloatingPanelWindow> _floating = new();
     private MainWindowViewModel? _viewModel;
+    private StatisticsWindow? _statisticsWindow;
 
     private double _leftWidth = 300;
     private double _rightWidth = 320;
@@ -63,6 +64,8 @@ public partial class MainWindow : Window
     /// <inheritdoc />
     protected override void OnClosing(WindowClosingEventArgs e)
     {
+        _statisticsWindow?.Close();
+
         if (_viewModel != null)
         {
             CaptureDockMetrics();
@@ -120,6 +123,7 @@ public partial class MainWindow : Window
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _viewModel.PreferencesRequested -= OnPreferencesRequested;
             _viewModel.ShortcutSettingsRequested -= OnShortcutSettingsRequested;
+            _viewModel.StatisticsRequested -= OnStatisticsRequested;
             _viewModel.OpenChartFileRequested -= OnOpenChartFileRequested;
         }
 
@@ -129,6 +133,7 @@ public partial class MainWindow : Window
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.PreferencesRequested += OnPreferencesRequested;
         _viewModel.ShortcutSettingsRequested += OnShortcutSettingsRequested;
+        _viewModel.StatisticsRequested += OnStatisticsRequested;
         _viewModel.OpenChartFileRequested += OnOpenChartFileRequested;
         foreach (PanelViewModel panel in _viewModel.Panels)
         {
@@ -167,6 +172,33 @@ public partial class MainWindow : Window
         dialogViewModel.CloseRequested += (_, _) => window.Close();
 
         await window.ShowDialog(this);
+    }
+
+    private void OnStatisticsRequested(object? sender, EventArgs e)
+    {
+        if (_viewModel == null) return;
+
+        if (_statisticsWindow != null)
+        {
+            _statisticsWindow.Activate();
+            if (_statisticsWindow.DataContext is StatisticsViewModel existing)
+            {
+                _ = existing.RefreshAsync();
+            }
+
+            return;
+        }
+
+        var viewModel = new StatisticsViewModel(_viewModel.LoadChartStatisticsAsync);
+        var window = new StatisticsWindow
+        {
+            DataContext = viewModel
+        };
+
+        window.Closed += (_, _) => _statisticsWindow = null;
+        _statisticsWindow = window;
+        window.Show(this);
+        _ = viewModel.RefreshAsync();
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)

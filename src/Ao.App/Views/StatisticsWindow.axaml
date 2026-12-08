@@ -1,0 +1,207 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Ao.App.ViewModels"
+        x:Class="Ao.App.Views.StatisticsWindow"
+        x:DataType="vm:StatisticsViewModel"
+        Title="统计信息"
+        Width="780" Height="780"
+        MinWidth="640" MinHeight="480"
+        CanResize="True"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource AppBackground}">
+
+  <Window.Styles>
+    <Style Selector="TextBlock.header">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource TableHeaderForeground}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.cell">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.treeRow">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="26" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Focusable" Value="False" />
+    </Style>
+    <Style Selector="Button.treeRow:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBackground}" />
+    </Style>
+    <Style Selector="ItemsControl ContentPresenter">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="{DynamicResource PanelBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource PanelBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="12" />
+    </Style>
+  </Window.Styles>
+
+  <Grid RowDefinitions="Auto,*">
+
+    <Border Background="{DynamicResource MenuBackground}"
+            BorderBrush="{DynamicResource PanelBorderBrush}"
+            BorderThickness="0,0,0,1">
+      <Grid ColumnDefinitions="*,Auto" Margin="14,8">
+        <TextBlock Text="{Binding StatusText}"
+                   Foreground="{DynamicResource SubtleForeground}"
+                   FontSize="12" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Content="刷新" Command="{Binding RefreshCommand}" />
+      </Grid>
+    </Border>
+
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="14,10" Spacing="10">
+
+        <TextBlock Text="{Binding ErrorMessage}" IsVisible="{Binding HasError}"
+                   Foreground="#D9534F" TextWrapping="Wrap" />
+
+        <Border Classes="card">
+          <StackPanel>
+            <Button Classes="treeRow" Command="{Binding ToggleOverviewCommand}">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{Binding OverviewGlyph}" Width="18" Classes="cell"
+                           Foreground="{DynamicResource SubtleForeground}" />
+                <TextBlock Text="谱面概况" FontSize="13" FontWeight="SemiBold" Classes="cell" />
+              </StackPanel>
+            </Button>
+            <ItemsControl ItemsSource="{Binding Overview}" IsVisible="{Binding IsOverviewExpanded}"
+                          Margin="18,4,0,0">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel ItemWidth="230" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:StatisticsDetailViewModel">
+                  <StackPanel Margin="0,3,14,3">
+                    <TextBlock Text="{Binding Label}" FontSize="11"
+                               Foreground="{DynamicResource SubtleForeground}" />
+                    <TextBlock Text="{Binding Value}" FontSize="13" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Value}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+
+        <Border Classes="card">
+          <StackPanel>
+            <Button Classes="treeRow" Command="{Binding ToggleTreeCommand}">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{Binding TreeGlyph}" Width="18" Classes="cell"
+                           Foreground="{DynamicResource SubtleForeground}" />
+                <TextBlock Text="物件统计" FontSize="13" FontWeight="SemiBold" Classes="cell" />
+              </StackPanel>
+            </Button>
+
+            <StackPanel IsVisible="{Binding IsTreeExpanded}" Margin="18,4,0,0" Spacing="6">
+              <Grid ColumnDefinitions="Auto,Auto,*">
+                <TextBlock Text="排列" Classes="cell" />
+                <ComboBox Grid.Column="1" Margin="8,0,0,0" MinWidth="110"
+                          ItemsSource="{Binding TreeModes}"
+                          SelectedIndex="{Binding SelectedTreeModeIndex, Mode=TwoWay}" />
+              </Grid>
+
+              <Grid x:Name="TreeHeaderGrid" ColumnDefinitions="*,110,110,80" Height="26"
+                    Background="{DynamicResource PanelHeaderBackground}">
+                <TextBlock Text="名称" Classes="header" Margin="8,0" />
+                <TextBlock Grid.Column="1" Text="物件数" Classes="header"
+                           HorizontalAlignment="Right" Margin="0,0,8,0" />
+                <TextBlock Grid.Column="2" Text="物量" Classes="header"
+                           HorizontalAlignment="Right" Margin="0,0,8,0" />
+                <TextBlock Grid.Column="3" Text="占比" Classes="header"
+                           HorizontalAlignment="Right" Margin="0,0,8,0" />
+              </Grid>
+
+              <ContentControl Content="{Binding Tree}">
+                <ContentControl.ContentTemplate>
+                  <DataTemplate x:DataType="vm:StatisticsTreeViewModel">
+                    <ItemsControl ItemsSource="{Binding Rows}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:StatisticsTreeRowViewModel">
+                          <Button Classes="treeRow treeItem" Command="{Binding ToggleCommand}">
+                            <Grid ColumnDefinitions="*,110,110,80" Height="26">
+                              <StackPanel Orientation="Horizontal" Margin="{Binding Indent}"
+                                          VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Glyph}" Width="18" Classes="cell"
+                                           Foreground="{DynamicResource SubtleForeground}" />
+                                <TextBlock Text="{Binding Name}" Classes="cell" />
+                              </StackPanel>
+                              <TextBlock Grid.Column="1" Text="{Binding ObjectCountText}"
+                                         Classes="cell" HorizontalAlignment="Right" Margin="0,0,8,0" />
+                              <TextBlock Grid.Column="2" Text="{Binding NoteCountText}"
+                                         Classes="cell" HorizontalAlignment="Right" Margin="0,0,8,0" />
+                              <TextBlock Grid.Column="3" Text="{Binding NoteShareText}"
+                                         Classes="cell" HorizontalAlignment="Right" Margin="0,0,8,0"
+                                         Foreground="{DynamicResource SubtleForeground}" />
+                            </Grid>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </DataTemplate>
+                </ContentControl.ContentTemplate>
+              </ContentControl>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <ItemsControl ItemsSource="{Binding Distributions}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:StatisticsDistributionViewModel">
+              <Border Classes="card" Margin="0,0,0,10">
+                <StackPanel>
+                  <Button Classes="treeRow" Command="{Binding ToggleCommand}">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Glyph}" Width="18" Classes="cell"
+                                 Foreground="{DynamicResource SubtleForeground}" />
+                      <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Classes="cell" />
+                    </StackPanel>
+                  </Button>
+
+                  <StackPanel IsVisible="{Binding IsExpanded}" Margin="18,4,0,0" Spacing="6">
+                    <Grid ColumnDefinitions="*,90,90" Height="26"
+                          Background="{DynamicResource PanelHeaderBackground}">
+                      <TextBlock Text="项目" Classes="header" Margin="8,0" />
+                      <TextBlock Grid.Column="1" Text="{Binding PrimaryLabel}" Classes="header"
+                                 HorizontalAlignment="Right" Margin="0,0,8,0" />
+                      <TextBlock Grid.Column="2" Text="{Binding SecondaryLabel}" Classes="header"
+                                 HorizontalAlignment="Right" Margin="0,0,8,0" />
+                    </Grid>
+
+                    <ItemsControl ItemsSource="{Binding Rows}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:StatisticsDistributionRowViewModel">
+                          <Grid ColumnDefinitions="*,90,90" Height="24">
+                            <TextBlock Text="{Binding Label}" Classes="cell" Margin="8,0" />
+                            <TextBlock Grid.Column="1" Text="{Binding PrimaryText}" Classes="cell"
+                                       HorizontalAlignment="Right" Margin="0,0,8,0" />
+                            <TextBlock Grid.Column="2" Text="{Binding SecondaryText}" Classes="cell"
+                                       HorizontalAlignment="Right" Margin="0,0,8,0" />
+                          </Grid>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</Window>

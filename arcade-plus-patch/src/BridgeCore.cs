@@ -360,6 +360,9 @@ namespace AFFinOne.AoBridge
 				case "chart.info":
 					return ChartInfo();
 
+				case "chart.statistics":
+					return ChartStatistics(parameters);
+
 				case "selection.get":
 					return SelectionSnapshot();
 
@@ -622,6 +625,26 @@ namespace AFFinOne.AoBridge
 			AdeProjectManager project = AdeProjectManager.Instance;
 			if (project == null || string.IsNullOrEmpty(project.CurrentProjectFolder)) return null;
 			return Path.Combine(project.CurrentProjectFolder, project.CurrentDifficulty.ToString() + ".aff");
+		}
+
+		/// <summary>
+		/// 返回当前谱面的统计快照。物量所需的判定点由 A+ 计算，
+		/// AO 只负责汇总；必要时补齐判定点缓存，不改变谱面内容。
+		/// </summary>
+		private JObject ChartStatistics(JObject parameters)
+		{
+			RequireChartId(parameters);
+			RequireChart();
+
+			ArcGameplayManager manager = ArcGameplayManager.Instance;
+			AdeProjectManager project = AdeProjectManager.Instance;
+			return ChartStatisticsBuilder.Build(
+				manager.Chart,
+				manager,
+				chartId,
+				revision,
+				CurrentAffPath(),
+				project != null ? project.CurrentDifficulty : -1);
 		}
 
 		private JObject SelectionSnapshot()

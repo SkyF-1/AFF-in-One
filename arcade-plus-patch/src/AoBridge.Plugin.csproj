@@ -38,6 +38,7 @@
     <Compile Include="AoShortcuts.cs" />
     <Compile Include="ObjectIdentityMap.cs" />
     <Compile Include="AffObjectCodec.cs" />
+    <Compile Include="ChartStatisticsBuilder.cs" />
     <Compile Include="AffEditTransaction.cs" />
     <Compile Include="PluginEntry.cs" />
   </ItemGroup>

@@ -40,6 +40,15 @@ PingInfo? legacyPing = JsonSerializer.Deserialize<PingInfo>(
 Check("旧版 ping 缺少就绪字段时仍可解析",
     legacyPing != null && legacyPing.Tick == null && legacyPing.Ready == null);
 
+ChartStatisticsResult? statisticsJson = JsonSerializer.Deserialize<ChartStatisticsResult>(
+    "{\"ChartId\":\"c\",\"Objects\":[{\"Kind\":\"timing\",\"Timing\":0,\"Bpm\":176.0,\"BeatsPerLine\":4.0}]}",
+    Wire.Options);
+Check("统计快照接受浮点 BPM 与 BeatsPerLine",
+    statisticsJson != null &&
+    statisticsJson.Objects.Count == 1 &&
+    statisticsJson.Objects[0].Bpm == 176.0 &&
+    statisticsJson.Objects[0].BeatsPerLine == 4.0);
+
 await using (var slowBridge = new FakeBridge(TimeSpan.FromMilliseconds(1200)))
 {
     await slowBridge.StartAsync();

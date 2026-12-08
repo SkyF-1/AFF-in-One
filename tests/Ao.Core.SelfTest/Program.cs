@@ -1,5 +1,6 @@
 using Ao.Core.Transforms;
 using Ao.Core.Editing;
+using Ao.Core.Analysis;
 using Ao.Core.Preferences;
 using Ao.Bridge.V5;
 
@@ -15,6 +16,28 @@ void Check(string name, bool ok, string? detail = null)
 
     failures++;
     Console.WriteLine($"FAIL  {name}{(detail == null ? "" : "  ->  " + detail)}");
+}
+
+StatisticsTreeNode? FindNode(IReadOnlyList<StatisticsTreeNode> nodes, string name)
+{
+    foreach (StatisticsTreeNode node in nodes)
+    {
+        if (node.Name == name) return node;
+
+        StatisticsTreeNode? child = FindNode(node.Children, name);
+        if (child != null) return child;
+    }
+
+    return null;
+}
+
+bool TreeSumsMatch(StatisticsTreeNode node)
+{
+    if (node.Children.Count == 0) return true;
+
+    return node.Children.Sum(child => child.ObjectCount) == node.ObjectCount
+           && node.Children.Sum(child => child.NoteCount) == node.NoteCount
+           && node.Children.All(TreeSumsMatch);
 }
 
 var arc = new ArcObjectData(42, 0, 1000, 0.0, 0.0, 1.0, 1.0, "s", 0, "none", "false", null);
@@ -73,6 +96,123 @@ var overlapping = new ArcObjectData(
     3, 50, 150, 0, 0, 1, 1, "s", 0, "none", "false", null);
 Check("基准组时间重叠时拒绝",
     EditService.ValidateReferenceGroup(new[] { referenceA, overlapping }) != null);
+
+// ------------------------------------------------------------ 谱面统计
+
+var statisticsObjects = new List<ChartObjectSnapshot>
+{
+    new(ChartObjectKind.Tap, 1000, null, 0, null, null, null, null,
+        false, false, false, false, Array.Empty<int>(), Array.Empty<int>()),
+    new(ChartObjectKind.Tap, 2000, null, 1, null, null, null, null,
+        true, false, false, false, Array.Empty<int>(), Array.Empty<int>()),
+    new(ChartObjectKind.Hold, 0, 4000, 0, null, null, null, null,
+        false, false, false, false, new[] { 0, 1000, 2000, 3000 }, Array.Empty<int>()),
+    new(ChartObjectKind.Arc, 1000, 5000, null, 0, "false", "s", "none",
+        false, false, false, false, new[] { 1000, 2000, 3000, 4000, 5000 }, new[] { 1500, 2500 }),
+    new(ChartObjectKind.Arc, 2000, 6000, null, 0, "true", "s", "none",
+        false, false, true, false, Array.Empty<int>(), new[] { 2500, 3500, 4500 }),
+    new(ChartObjectKind.Arc, 3000, 7000, null, 0, "designant", "s", "none",
+        false, true, true, false, Array.Empty<int>(), new[] { 4000, 5000 }),
+    new(ChartObjectKind.Arc, 8000, 8000, null, 3, "false", "s", "none",
+        false, false, false, true, Array.Empty<int>(), Array.Empty<int>()),
+    new(ChartObjectKind.Arc, 10000, 12000, null, 0, "false", "s", "none",
+        true, false, false, false, new[] { 10000, 11000 }, new[] { 10500 }),
+    new(ChartObjectKind.Timing, 0, null, null, null, null, null, null,
+        false, false, false, false, Array.Empty<int>(), Array.Empty<int>()),
+    new(ChartObjectKind.Timing, 60000, null, null, null, null, null, null,
+        false, false, false, false, Array.Empty<int>(), Array.Empty<int>()),
+    new(ChartObjectKind.TimingGroup, null, null, null, null, null, null, null,
+        false, false, false, false, Array.Empty<int>(), Array.Empty<int>()),
+    new(ChartObjectKind.Camera, 0, null, null, null, null, null, null,
+        false, false, false, false, Array.Empty<int>(), Array.Empty<int>())
+};
+
+var statisticsSnapshot = new ChartStatisticsSnapshot(
+    "test.aff",
+    2,
+    120000,
+    0,
+    1.0,
+    new Dictionary<string, string>
+    {
+        ["title"] = "Test",
+        ["artist"] = "Artist",
+        ["chartDesigner"] = "Designer"
+    },
+    new[]
+    {
+        new ChartTimingSnapshot(0, 120, 4),
+        new ChartTimingSnapshot(60000, 180, 4)
+    },
+    statisticsObjects);
+
+ChartStatisticsReport statistics = ChartStatisticsCalculator.Compute(statisticsSnapshot);
+
+Check("统计：标题与作者", statistics.Title == "Test" && statistics.Artist == "Artist");
+Check("统计：物件与物量总数",
+    statistics.TotalNoteObjects == 16 &&
+    statistics.TotalObjects == 20 &&
+    statistics.TotalNotes == 16,
+    $"objects={statistics.TotalObjects}, noteObjects={statistics.TotalNoteObjects}, notes={statistics.TotalNotes}");
+Check("统计：BPM 范围与时间点",
+    statistics.TimingPointCount == 2 &&
+    statistics.TimingGroupCount == 1 &&
+    statistics.BpmMin == 120 &&
+    statistics.BpmMax == 180);
+Check("统计：首末时间",
+    statistics.FirstObjectTiming == 0 &&
+    statistics.LastObjectEndTiming == 12000);
+Check("统计：峰值密度", statistics.PeakNotesPerSecond == 4, statistics.PeakNotesPerSecond.ToString());
+Check("统计：无输入排除",
+    statistics.NoInputObjectCount == 3 &&
+    statistics.NoInputExcludedNotes == 4,
+    $"objects={statistics.NoInputObjectCount}, notes={statistics.NoInputExcludedNotes}");
+Check("统计：装饰音弧排除",
+    statistics.DesignantArcCount == 1 &&
+    statistics.DesignantArcTapCount == 2 &&
+    statistics.DesignantExcludedNotes == 2 &&
+    statistics.ExcludedNoteCount == 6,
+    $"arcs={statistics.DesignantArcCount}, arcTaps={statistics.DesignantArcTapCount}, excluded={statistics.ExcludedNoteCount}");
+
+StatisticsTreeNode? statementArc = FindNode(statistics.StatementTree, "音弧（Arc）");
+Check("按语句：音弧合计",
+    statementArc != null &&
+    statementArc.ObjectCount == 13 &&
+    statementArc.NoteCount == 11);
+Check("按语句：实/虚/装饰分开",
+    FindNode(statistics.StatementTree, "实音弧（false）") is { ObjectCount: 3, NoteCount: 5 } &&
+    FindNode(statistics.StatementTree, "虚音弧（true）") is { ObjectCount: 1, NoteCount: 0 } &&
+    FindNode(statistics.StatementTree, "装饰音弧（designant）") is { ObjectCount: 1, NoteCount: 0 } &&
+    FindNode(statistics.StatementTree, "音弧点（ArcTap）") is { ObjectCount: 8, NoteCount: 5 } &&
+    FindNode(statistics.StatementTree, "特殊音弧点") is { ObjectCount: 0, NoteCount: 1 });
+Check("按语句树父子合计一致", statistics.StatementTree.All(TreeSumsMatch));
+
+Check("按特征：点击键",
+    FindNode(statistics.FeatureTree, "点击键") is { ObjectCount: 10, NoteCount: 6 });
+Check("按特征：长按键",
+    FindNode(statistics.FeatureTree, "长按键") is { ObjectCount: 4, NoteCount: 10 });
+Check("按特征：装饰",
+    FindNode(statistics.FeatureTree, "装饰") is { ObjectCount: 2, NoteCount: 0 });
+Check("按特征树父子合计一致", statistics.FeatureTree.All(TreeSumsMatch));
+Check("两套树总物量一致",
+    statistics.StatementTree[0].NoteCount == statistics.FeatureTree[0].NoteCount);
+
+var mappedRaw = new ChartStatisticsResult
+{
+    ChartLength = 1000,
+    Objects =
+    {
+        new ChartObjectStatDto { Kind = "timing", Timing = 0, Bpm = 120, BeatsPerLine = 4 },
+        new ChartObjectStatDto { Kind = "tap", Timing = 100, Track = 0 }
+    }
+};
+ChartStatisticsSnapshot mappedSnapshot = ChartStatisticsService.CreateSnapshot(mappedRaw);
+Check("统计：协议快照映射",
+    mappedSnapshot.Timings.Count == 1 &&
+    mappedSnapshot.Timings[0].Bpm == 120 &&
+    mappedSnapshot.Objects.Count == 2 &&
+    mappedSnapshot.Objects[0].Kind == ChartObjectKind.Timing &&
+    mappedSnapshot.Objects[1].Kind == ChartObjectKind.Tap);
 
 // ------------------------------------------------------------ 首选项存取
 

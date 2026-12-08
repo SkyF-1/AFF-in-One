@@ -1,6 +1,7 @@
 using Ao.App.Settings;
 using Ao.App.ViewModels;
 using Ao.App.Views;
+using Ao.Core.Analysis;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -376,9 +377,143 @@ using (var recentViewModel = new MainWindowViewModel())
         folderItem?.Items.Count > 0);
 }
 
+// ------------------------------------------------------------ 统计信息窗口
+
+var statementTree = new StatisticsTreeNode("合计", 3, 10, new List<StatisticsTreeNode>
+{
+    new("音弧（Arc）", 2, 7, new List<StatisticsTreeNode>
+    {
+        new("实音弧（false）", 1, 5, Array.Empty<StatisticsTreeNode>()),
+        new("虚音弧（true）", 1, 2, Array.Empty<StatisticsTreeNode>())
+    }),
+    new("单键（Tap）", 1, 3, Array.Empty<StatisticsTreeNode>())
+});
+
+var featureTree = new StatisticsTreeNode("合计", 3, 10, new List<StatisticsTreeNode>
+{
+    new("点击键", 2, 6, new List<StatisticsTreeNode>
+    {
+        new("单键（Tap）", 1, 3, Array.Empty<StatisticsTreeNode>()),
+        new("音弧点（ArcTap）", 1, 3, Array.Empty<StatisticsTreeNode>())
+    }),
+    new("长按键", 1, 4, new List<StatisticsTreeNode>
+    {
+        new("音轨（Hold）", 1, 4, Array.Empty<StatisticsTreeNode>())
+    })
+});
+
+var statisticsReport = new ChartStatisticsReport(
+    Title: "Test",
+    Artist: "Artist",
+    ChartDesigner: "Designer",
+    AffPath: @"C:\chart\2.aff",
+    Difficulty: 2,
+    ChartLength: 120000,
+    AudioOffset: 0,
+    TimingPointDensityFactor: 1.0,
+    TimingPointCount: 2,
+    TimingGroupCount: 1,
+    BpmMin: 120,
+    BpmMax: 180,
+    TotalObjects: 3,
+    TotalNoteObjects: 3,
+    TotalNotes: 10,
+    AverageNotesPerSecond: 0.083,
+    PeakNotesPerSecond: 3,
+    PeakWindowStart: 0,
+    FirstObjectTiming: 0,
+    LastObjectEndTiming: 120000,
+    NoInputObjectCount: 0,
+    NoInputExcludedNotes: 0,
+    DesignantArcCount: 0,
+    DesignantArcTapCount: 0,
+    DesignantExcludedNotes: 0,
+    StatementTree: new[] { statementTree },
+    FeatureTree: new[] { featureTree },
+    Distributions: new[]
+    {
+        new StatisticsDistribution(
+            "轨道分布",
+            "单键",
+            "音轨",
+            new[] { new StatisticsDistributionItem("轨道 0", 1, 0) })
+    });
+
+var statisticsViewModel = new StatisticsViewModel(_ => Task.FromResult(statisticsReport));
+await statisticsViewModel.RefreshAsync();
+Check("统计窗口加载数据",
+    statisticsViewModel.HasData &&
+    statisticsViewModel.Tree != null &&
+    statisticsViewModel.Tree.Rows.Count > 0);
+
+StatisticsTreeRowViewModel arcRow = statisticsViewModel.Tree!.Rows.First(row => row.Name == "音弧（Arc）");
+int expandedRows = statisticsViewModel.Tree.Rows.Count;
+arcRow.ToggleCommand.Execute(null);
+Check("点击父行收起子树",
+    statisticsViewModel.Tree.Rows.Count == expandedRows - 2 &&
+    statisticsViewModel.Tree.Rows.Contains(arcRow));
+arcRow.ToggleCommand.Execute(null);
+Check("再次点击展开子树", statisticsViewModel.Tree.Rows.Count == expandedRows);
+
+statisticsViewModel.SelectedTreeModeIndex = 1;
+Check("切换到按特征排列",
+    statisticsViewModel.Tree != null &&
+    statisticsViewModel.Tree.Rows.Any(row => row.Name == "点击键"));
+
+Check("谱面概况默认展开", statisticsViewModel.IsOverviewExpanded && statisticsViewModel.OverviewGlyph == "▾");
+statisticsViewModel.ToggleOverviewCommand.Execute(null);
+Check("谱面概况可以收起", !statisticsViewModel.IsOverviewExpanded && statisticsViewModel.OverviewGlyph == "▸");
+statisticsViewModel.ToggleOverviewCommand.Execute(null);
+
+Check("物件统计默认展开", statisticsViewModel.IsTreeExpanded && statisticsViewModel.TreeGlyph == "▾");
+statisticsViewModel.ToggleTreeCommand.Execute(null);
+Check("物件统计可以收起", !statisticsViewModel.IsTreeExpanded && statisticsViewModel.TreeGlyph == "▸");
+statisticsViewModel.ToggleTreeCommand.Execute(null);
+
+StatisticsDistributionViewModel distribution = statisticsViewModel.Distributions.First();
+Check("分布默认展开", distribution.IsExpanded && distribution.Glyph == "▾");
+distribution.ToggleCommand.Execute(null);
+Check("分布可以收起", !distribution.IsExpanded && distribution.Glyph == "▸");
+distribution.ToggleCommand.Execute(null);
+
+var statisticsWindow = new StatisticsWindow { DataContext = statisticsViewModel };
+statisticsWindow.Measure(new Size(780, 780));
+statisticsWindow.Arrange(new Rect(0, 0, 780, 780));
+Check("统计窗口包含排列选择",
+    statisticsWindow.GetVisualDescendants().OfType<ComboBox>().Any());
+Check("统计窗口显示按特征树",
+    statisticsWindow.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "点击键"));
+Check("统计窗口显示分布",
+    statisticsWindow.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "轨道分布"));
+
+Grid? treeHeaderGrid = statisticsWindow.FindControl<Grid>("TreeHeaderGrid");
+Button? treeRowButton = statisticsWindow.GetVisualDescendants().OfType<Button>()
+    .FirstOrDefault(button => button.Classes.Contains("treeItem"));
+Check("统计树列宽与表头对齐",
+    treeHeaderGrid != null &&
+    treeRowButton != null &&
+    treeHeaderGrid.Bounds.Width > 500 &&
+    treeRowButton.Bounds.Width > 0 &&
+    Math.Abs(treeHeaderGrid.Bounds.Width - treeRowButton.Bounds.Width) < 2);
+
+statisticsViewModel.SelectedTreeModeIndex = 0;
+statisticsWindow.UpdateLayout();
+statisticsWindow.Measure(new Size(780, 780));
+statisticsWindow.Arrange(new Rect(0, 0, 780, 780));
+Check("切换回按语句排列（视图模型）",
+    statisticsViewModel.Tree!.Rows.Any(row => row.Name == "音弧（Arc）"));
+
+var statementWindow = new StatisticsWindow { DataContext = statisticsViewModel };
+statementWindow.Measure(new Size(780, 780));
+statementWindow.Arrange(new Rect(0, 0, 780, 780));
+Check("按语句树可以重新渲染",
+    statementWindow.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "音弧（Arc）"));
+
 var window = new MainWindow { DataContext = viewModel };
 window.Measure(new Size(1180, 760));
 window.Arrange(new Rect(0, 0, 1180, 760));
+MenuItem? analysisMenu = window.FindControl<MenuItem>("AnalysisMenuItem");
+Check("主菜单包含分析", analysisMenu != null && analysisMenu.Header?.ToString() == "分析(_A)");
 viewModel.Edit.SelectedCategory = viewModel.Edit.Categories[1];
 window.Measure(new Size(1180, 760));
 window.Arrange(new Rect(0, 0, 1180, 760));

@@ -7,6 +7,7 @@ using Ao.App.Shortcuts;
 using Ao.Bridge;
 using Ao.Bridge.V5;
 using Ao.Core;
+using Ao.Core.Analysis;
 using Ao.Core.Editing;
 using Ao.Core.Preferences;
 using Ao.Core.Session;
@@ -28,6 +29,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 {
     private readonly ArcadeSession _session;
     private readonly EditService _editService;
+    private readonly ChartStatisticsService _statisticsService;
     private readonly PreferencesStore _preferencesStore;
     private readonly WorkspaceState _workspace;
     private readonly RecentChartsState _recentCharts;
@@ -60,6 +62,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         _session.Log += message => Dispatcher.UIThread.Post(() => Log.Append(message));
         _session.ShortcutInvoked += OnShortcutInvoked;
         _editService = new EditService(_session);
+        _statisticsService = new ChartStatisticsService(_session);
 
         ConnectCommand = new AsyncRelayCommand(ConnectAsync);
         DisconnectCommand = new AsyncRelayCommand(DisconnectAsync, () => _session.IsConnected);
@@ -73,6 +76,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
             () => _session.IsConnected && UsesClipboardPaste);
         OpenPreferencesCommand = new RelayCommand(RequestPreferences);
         OpenShortcutSettingsCommand = new RelayCommand(RequestShortcutSettings);
+        OpenStatisticsCommand = new RelayCommand(RequestStatistics);
 
         Project = new ProjectContentViewModel(
             ConnectCommand,
@@ -203,6 +207,9 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     /// <summary>打开快捷键设置。</summary>
     public RelayCommand OpenShortcutSettingsCommand { get; }
 
+    /// <summary>打开谱面统计信息。</summary>
+    public RelayCommand OpenStatisticsCommand { get; }
+
     /// <summary>打开工程文件夹。</summary>
     public RelayCommand OpenFolderCommand { get; }
 
@@ -214,6 +221,9 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
     /// <summary>请求打开快捷键设置对话框；由主窗口负责创建对话框。</summary>
     public event EventHandler? ShortcutSettingsRequested;
+
+    /// <summary>请求打开统计信息窗口；由主窗口负责创建窗口。</summary>
+    public event EventHandler? StatisticsRequested;
 
     /// <summary>请求选择 aff 文件；由主窗口负责弹出文件选择器。</summary>
     public event EventHandler? OpenChartFileRequested;
@@ -458,6 +468,14 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     private void RequestPreferences() => PreferencesRequested?.Invoke(this, EventArgs.Empty);
 
     private void RequestShortcutSettings() => ShortcutSettingsRequested?.Invoke(this, EventArgs.Empty);
+
+    private void RequestStatistics() => StatisticsRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>读取当前谱面的统计报告。</summary>
+    /// <param name="ct">取消标记。</param>
+    /// <returns>统计报告。</returns>
+    public Task<ChartStatisticsReport> LoadChartStatisticsAsync(CancellationToken ct)
+        => _statisticsService.LoadAsync(ct);
 
     /// <summary>请求主窗口弹出 aff 文件选择器（供快捷键调用）。</summary>
     public void RequestOpenChartFile() => OpenChartFileRequested?.Invoke(this, EventArgs.Empty);

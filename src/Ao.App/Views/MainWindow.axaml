@@ -41,6 +41,10 @@
             <MenuItem Header="清空日志(_L)" Command="{Binding Log.ClearCommand}" />
           </MenuItem>
 
+          <MenuItem x:Name="AnalysisMenuItem" Header="分析(_A)">
+            <MenuItem Header="统计信息(_S)…" Command="{Binding OpenStatisticsCommand}" />
+          </MenuItem>
+
           <MenuItem x:Name="WindowMenuItem" Header="窗口(_W)"
                     SubmenuOpened="OnWindowMenuSubmenuOpened">
             <MenuItem Header="(无)" IsEnabled="False" />
