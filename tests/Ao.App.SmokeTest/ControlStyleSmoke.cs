@@ -27,6 +27,7 @@ internal static class ControlStyleSmoke
 
     internal static void CheckNavigation(ShortcutSettingsWindow window, Action<string, bool> check)
     {
+        TitleBarSmoke.Check(window, check);
         var vm = (ShortcutSettingsViewModel)window.DataContext!;
         var tabs = window.FindControl<TabControl>("ShortcutTabs")!;
         var pointer = new Pointer(117, PointerType.Mouse, true);

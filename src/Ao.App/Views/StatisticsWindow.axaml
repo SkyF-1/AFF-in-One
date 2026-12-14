@@ -50,7 +50,8 @@
     </Style>
   </Window.Styles>
 
-  <Grid RowDefinitions="Auto,Auto,*" Background="{DynamicResource AppBackground}">
+  <Grid RowDefinitions="Auto,Auto,*" Background="{DynamicResource AppBackground}"
+        Margin="{Binding $parent[Window].OffScreenMargin}">
     <views:WindowHeading Glyph="{StaticResource StatisticsIcon}" />
     <Border Grid.Row="1" Background="{DynamicResource PanelBackground}"
             BorderBrush="{DynamicResource PanelBorderBrush}"

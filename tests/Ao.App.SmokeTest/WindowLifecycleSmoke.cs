@@ -5,6 +5,7 @@ using Ao.Core.Preferences;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -38,11 +39,13 @@ internal static class WindowLifecycleSmoke
             !editor.GetVisualDescendants().OfType<TabControl>().Single().IsEnabled &&
             editor.GetVisualDescendants().OfType<Button>().Any(b => b.Command == model.ConnectCommand && b.IsVisible));
         Preview(main, "workspace-offline");
+        TitleBarSmoke.Check(main, check);
         model.OpenPreferencesCommand.Execute(null);
         Dispatcher.UIThread.RunJobs();
         var preferences = desktop.Windows.OfType<PreferencesWindow>().Single();
         preferences.UpdateLayout();
         Preview(preferences, "preferences");
+        TitleBarSmoke.Check(preferences, check);
         preferences.FindControl<TabControl>("PreferenceTabs")!.SelectedIndex = 1;
         Dispatcher.UIThread.RunJobs();
         preferences.UpdateLayout();
@@ -76,6 +79,7 @@ internal static class WindowLifecycleSmoke
             Floating(overview).Title == overview.Title);
         check("浮窗保持独立，统计窗口跟随主窗口", Floating(edit).Owner == null &&
             desktop.Windows.OfType<StatisticsWindow>().Single().Owner == main);
+        TitleBarSmoke.Check(desktop.Windows.OfType<StatisticsWindow>().Single(), check);
         main.WindowState = WindowState.Minimized;
         Dispatcher.UIThread.RunJobs();
         check("最小化主窗口保留独立浮窗", Floating(overview).IsVisible &&
@@ -189,6 +193,21 @@ internal static class WindowLifecycleSmoke
             bounds.X == position.X && bounds.Y == position.Y &&
             Math.Abs(bounds.Width - 388) < 1 && Math.Abs(bounds.Height - 266) < 1 &&
             navigation is { IsFloating: true, IsTopmost: true, FloatingWindow.RightSnapped: true });
+    }
+
+    // 布局完成时，合成器可能还在使用上一帧的命中区域。
+    internal static IInputElement? HitTest(Window window, Point point, Control expected)
+    {
+        var deadline = Environment.TickCount64 + 2000;
+        while (true)
+        {
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var hit = window.InputHitTest(point);
+            if (hit == expected || (hit is Visual visual && expected.IsVisualAncestorOf(visual)) ||
+                Environment.TickCount64 >= deadline) return hit;
+            Thread.Sleep(10);
+        }
     }
 
     internal static void Preview(Window main, string name)

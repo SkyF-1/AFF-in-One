@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
 
 namespace Ao.App.Views;
@@ -20,4 +21,21 @@ public partial class WindowHeading : UserControl
 
     /// <summary>创建标题。</summary>
     public WindowHeading() => InitializeComponent();
+
+    private void OnTitlePressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.Pointer.IsPrimary || e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed ||
+            TopLevel.GetTopLevel(this) is not Window window) return;
+
+        e.Handled = true;
+        if (e.ClickCount == 2)
+        {
+            if (window.CanResize && window.CanMaximize)
+                window.WindowState = window.WindowState == WindowState.Maximized
+                    ? WindowState.Normal : WindowState.Maximized;
+            return;
+        }
+
+        window.BeginMoveDrag(e);
+    }
 }

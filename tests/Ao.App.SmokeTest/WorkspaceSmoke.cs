@@ -151,6 +151,7 @@ internal static class WorkspaceSmoke
         check("同名覆盖忽略大小写且不影响其他布局", main.SaveCurrentLayout("a") == null &&
             model.Workspace.Layouts.Count == 2 && model.Workspace.Layouts["A"].Panels.Single(p => p.Id == "edit").IsFloating);
         var dialog = Manage();
+        TitleBarSmoke.Check(dialog, check);
         dialog.FindControl<ListBox>("SavedLayouts")!.SelectedItem = "A";
         Layout();
         var delete = dialog.FindControl<Button>("DeleteButton")!;

@@ -61,7 +61,7 @@
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
   </Window.Styles>
-  <DockPanel Background="{DynamicResource AppBackground}">
+  <DockPanel Background="{DynamicResource AppBackground}" Margin="{Binding $parent[Window].OffScreenMargin}">
     <views:WindowHeading DockPanel.Dock="Top" Glyph="{StaticResource AppIcon}" />
 
     <!-- 顶部菜单栏 -->
