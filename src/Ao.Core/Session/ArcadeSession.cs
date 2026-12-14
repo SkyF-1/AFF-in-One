@@ -192,6 +192,16 @@ public sealed class ArcadeSession : IAsyncDisposable
         }
     }
 
+    /// <summary>导航的只读请求独立于编辑信号量，单次响应对应一个 Unity 主线程时刻。</summary>
+    public Task<T> ReadNavigationAsync<T>(string method, object? args, CancellationToken ct)
+    {
+        if (method is not ("navigation.state" or "navigation.snapshot" or "navigation.skin" or "navigation.asset"))
+            throw new ArgumentException("仅允许导航读取", nameof(method));
+        BridgeClient? client = _client;
+        if (client == null || !IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+        return client.RequestAsync<T>(method, args, ct);
+    }
+
     /// <summary>按条件读取谱面对象。</summary>
     /// <param name="request">查询条件；ChartId 会在内部补全。</param>
     /// <param name="ct">取消标记。</param>

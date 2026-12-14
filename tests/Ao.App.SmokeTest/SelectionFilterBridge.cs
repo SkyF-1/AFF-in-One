@@ -101,6 +101,23 @@ internal sealed class SelectionFilterBridge : IDisposable
                             result = new AffChartInfo { ChartId = "filter-ui", Revision = 1, ChartLoaded = true,
                                 AffPath = Chart, Difficulty = 2 };
                             break;
+                        case "navigation.state":
+                            result = new NavigationState { ChartId = "filter-ui", Revision = 1, ChartLoaded = true,
+                                NoteVelocity = 150, Length = 12000, Timing = 100, VisibleFrom = 0, VisibleTo = 520 };
+                            break;
+                        case "navigation.snapshot":
+                            result = new NavigationSnapshot
+                            {
+                                ChartId = "filter-ui", Revision = 1, Length = 12000, LayoutVersion = 4,
+                                Timings = new() { new NavigationTiming { Timing = 0, Bpm = 180 } },
+                                Notes = _notes.Where(n => n.Kind != "arctap").Select(n => new NavigationNote
+                                {
+                                    Id = n.Id, Kind = n.Kind, Timing = n.Timing!.Value, EndTiming = n.EndTiming ?? n.Timing.Value,
+                                    Track = 2, XStart = n.Id == 1 ? 0.25 : 1, XEnd = n.Id == 1 ? 0.75 : 0,
+                                    Color = n.Id == 1 ? 0 : 1, CurveType = "siso"
+                                }).ToList()
+                            };
+                            break;
                         case "selection.get":
                             result = new SelectionSnapshot { ChartId = "filter-ui", Revision = 1, AffPath = Chart, Difficulty = 2,
                                 Ids = _selected.ToList(), Objects = _notes.Where(n => _selected.Contains(n.Id)).ToList() };

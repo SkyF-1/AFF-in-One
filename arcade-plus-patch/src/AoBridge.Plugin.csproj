@@ -39,6 +39,7 @@
     <Compile Include="ObjectIdentityMap.cs" />
     <Compile Include="AffObjectCodec.cs" />
     <Compile Include="ChartStatisticsBuilder.cs" />
+    <Compile Include="NavigationBuilder.cs" />
     <Compile Include="AffEditTransaction.cs" />
     <Compile Include="PluginEntry.cs" />
   </ItemGroup>
@@ -50,6 +51,10 @@
     </Reference>
     <Reference Include="UnityEngine.CoreModule">
       <HintPath>$(ManagedDir)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>$(ManagedDir)\UnityEngine.ImageConversionModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine">

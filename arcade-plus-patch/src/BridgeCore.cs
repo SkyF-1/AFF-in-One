@@ -43,6 +43,7 @@ namespace AFFinOne.AoBridge
 		private readonly Action<string> log;
 		private readonly int port;
 		private readonly ObjectIdentityMap objectIds = new ObjectIdentityMap();
+        private readonly NavigationBuilder navigation = new NavigationBuilder();
 
 		// A+ 没有公开“按路径打开谱面”的 API；加载流程是私有的，只能反射调用。
 		// 版本不匹配时这些字段为 null，chart.open 会给出明确错误。
@@ -381,6 +382,15 @@ namespace AFFinOne.AoBridge
 				case "edit.transaction":
 					return EditTransaction(parameters);
 
+                case "navigation.state":
+                    return NavigationBuilder.State(chartId, revision);
+                case "navigation.snapshot":
+                    RequireChart();
+                    return NavigationBuilder.Snapshot(chartId, revision, objectIds);
+                case "navigation.skin":
+                    return navigation.Skin((string)parameters["Version"]);
+                case "navigation.asset":
+                    return navigation.Export(parameters);
 				case "chart.open":
 					return OpenChart(parameters);
 
