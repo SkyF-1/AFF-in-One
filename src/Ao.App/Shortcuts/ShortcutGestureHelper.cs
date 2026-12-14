@@ -1,3 +1,4 @@
+using Ao.Core.Navigation;
 using Avalonia.Input;
 
 namespace Ao.App.Shortcuts;
@@ -5,6 +6,23 @@ namespace Ao.App.Shortcuts;
 /// <summary>编辑快捷键的解析、显示与桥接键名转换。</summary>
 public static class ShortcutGestureHelper
 {
+    // 录入和实际使用导航手势时必须按相同规则识别修饰键。
+    internal static bool TryNavigationModifiers(KeyModifiers keys, out NavigationModifiers modifiers)
+    {
+        modifiers = (keys.HasFlag(KeyModifiers.Control) ? NavigationModifiers.Control : 0) |
+                    (keys.HasFlag(KeyModifiers.Shift) ? NavigationModifiers.Shift : 0) |
+                    (keys.HasFlag(KeyModifiers.Alt) ? NavigationModifiers.Alt : 0);
+        return (keys & ~(KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Alt)) == 0;
+    }
+
+    internal static NavigationInput NavigationButton(PointerUpdateKind kind) => kind switch
+    {
+        PointerUpdateKind.LeftButtonPressed or PointerUpdateKind.LeftButtonReleased => NavigationInput.Left,
+        PointerUpdateKind.MiddleButtonPressed or PointerUpdateKind.MiddleButtonReleased => NavigationInput.Middle,
+        PointerUpdateKind.RightButtonPressed or PointerUpdateKind.RightButtonReleased => NavigationInput.Right,
+        _ => NavigationInput.None
+    };
+
     /// <summary>固定的系统/菜单快捷键，不能被编辑快捷键占用。</summary>
     public static IReadOnlyList<KeyGesture> ReservedGestures { get; } = new[]
     {

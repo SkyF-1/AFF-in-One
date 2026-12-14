@@ -2,6 +2,7 @@ using Ao.Core.Transforms;
 using Ao.Core.Editing;
 using Ao.Core.Analysis;
 using Ao.Core.Preferences;
+using Ao.Core.Navigation;
 using Ao.Bridge.V5;
 
 int failures = 0;
@@ -338,6 +339,8 @@ try
     initial.Logs.MaxLines = 1200;
     initial.Shortcuts.Edit[EditShortcutCatalog.FilterTap] = "Ctrl+Alt+1";
     initial.Shortcuts.Edit[EditShortcutCatalog.FilterHold] = "";
+    initial.Shortcuts.Navigation[NavigationShortcutCatalog.PanView] = "Alt+Right";
+    initial.Shortcuts.Navigation[NavigationShortcutCatalog.ZoomView] = "";
     Check("首选项保存成功", store.Save(initial) == null);
     Check("保存后不残留临时文件", !File.Exists(preferencesPath + ".tmp"));
 
@@ -346,6 +349,10 @@ try
         loaded.Shortcuts.Edit[EditShortcutCatalog.FilterTap] == "Ctrl+Alt+1" &&
         loaded.Shortcuts.Edit[EditShortcutCatalog.FilterHold] == "" &&
         loaded.Shortcuts.Edit[EditShortcutCatalog.FilterArc] == "Ctrl+3");
+    Check("导航绑定保存自定义组合与禁用状态", loaded.Shortcuts.Navigation[NavigationShortcutCatalog.PanView] == "Alt+Right" &&
+        loaded.Shortcuts.Navigation[NavigationShortcutCatalog.ZoomView] == "");
+    var navigationClone = loaded.Clone(); navigationClone.Shortcuts.Navigation[NavigationShortcutCatalog.PanView] = "Middle";
+    Check("首选项副本不会修改原导航绑定", loaded.Shortcuts.Navigation[NavigationShortcutCatalog.PanView] == "Alt+Right");
     Check("首选项往返一致",
         loadWarning == null &&
         loaded.Appearance.Theme == ThemePreference.Dark &&
@@ -366,6 +373,17 @@ try
 
     File.WriteAllText(preferencesPath, "{ \"connection\": { \"port\": 1234 } }");
     AoPreferences partial = store.Load(out _);
+    Check("旧配置自动补齐导航默认绑定", partial.Shortcuts.Navigation[NavigationShortcutCatalog.PanView] == "Middle" &&
+        partial.Shortcuts.Navigation[NavigationShortcutCatalog.DragTrack] == "Left" && partial.Shortcuts.Navigation[NavigationShortcutCatalog.ScrollTime] == "Shift+Wheel");
+    Check("轨道和滑块共用左键不冲突", NavigationShortcutCatalog.FindConflict(partial.Shortcuts.Navigation) == null);
+    var collision = NavigationShortcutCatalog.Normalize(null); collision[NavigationShortcutCatalog.PanView] = "Left";
+    Check("覆盖整画布的重复拖动绑定会报告冲突", NavigationShortcutCatalog.FindConflict(collision) != null);
+    collision = NavigationShortcutCatalog.Normalize(null); collision[NavigationShortcutCatalog.ZoomView] = "Shift+Wheel";
+    Check("重复滚轮组合会报告冲突", NavigationShortcutCatalog.FindConflict(collision) != null);
+    collision[NavigationShortcutCatalog.ZoomView] = "";
+    Check("禁用后的滚轮组合不冲突", NavigationShortcutCatalog.FindConflict(collision) == null);
+    collision[NavigationShortcutCatalog.PanView] = "Wheel";
+    Check("非法输入类型回退默认", NavigationShortcutCatalog.Normalize(collision)[NavigationShortcutCatalog.PanView] == "Middle");
     Check("旧配置自动补齐三个筛选快捷键",
         partial.Shortcuts.Edit[EditShortcutCatalog.FilterTap] == "Ctrl+1" &&
         partial.Shortcuts.Edit[EditShortcutCatalog.FilterHold] == "Ctrl+2" &&

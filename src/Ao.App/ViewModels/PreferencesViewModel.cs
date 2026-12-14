@@ -51,7 +51,8 @@ public sealed class PreferencesViewModel : ObservableObject
         _previewTheme = previewTheme;
         _shortcuts = new ShortcutPreferences
         {
-            Edit = new Dictionary<string, string>(current.Shortcuts.Edit, StringComparer.Ordinal)
+            Edit = new Dictionary<string, string>(current.Shortcuts.Edit, StringComparer.Ordinal),
+            Navigation = new Dictionary<string, string>(current.Shortcuts.Navigation, StringComparer.Ordinal)
         };
         ThemeOptions = new[] { "跟随系统", "浅色", "深色" };
 
@@ -490,7 +491,8 @@ public sealed class PreferencesViewModel : ObservableObject
             : PastePreference.Native;
         preferences.Shortcuts = new ShortcutPreferences
         {
-            Edit = new Dictionary<string, string>(_shortcuts.Edit, StringComparer.Ordinal)
+            Edit = new Dictionary<string, string>(_shortcuts.Edit, StringComparer.Ordinal),
+            Navigation = new Dictionary<string, string>(_shortcuts.Navigation, StringComparer.Ordinal)
         };
         preferences.Logs.MaxLines = maxLines;
         preferences.Normalize();

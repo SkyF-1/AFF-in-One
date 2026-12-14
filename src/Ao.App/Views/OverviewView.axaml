@@ -1,0 +1,16 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Ao.App.Views"
+             x:Class="Ao.App.Views.OverviewView"
+             Width="{Binding PanelWidth}" HorizontalAlignment="Left">
+  <Grid ColumnDefinitions="*,16">
+    <views:OverviewCanvas x:Name="Canvas" Width="{Binding ContentWidth}" HorizontalAlignment="Left" ClipToBounds="True" />
+    <ScrollBar x:Name="ChartScroll" Grid.Column="1" Orientation="Vertical" AllowAutoHide="False"
+               Width="16" SmallChange="1000" ToolTip.Tip="拖动浏览全谱" />
+    <Grid Grid.ColumnSpan="2" IsHitTestVisible="False" IsVisible="{Binding HasStatus}">
+      <Border Background="{DynamicResource PanelBackground}" Opacity="0.9" />
+      <TextBlock Text="{Binding Status}" Foreground="{DynamicResource SubtleForeground}" TextWrapping="Wrap" Margin="12" FontSize="13"
+                 HorizontalAlignment="Center" VerticalAlignment="Center" />
+    </Grid>
+  </Grid>
+</UserControl>

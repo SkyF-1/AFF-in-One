@@ -1,5 +1,6 @@
 using Ao.Bridge;
 using Ao.Core.Editing;
+using Ao.Core.Navigation;
 
 namespace Ao.Core.Preferences;
 
@@ -75,7 +76,8 @@ public sealed class AoPreferences
         Clipboard = new ClipboardPreferences { PasteMode = Clipboard.PasteMode },
         Shortcuts = new ShortcutPreferences
         {
-            Edit = new Dictionary<string, string>(Shortcuts.Edit, StringComparer.Ordinal)
+            Edit = new Dictionary<string, string>(Shortcuts.Edit, StringComparer.Ordinal),
+            Navigation = new Dictionary<string, string>(Shortcuts.Navigation, StringComparer.Ordinal)
         },
         Logs = new LogPreferences { MaxLines = Logs.MaxLines }
     };
@@ -96,6 +98,7 @@ public sealed class AoPreferences
         if (!Enum.IsDefined(Clipboard.PasteMode)) Clipboard.PasteMode = PastePreference.Native;
 
         Shortcuts.Edit ??= new Dictionary<string, string>(StringComparer.Ordinal);
+        Shortcuts.Navigation = NavigationShortcutCatalog.Normalize(Shortcuts.Navigation);
         foreach (EditShortcutDefinition definition in EditShortcutCatalog.All)
         {
             if (!Shortcuts.Edit.TryGetValue(definition.Id, out string? gesture) || gesture == null)
@@ -223,4 +226,6 @@ public sealed class ShortcutPreferences
 {
     /// <summary>动作标识 → 快捷键文本，例如 <c>Ctrl+Left</c>。</summary>
     public Dictionary<string, string> Edit { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>导航操作 → 鼠标或滚轮组合；空字符串表示禁用。</summary>
+    public Dictionary<string, string> Navigation { get; set; } = new(StringComparer.Ordinal);
 }
