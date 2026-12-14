@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <GameDir Condition="'$(GameDir)' == ''">D:\arcade-plus-0.6.11-win-x64-with-lowiro-skin\x64 - patched</GameDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../arcade-plus-patch/src/AoPointerTool.cs" Link="AoPointerTool.cs" />
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(GameDir)/Arcade-plus_Data/Managed/Newtonsoft.Json.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

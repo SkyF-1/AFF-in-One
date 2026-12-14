@@ -80,6 +80,7 @@ namespace AFFinOne.AoBridge
 
 			foreach (Binding binding in bindings)
 			{
+				if (binding.Action == "splitTool" || binding.Action == "selectTool") continue;
 				if (ctrl != binding.Ctrl || shift != binding.Shift || alt != binding.Alt) continue;
 
 				KeyControl control = keyboard[binding.Key];
@@ -91,13 +92,28 @@ namespace AFFinOne.AoBridge
 			}
 		}
 
-		private static bool IsTextInputFocused(AdeInputManager input)
+		internal static bool IsTextInputFocused(AdeInputManager input)
 		{
 			EventSystem eventSystem = input.EventSystem != null ? input.EventSystem : EventSystem.current;
 			if (eventSystem == null || eventSystem.currentSelectedGameObject == null) return false;
 
 			InputField field = eventSystem.currentSelectedGameObject.GetComponent<InputField>();
 			return field != null && field.isFocused;
+		}
+
+		internal static KeyControl ToolKey(string action, bool pressed)
+		{
+			Keyboard keyboard = Keyboard.current;
+			if (keyboard == null) return null;
+			foreach (Binding binding in bindings)
+			{
+				if (binding.Action != action) continue;
+				KeyControl key = keyboard[binding.Key];
+				if (!pressed) return key;
+				if (keyboard.ctrlKey.isPressed == binding.Ctrl && keyboard.shiftKey.isPressed == binding.Shift &&
+					keyboard.altKey.isPressed == binding.Alt && key.wasPressedThisFrame) return key;
+			}
+			return null;
 		}
 	}
 }

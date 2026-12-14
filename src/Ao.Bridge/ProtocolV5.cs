@@ -350,6 +350,8 @@ public sealed class EditOperationDto
 /// <summary>一次原子编辑请求。</summary>
 public sealed class EditTransactionRequest
 {
+    /// <summary>鼠标切分请求标识；提交前确认本轮操作未被取消。</summary>
+    public string? PointerRequestId { get; set; }
     /// <summary>谱面会话身份。</summary>
     public string ChartId { get; set; } = "";
 

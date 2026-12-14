@@ -138,6 +138,9 @@ internal sealed class SelectionFilterBridge : IDisposable
                                 .Deserialize<ConfigureShortcutsRequest>(Wire.Options)!.Bindings;
                             result = new { };
                             break;
+                        case "pointer.tool":
+                            result = new { };
+                            break;
                         default:
                             result = new { };
                             break;

@@ -72,6 +72,15 @@
             <MenuItem Header="统计信息(_S)…" Command="{Binding OpenStatisticsCommand}" />
           </MenuItem>
 
+          <MenuItem x:Name="PointerToolsMenuItem" Header="操作方式">
+            <MenuItem Header="普通选择" InputGesture="{Binding SelectToolGesture}"
+                      ToggleType="Radio" IsChecked="{Binding IsSelectTool, Mode=OneWay}"
+                      Command="{Binding SelectToolCommand}" />
+            <MenuItem Header="切分" InputGesture="{Binding SplitToolGesture}"
+                      ToggleType="Radio" IsChecked="{Binding IsSplitTool, Mode=OneWay}"
+                      Command="{Binding SplitToolCommand}" />
+          </MenuItem>
+
           <MenuItem x:Name="WindowMenuItem" Header="窗口(_W)"
                     SubmenuOpened="OnWindowMenuSubmenuOpened">
             <MenuItem Header="(无)" IsEnabled="False" />

@@ -718,7 +718,13 @@ namespace AFFinOne.AoBridge
 			string mode = policy != null ? (string)policy["Mode"] : "preserve";
 			mode = (mode ?? "preserve").ToLowerInvariant();
 
-			if (mode == "selectcreated" || mode == "selectcreatedarcs")
+            if (mode == "selectcreatedlongnotes")
+            {
+                return before.Concat(created.Values.OfType<ArcNote>()
+                    .Where(v => v is ArcArc || v is ArcHold)).Distinct().ToList();
+            }
+
+            if (mode == "selectcreated" || mode == "selectcreatedarcs")
 			{
 				IEnumerable<object> values = created.Values;
 				if (mode == "selectcreatedarcs") values = values.Where(v => v is ArcArc);

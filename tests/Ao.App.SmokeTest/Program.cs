@@ -45,7 +45,7 @@ Check("默认布局",
 Check("编辑面板包含三个标签",
     viewModel.Edit.Categories.Count == 3 &&
     viewModel.Edit.Categories[0].Title == "变换" &&
-    viewModel.Edit.Categories[1].Title == "切分" &&
+    viewModel.Edit.Categories[1].Title == "批量细分" &&
     viewModel.Edit.Categories[2].Title == "停靠");
 Check("变换默认是平移",
     viewModel.TransformEditor.SelectedKind == Ao.Core.Editing.TransformEditKind.Translate);
@@ -270,6 +270,14 @@ Check("首选项窗口包含粘贴偏好单选框",
 Check("默认平移步长为 0.1", Math.Abs(viewModel.Preferences.Editing.TranslateStep - 0.1) < 1e-9);
 Check("默认快速切分快捷键",
     viewModel.Preferences.Shortcuts.Edit[Ao.Core.Editing.EditShortcutCatalog.QuickSplit] == "Ctrl+Shift+C");
+Check("鼠标工具默认 C 和 V",
+    viewModel.SplitToolGesture?.Key == Key.C && viewModel.SplitToolGesture.KeyModifiers == KeyModifiers.None &&
+    viewModel.SelectToolGesture?.Key == Key.V && viewModel.SelectToolGesture.KeyModifiers == KeyModifiers.None);
+Check("鼠标工具支持字母单键且与剪贴板组合键区分",
+    Ao.App.Shortcuts.ShortcutGestureHelper.TryParse("C", out KeyGesture? cutGesture) &&
+    cutGesture?.KeyModifiers == KeyModifiers.None &&
+    Ao.App.Shortcuts.ShortcutGestureHelper.TryParse("Ctrl+C", out KeyGesture? copyGesture) &&
+    copyGesture?.KeyModifiers == KeyModifiers.Control);
 Check("默认快捷键文本可以解析",
     Ao.App.Shortcuts.ShortcutGestureHelper.TryParse("Ctrl+Shift+C", out _) &&
     Ao.App.Shortcuts.ShortcutGestureHelper.TryParse("Ctrl+Left", out _));
@@ -290,7 +298,7 @@ foreach (Key key in new[] { Key.D1, Key.F5, Key.Space, Key.Enter })
 var shortcutViewModel = new ShortcutSettingsViewModel(
     viewModel.Preferences.Shortcuts,
     _ => null);
-Check("快捷键设置包含 10 项", shortcutViewModel.Rows.Count == 10);
+Check("快捷键设置包含 12 项", shortcutViewModel.Rows.Count == 12);
 foreach (var (action, gesture) in new[]
 {
     (Ao.Core.Editing.EditShortcutCatalog.FilterTap, "Ctrl+1"),
@@ -302,6 +310,13 @@ foreach (var (action, gesture) in new[]
     Check($"筛选快捷键默认值 {action}", shortcutViewModel.Rows.Single(row => row.ActionId == action).Gesture == gesture);
 
 var filterTapRow = shortcutViewModel.Rows.Single(row => row.ActionId == Ao.Core.Editing.EditShortcutCatalog.FilterTap);
+var splitToolRow = shortcutViewModel.Rows.Single(row => row.ActionId == Ao.Core.Editing.EditShortcutCatalog.SplitTool);
+splitToolRow.ChangeCommand.Execute(null);
+shortcutViewModel.HandleKey(Key.V, KeyModifiers.None);
+Check("鼠标工具单键冲突会被拒绝", shortcutViewModel.HasError && splitToolRow.Gesture == "C");
+shortcutViewModel.HandleKey(Key.K, KeyModifiers.None);
+Check("鼠标工具可改绑字母单键", !shortcutViewModel.HasError && splitToolRow.Gesture == "K");
+shortcutViewModel.ResetDefaultsCommand.Execute(null);
 filterTapRow.ChangeCommand.Execute(null);
 shortcutViewModel.HandleKey(Key.D2, KeyModifiers.Control);
 Check("筛选快捷键之间的冲突会被拒绝", shortcutViewModel.HasError && filterTapRow.Gesture == "Ctrl+1");
@@ -335,9 +350,9 @@ Check("Esc 取消捕获", !shortcutViewModel.IsCapturing);
 var shortcutWindow = new ShortcutSettingsWindow { DataContext = shortcutViewModel };
 shortcutWindow.Measure(new Size(500, 360));
 shortcutWindow.Arrange(new Rect(0, 0, 500, 360));
-Check("快捷键设置窗口包含 10 个更改按钮",
+Check("快捷键设置窗口包含 12 个更改按钮",
     shortcutWindow.GetVisualDescendants().OfType<Button>()
-        .Count(button => button.Content?.ToString() == "更改") == 10);
+        .Count(button => button.Content?.ToString() == "更改") == 12);
 
 var recentFolder = Path.Combine(smokeConfig, "chart-folder");
 Directory.CreateDirectory(recentFolder);
@@ -605,6 +620,12 @@ using (var filterBridge = new SelectionFilterBridge())
         => target.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent,
             Key = key, KeyModifiers = modifiers });
 
+    PressKey(window, Key.C, KeyModifiers.None);
+    PumpUntil(() => viewModel.IsSplitTool);
+    PressKey(window, Key.V, KeyModifiers.None);
+    PumpUntil(() => viewModel.IsSelectTool);
+    Check("V 通过桥接返回普通选择", viewModel.IsSelectTool);
+
     PressKey(window, Key.D3);
     PumpUntil(() => viewModel.SelectionFilter.CanFilter);
     Check("主窗口 Ctrl+3 切换 Arc 并立即筛选", !arcItem.IsChecked && tapItem.IsChecked &&
@@ -626,7 +647,7 @@ using (var filterBridge = new SelectionFilterBridge())
     Check("文本输入框内不触发筛选快捷键", holdItem.IsChecked && viewModel.SelectionFilter.CanFilter);
 
     Check("筛选快捷键设置可保存", viewModel.CommitShortcutSettings(viewModel.Preferences.Shortcuts) == null);
-    PumpUntil(() => filterBridge.ShortcutBindings.Count == 10);
+    PumpUntil(() => filterBridge.ShortcutBindings.Count == 12);
     Check("三个快捷键推送 A+ 为 Digit1/2/3",
         filterBridge.ShortcutBindings.Any(b => b.Action == Ao.Core.Editing.EditShortcutCatalog.FilterTap && b.Key == "Digit1" && b.Ctrl) &&
         filterBridge.ShortcutBindings.Any(b => b.Action == Ao.Core.Editing.EditShortcutCatalog.FilterHold && b.Key == "Digit2" && b.Ctrl) &&
@@ -643,7 +664,7 @@ using (var filterBridge = new SelectionFilterBridge())
     remappedShortcuts.Edit[Ao.Core.Editing.EditShortcutCatalog.FilterArc] = "Ctrl+Alt+3";
     remappedShortcuts.Edit[Ao.Core.Editing.EditShortcutCatalog.FilterTap] = "";
     Check("可自定义和清除筛选快捷键", viewModel.CommitShortcutSettings(remappedShortcuts) == null);
-    PumpUntil(() => filterBridge.ShortcutBindings.Count == 9);
+    PumpUntil(() => filterBridge.ShortcutBindings.Count == 11);
     Check("筛选菜单与 A+ 配置同步更新绑定",
         tapItem.InputGesture == null && arcItem.InputGesture?.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Alt) &&
         !filterBridge.ShortcutBindings.Any(b => b.Action == Ao.Core.Editing.EditShortcutCatalog.FilterTap));

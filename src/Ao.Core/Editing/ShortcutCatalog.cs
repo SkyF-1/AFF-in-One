@@ -24,6 +24,12 @@ public static class EditShortcutCatalog
     /// <summary>快速切分。</summary>
     public const string QuickSplit = "quickSplit";
 
+    /// <summary>鼠标切分工具。</summary>
+    public const string SplitTool = "splitTool";
+
+    /// <summary>普通选择工具。</summary>
+    public const string SelectTool = "selectTool";
+
     /// <summary>切换 Tap 筛选。</summary>
     public const string FilterTap = "filterTap";
 
@@ -46,7 +52,9 @@ public static class EditShortcutCatalog
         new EditShortcutDefinition(TranslateRight, "平移：右", "Ctrl+Right"),
         new EditShortcutDefinition(TranslateUp, "平移：上", "Ctrl+Up"),
         new EditShortcutDefinition(TranslateDown, "平移：下", "Ctrl+Down"),
-        new EditShortcutDefinition(QuickSplit, "快速切分", "Ctrl+Shift+C"),
+        new EditShortcutDefinition(SplitTool, "操作方式：切分", "C"),
+        new EditShortcutDefinition(SelectTool, "操作方式：普通选择", "V"),
+        new EditShortcutDefinition(QuickSplit, "按节拍细分", "Ctrl+Shift+C"),
         new EditShortcutDefinition(FilterTap, "筛选：Tap", "Ctrl+1"),
         new EditShortcutDefinition(FilterHold, "筛选：Hold", "Ctrl+2"),
         new EditShortcutDefinition(FilterArc, "筛选：Arc", "Ctrl+3"),

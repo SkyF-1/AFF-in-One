@@ -108,6 +108,7 @@ namespace AFFinOne.AoBridge
 		/// <summary>停止监听并关闭所有客户端会话。</summary>
 		public void Stop()
 		{
+			if (AoPointerTool.Instance != null) AoPointerTool.Instance.Shutdown();
 			if (!running && listener == null) return;
 			running = false;
 
@@ -181,6 +182,8 @@ namespace AFFinOne.AoBridge
 			if (!running) return;
 
 			tickCount++;
+			AoPointerTool.Ensure(() => HasClients, SelectionSnapshot, () => revision, () => chartId, Broadcast);
+			if (AoPointerTool.Instance != null) AoPointerTool.Instance.Poll();
 			AoClipboard.Tick();
 			AoShortcuts.Tick(HasClients, action => Broadcast("shortcut.invoked", new JObject
 			{
@@ -245,6 +248,8 @@ namespace AFFinOne.AoBridge
 
 		private void BeginChartSession()
 		{
+			if (AoPointerTool.Instance != null) AoPointerTool.Instance.Shutdown();
+			Broadcast("pointer.tool", new JObject { ["Splitting"] = false });
 			chartId = Guid.NewGuid().ToString("N");
 			revision++;
 			lastPublishedRevision = revision;
@@ -414,6 +419,16 @@ namespace AFFinOne.AoBridge
 
 				case "shortcuts.configure":
 					return ConfigureShortcuts(parameters);
+				case "pointer.tool":
+					RequireChart();
+					if (AoPointerTool.Instance == null) throw new Exception("鼠标工具尚未就绪");
+					if (AdeOperationManager.Instance.HasOngoingOperation) throw new Exception("请先结束当前操作");
+					AoPointerTool.Instance.SetTool(parameters.Value<bool>("Splitting"));
+					return new JObject { ["Ok"] = true };
+				case "pointer.complete":
+					if (AoPointerTool.Instance != null)
+						AoPointerTool.Instance.Complete((string)parameters["RequestId"], (string)parameters["Error"]);
+					return new JObject { ["Ok"] = true };
 
 				case "undo":
 					RequireChart();
@@ -1036,6 +1051,11 @@ namespace AFFinOne.AoBridge
 			RequireChartId(parameters);
 			EnsureCommandCallbacks();
 
+			string pointerRequestId = (string)parameters["PointerRequestId"];
+			if (!string.IsNullOrEmpty(pointerRequestId) &&
+				(AoPointerTool.Instance == null || !AoPointerTool.Instance.IsPending(pointerRequestId)))
+				throw new Exception("本轮鼠标切分已取消");
+
 			string transactionId = (string)parameters["TransactionId"];
 			if (!string.IsNullOrEmpty(transactionId) &&
 				transactionId == lastTransactionId &&
@@ -1118,6 +1138,7 @@ namespace AFFinOne.AoBridge
 		private JObject ConfigureShortcuts(JObject parameters)
 		{
 			AoShortcuts.Configure(parameters["Bindings"] as JArray);
+			Broadcast("pointer.tool", new JObject { ["Splitting"] = AoPointerTool.Instance != null && AoPointerTool.Instance.Splitting });
 			return new JObject { ["Ok"] = true };
 		}
 

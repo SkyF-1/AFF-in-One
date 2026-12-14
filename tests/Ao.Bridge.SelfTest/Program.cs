@@ -150,6 +150,54 @@ EditOutcome quickSplit = await editService.ApplySplitAsync(
 Check("快速切分使用 grid.beatlines", quickSplit.Success && quickSplit.Created == 4,
     quickSplit.Error ?? quickSplit.Created.ToString());
 
+server.PreparePointerScenario();
+await session.RefreshSelectionAsync(CancellationToken.None);
+var pointerRequest = new PointerSplitRequest
+{
+    RequestId = "pointer-test",
+    Snapshot = new SelectionSnapshot
+    {
+        ChartId = session.ChartId, Revision = session.Revision,
+        Objects = session.Selection.ToList()
+    },
+    Timings = new List<int> { 750, 0, 500, 250, 500, 1000, -1, 1001 }
+};
+int transactionsBefore = server.TransactionCount;
+EditOutcome pointerSplit = await editService.ApplyPointerSplitAsync(pointerRequest, CancellationToken.None);
+EditTransactionRequest pointerTransaction = server.LastTransaction!;
+var pointerArcs = pointerTransaction.Operations.Where(op => op.Op == "create" && op.Kind == "arc")
+    .OrderBy(op => op.Timing).ToArray();
+var pointerHolds = pointerTransaction.Operations.Where(op => op.Op == "create" && op.Kind == "hold")
+    .OrderBy(op => op.Timing).ToArray();
+Check("鼠标多点切分一次提交 Arc 与 Hold", pointerSplit.Success && pointerSplit.Applied == 2 &&
+    pointerSplit.Created == 8 && server.TransactionCount == transactionsBefore + 1, pointerSplit.Error);
+Check("鼠标切点排序去重并忽略端点", pointerArcs.Length == 4 && pointerHolds.Length == 4 &&
+    pointerArcs.Select(op => op.Timing).SequenceEqual(new int?[] { 0, 250, 500, 750 }));
+Check("鼠标切点始终采样原始曲线", pointerArcs.Length == 4 &&
+    Math.Abs(pointerArcs[2].Data!.Value.GetProperty("XStart").GetDouble() - Math.Sin(Math.PI / 4)) < 1e-9 &&
+    Math.Abs(pointerArcs[3].Data!.Value.GetProperty("XStart").GetDouble() - Math.Sin(3 * Math.PI / 8)) < 1e-9);
+Check("Hold 分段保留轨道与时间组", pointerHolds.All(op =>
+    op.Data!.Value.GetProperty("Track").GetInt32() == 3 && op.TimingGroupId == 9));
+Check("切点上的 ArcTap 只创建一次", pointerTransaction.Operations.Count(op =>
+    op.Op == "create" && op.Kind == "arctap") == 1 && pointerTransaction.Operations.Any(op =>
+    op.Kind == "arctap" && op.ParentRef == "arc-1-2"));
+Check("鼠标切分保持未切物件与新段选中", session.Selection.Count == 10 &&
+    session.Selection.Any(obj => obj.Id == 4) && session.Selection.Any(obj => obj.Id == 5) &&
+    session.Selection.All(obj => obj.Kind != "arctap"));
+Check("鼠标切分保留原始版本及请求标识", pointerTransaction.PointerRequestId == "pointer-test" &&
+    pointerTransaction.BaseRevision == pointerRequest.Snapshot.Revision);
+transactionsBefore = server.TransactionCount;
+EditOutcome stalePointer = await editService.ApplyPointerSplitAsync(pointerRequest, CancellationToken.None);
+Check("过期鼠标切分不会再次修改谱面", !stalePointer.Success && server.TransactionCount == transactionsBefore);
+
+await session.RefreshSelectionAsync(CancellationToken.None);
+EditOutcome noCut = await editService.ApplyPointerSplitAsync(new PointerSplitRequest
+{
+    Snapshot = new SelectionSnapshot { ChartId = session.ChartId, Revision = session.Revision,
+        Objects = session.Selection.ToList() }, Timings = new List<int> { 0, 1000 }
+}, CancellationToken.None);
+Check("端点点击不创建事务", !noCut.Success && server.TransactionCount == transactionsBefore);
+
 server.SelectArcWithArctap();
 DockReferenceGroup reference = await editService.CreateReferenceGroupAsync("基准 A", CancellationToken.None);
 EditOutcome dock = await editService.ApplyDockAsync(new DockRequest(
@@ -340,6 +388,7 @@ internal sealed class FakeBridge : IAsyncDisposable
     }
 
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+    public int TransactionCount { get; private set; }
     public EditTransactionRequest? LastTransaction { get; private set; }
     public OpenChartRequest? LastOpenChart { get; private set; }
     public int FilterQueryCount { get; private set; }
@@ -393,6 +442,25 @@ internal sealed class FakeBridge : IAsyncDisposable
         };
         _selection.Clear();
         _selection.Add(1);
+    }
+
+    public void PreparePointerScenario()
+    {
+        _objects.Clear();
+        _objects[1] = Arc(1, 9, 0, 1000, 0, 0, 1, 1, null);
+        _objects[1].Data = JsonSerializer.SerializeToElement(new
+        {
+            XStart = 0d, YStart = 0d, XEnd = 1d, YEnd = 1d,
+            CurveType = "si", Color = 1, Effect = "none", LineType = "true"
+        });
+        _objects[2] = new AffObjectDto { Id = 2, Kind = "hold", Timing = 0, EndTiming = 1000,
+            TimingGroupId = 9, Data = JsonSerializer.SerializeToElement(new { Track = 3 }) };
+        _objects[3] = new AffObjectDto { Id = 3, Kind = "arctap", Timing = 500, ParentId = 1,
+            Data = JsonSerializer.SerializeToElement(new { }) };
+        _objects[4] = new AffObjectDto { Id = 4, Kind = "tap", Timing = 500,
+            Data = JsonSerializer.SerializeToElement(new { Track = 1 }) };
+        _objects[5] = Arc(5, null, 1100, 1500, 0, 0, 1, 1, null);
+        SetSelection(1, 2, 4, 5);
     }
 
     public void SetSelection(params long[] ids)
@@ -658,6 +726,7 @@ internal sealed class FakeBridge : IAsyncDisposable
             }
         }
 
+        TransactionCount++;
         _revision++;
         if (request.Selection.Mode == "selectCreatedArcs")
         {
@@ -665,6 +734,11 @@ internal sealed class FakeBridge : IAsyncDisposable
             _selection.AddRange(created
                 .Where(c => _objects.TryGetValue(c.Id, out AffObjectDto? obj) && obj.Kind == "arc")
                 .Select(c => c.Id));
+        }
+        else if (request.Selection.Mode == "selectCreatedLongNotes")
+        {
+            _selection.RemoveAll(key => !_objects.ContainsKey(key));
+            _selection.AddRange(created.Where(c => _objects[c.Id].Kind is "arc" or "hold").Select(c => c.Id));
         }
         else
         {

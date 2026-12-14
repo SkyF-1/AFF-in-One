@@ -44,7 +44,7 @@ public static class ShortcutGestureHelper
                 text = text[..(separator + 1)] + "D" + keyName;
             gesture = KeyGesture.Parse(text);
             return IsSupportedKey(gesture.Key) &&
-                   gesture.KeyModifiers != KeyModifiers.None &&
+                   (gesture.KeyModifiers != KeyModifiers.None || gesture.Key is >= Key.A and <= Key.Z) &&
                    (gesture.KeyModifiers & KeyModifiers.Meta) == 0;
         }
         catch (Exception)
@@ -103,7 +103,7 @@ public static class ShortcutGestureHelper
     public static string? Format(Key key, KeyModifiers modifiers)
     {
         if (!IsSupportedKey(key)) return null;
-        if (modifiers == KeyModifiers.None) return null;
+        if (modifiers == KeyModifiers.None && key is not (>= Key.A and <= Key.Z)) return null;
         if ((modifiers & KeyModifiers.Meta) != 0) return null;
 
         return new KeyGesture(key, modifiers).ToString();

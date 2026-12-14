@@ -49,7 +49,7 @@ public sealed class EditContentViewModel : ObservableObject
         Categories = new ObservableCollection<EditCategoryViewModel>
         {
             new("变换", transform),
-            new("切分", split),
+            new("批量细分", split),
             new("停靠", dock)
         };
         SelectedCategory = Categories[0];
@@ -244,12 +244,12 @@ public sealed class SplitEditorViewModel : ObservableObject
         Operations = new ObservableCollection<EditOperationOption>
         {
             new(
-                "快速切分",
+                "按节拍细分",
                 "对每个选中的 Arc，按 A+ 当前时间组显示的节拍细分（Beatline Density）位置一次切开。",
                 SplitEditKind.BeatSubdivision,
                 Array.Empty<TransformParameter>()),
             new(
-                "按时间切分",
+                "按时间间隔",
                 "从每个 Arc 的起点开始，每隔指定的毫秒数记录一个切点，然后一次性切开。",
                 SplitEditKind.ByInterval,
                 new[]
@@ -257,7 +257,7 @@ public sealed class SplitEditorViewModel : ObservableObject
                     new TransformParameter(EditService.IntervalKey, "间隔 (ms)", 200, 1, 600000, 0, TransformParameterKind.Integer)
                 }),
             new(
-                "按份数切分",
+                "按份数",
                 "按每个 Arc 的持续时间均匀切分为指定份数。",
                 SplitEditKind.ByParts,
                 new[]

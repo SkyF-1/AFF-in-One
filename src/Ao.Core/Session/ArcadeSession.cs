@@ -72,6 +72,30 @@ public sealed class ArcadeSession : IAsyncDisposable
     /// <summary>A+ 前台按下了某个编辑快捷键；参数为动作标识。可能在桥接线程触发。</summary>
     public event EventHandler<string>? ShortcutInvoked;
 
+    /// <summary>A+ 提交鼠标切点，可能在桥接线程触发。</summary>
+    public event EventHandler<PointerSplitRequest>? PointerSplitRequested;
+    /// <summary>A+ 鼠标工具切换。</summary>
+    public event EventHandler<PointerToolState>? PointerToolChanged;
+
+    /// <summary>切换 A+ 的鼠标工具。</summary>
+    public Task SetPointerToolAsync(bool splitting, CancellationToken ct)
+        => SendPointerRequestAsync("pointer.tool", new { Splitting = splitting }, ct);
+
+    /// <summary>结束指定鼠标切分请求，并反馈失败原因。</summary>
+    public Task CompletePointerSplitAsync(string requestId, string? error, CancellationToken ct)
+        => SendPointerRequestAsync("pointer.complete", new { RequestId = requestId, Error = error }, ct);
+
+    private async Task SendPointerRequestAsync(string method, object data, CancellationToken ct)
+    {
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+            await _client.RequestAsync(method, data, ct).ConfigureAwait(false);
+        }
+        finally { _op.Release(); }
+    }
+
     /// <summary>连接并做一次完整刷新。</summary>
     /// <param name="host">主机名。</param>
     /// <param name="port">端口。</param>
@@ -458,7 +482,7 @@ public sealed class ArcadeSession : IAsyncDisposable
     }
 
     /// <summary>执行一次原子对象编辑事务。</summary>
-    /// <param name="request">事务内容；ChartId 与 BaseRevision 会在内部补全。</param>
+    /// <param name="request">事务内容；ChartId 为空时补全身份与版本，显式快照保留原版本供 A+ 校验。</param>
     /// <param name="ct">取消标记。</param>
     /// <returns>A+ 返回的事务结果。</returns>
     public async Task<EditTransactionResult> ApplyTransactionAsync(
@@ -468,8 +492,11 @@ public sealed class ArcadeSession : IAsyncDisposable
         if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
         if (request.Operations.Count == 0) throw new BridgeException("事务不包含任何操作");
 
-        request.ChartId = _chartId;
-        request.BaseRevision = _revision;
+        if (string.IsNullOrEmpty(request.ChartId))
+        {
+            request.ChartId = _chartId;
+            request.BaseRevision = _revision;
+        }
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
             request.TransactionId = Guid.NewGuid().ToString("N");
@@ -724,6 +751,18 @@ public sealed class ArcadeSession : IAsyncDisposable
 
     private void OnBridgeEvent(string name, JsonElement data)
     {
+        if (name == "pointer.split")
+        {
+            PointerSplitRequest? request = data.Deserialize<PointerSplitRequest>(Wire.Options);
+            if (request != null) PointerSplitRequested?.Invoke(this, request);
+            return;
+        }
+        if (name == "pointer.tool")
+        {
+            PointerToolState? state = data.Deserialize<PointerToolState>(Wire.Options);
+            if (state != null) PointerToolChanged?.Invoke(this, state);
+            return;
+        }
         if (name == "shortcut.invoked")
         {
             ShortcutInvokedEvent? invoked = data.Deserialize<ShortcutInvokedEvent>(Wire.Options);

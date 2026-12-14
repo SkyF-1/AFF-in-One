@@ -1,4 +1,4 @@
-using Ao.Bridge.V5;
+﻿using Ao.Bridge.V5;
 using Ao.Core.Session;
 using Ao.Core.Transforms;
 
@@ -199,63 +199,8 @@ public sealed class EditService
             if (segments.Count <= 1) continue;
 
             AffObjectDto source = selection.First(note => note.Id == arc.Id);
-            QueryObjectsResult children = await _session.QueryObjectsAsync(new QueryObjectsRequest
-            {
-                ParentId = arc.Id,
-                Kinds = new List<string> { "arctap" },
-                Limit = 10000
-            }, ct).ConfigureAwait(false);
-
-            var segmentRefs = new List<string>(segments.Count);
-            for (int i = 0; i < segments.Count; i++)
-            {
-                ArcSplitSegment segment = segments[i];
-                string reference = $"arc-{arc.Id}-{i}";
-                segmentRefs.Add(reference);
-                operations.Add(EditOperationDto.Create(
-                    reference,
-                    "arc",
-                    segment.Timing,
-                    segment.EndTiming,
-                    new
-                    {
-                        segment.XStart,
-                        segment.YStart,
-                        segment.XEnd,
-                        segment.YEnd,
-                        CurveType = "s",
-                        arc.Color,
-                        Effect = i == 0 ? arc.Effect : "none",
-                        arc.LineType,
-                        arc.Smoothness
-                    },
-                    timingGroupId: source.TimingGroupId));
-                created++;
-            }
-
-            foreach (AffObjectDto arctap in children.Objects)
-            {
-                if (arctap.Timing is not int timing)
-                {
-                    throw new InvalidOperationException($"ArcTap #{arctap.Id} 没有时间。");
-                }
-
-                int index = FindSegment(segments, timing);
-                if (index < 0)
-                {
-                    throw new InvalidOperationException($"ArcTap #{arctap.Id} 不在 Arc #{arc.Id} 的时间范围内。");
-                }
-
-                operations.Add(EditOperationDto.Create(
-                    $"arctap-{arctap.Id}",
-                    "arctap",
-                    timing,
-                    null,
-                    new { },
-                    parentRef: segmentRefs[index]));
-            }
-
-            operations.Add(EditOperationDto.Delete(arc.Id, cascade: true));
+            await AddArcSplitOperationsAsync(source, arc, segments, operations, ct).ConfigureAwait(false);
+            created += segments.Count;
             applied++;
         }
 
@@ -269,6 +214,117 @@ public sealed class EditService
         }, ct).ConfigureAwait(false);
 
         return new EditOutcome(true, arcs.Count, applied, created, null);
+    }
+
+    private async Task AddArcSplitOperationsAsync(
+        AffObjectDto source, ArcObjectData arc, IReadOnlyList<ArcSplitSegment> segments,
+        List<EditOperationDto> operations, CancellationToken ct)
+    {
+        QueryObjectsResult children = await _session.QueryObjectsAsync(new QueryObjectsRequest
+        {
+            ParentId = arc.Id,
+            Kinds = new List<string> { "arctap" },
+            Limit = 10000
+        }, ct).ConfigureAwait(false);
+
+        var segmentRefs = new List<string>(segments.Count);
+        for (int i = 0; i < segments.Count; i++)
+        {
+            ArcSplitSegment segment = segments[i];
+            string reference = $"arc-{arc.Id}-{i}";
+            segmentRefs.Add(reference);
+            operations.Add(EditOperationDto.Create(
+                reference,
+                "arc",
+                segment.Timing,
+                segment.EndTiming,
+                new
+                {
+                    segment.XStart,
+                    segment.YStart,
+                    segment.XEnd,
+                    segment.YEnd,
+                    CurveType = "s",
+                    arc.Color,
+                    Effect = i == 0 ? arc.Effect : "none",
+                    arc.LineType,
+                    arc.Smoothness
+                },
+                timingGroupId: source.TimingGroupId));
+        }
+
+        foreach (AffObjectDto arctap in children.Objects)
+        {
+            if (arctap.Timing is not int timing)
+            {
+                throw new InvalidOperationException($"ArcTap #{arctap.Id} 没有时间。");
+            }
+
+            int index = FindSegment(segments, timing);
+            if (index < 0)
+            {
+                throw new InvalidOperationException($"ArcTap #{arctap.Id} 不在 Arc #{arc.Id} 的时间范围内。");
+            }
+
+            operations.Add(EditOperationDto.Create(
+                $"arctap-{arctap.Id}",
+                "arctap",
+                timing,
+                null,
+                new { },
+                parentRef: segmentRefs[index]));
+        }
+
+        operations.Add(EditOperationDto.Delete(arc.Id, cascade: true));
+    }
+
+    /// <summary>基于原始选择快照，一次切分所有指定时间，支持 Arc 和 Hold。</summary>
+    public async Task<EditOutcome> ApplyPointerSplitAsync(PointerSplitRequest request, CancellationToken ct)
+    {
+        SelectionSnapshot snapshot = request.Snapshot;
+        if (snapshot.ChartId != _session.ChartId || snapshot.Revision < _session.Revision)
+            return EditOutcome.Fail("谱面已变化，本轮切分已取消。");
+
+        int[] timings = request.Timings.Distinct().OrderBy(t => t).ToArray();
+        var operations = new List<EditOperationDto>();
+        int applied = 0, created = 0;
+        foreach (AffObjectDto source in snapshot.Objects)
+        {
+            if (source.Kind is not ("arc" or "hold") ||
+                source.Timing is not int start || source.EndTiming is not int end || end <= start) continue;
+            int[] cuts = timings.Where(t => t > start && t < end).ToArray();
+            if (cuts.Length == 0) continue;
+
+            if (source.Kind == "arc")
+            {
+                ArcObjectData arc = source.AsArc()!;
+                // 全部切点始终从原始曲线采样，禁止按新生成的直线段迭代计算。
+                IReadOnlyList<ArcSplitSegment> segments = ArcGeometry.SplitAt(arc, cuts);
+                await AddArcSplitOperationsAsync(source, arc, segments, operations, ct).ConfigureAwait(false);
+                created += segments.Count;
+            }
+            else
+            {
+                int[] boundaries = new[] { start }.Concat(cuts).Append(end).ToArray();
+                for (int i = 1; i < boundaries.Length; i++)
+                    operations.Add(EditOperationDto.Create($"hold-{source.Id}-{i}", "hold",
+                        boundaries[i - 1], boundaries[i], source.Data, timingGroupId: source.TimingGroupId));
+                operations.Add(EditOperationDto.Delete(source.Id));
+                created += boundaries.Length - 1;
+            }
+            applied++;
+        }
+
+        if (applied == 0) return EditOutcome.Fail("没有跨过切点的已选 Arc 或 Hold。");
+        await _session.ApplyTransactionAsync(new EditTransactionRequest
+        {
+            ChartId = snapshot.ChartId,
+            BaseRevision = snapshot.Revision,
+            PointerRequestId = request.RequestId,
+            Selection = new SelectionPolicyDto { Mode = "selectCreatedLongNotes" },
+            Operations = operations
+        }, ct).ConfigureAwait(false);
+        return new EditOutcome(true, snapshot.Objects.Count, applied, created, null);
     }
 
     /// <summary>把选中 Arc 的端点停靠到基准组。</summary>

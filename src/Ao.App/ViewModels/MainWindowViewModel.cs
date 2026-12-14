@@ -61,6 +61,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         _session.StateChanged += OnSessionStateChanged;
         _session.Log += message => Dispatcher.UIThread.Post(() => Log.Append(message));
         _session.ShortcutInvoked += OnShortcutInvoked;
+        _session.PointerSplitRequested += OnPointerSplitRequested;
+        _session.PointerToolChanged += OnPointerToolChanged;
         _editService = new EditService(_session);
         _statisticsService = new ChartStatisticsService(_session);
         SelectionFilter = new SelectionFilterViewModel(_session, Log.Append);
@@ -79,6 +81,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         OpenShortcutSettingsCommand = new RelayCommand(RequestShortcutSettings);
         OpenStatisticsCommand = new RelayCommand(RequestStatistics);
 
+        SplitToolCommand = new AsyncRelayCommand(() => SetPointerToolAsync(true), () => _session.IsConnected && !Busy);
+        SelectToolCommand = new AsyncRelayCommand(() => SetPointerToolAsync(false), () => _session.IsConnected && !Busy);
         Project = new ProjectContentViewModel(
             ConnectCommand,
             DisconnectCommand,
@@ -141,6 +145,79 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
     /// <summary>同类型全选的菜单快捷键提示。</summary>
     public KeyGesture? SelectSameTypesGesture => GetShortcutGesture(EditShortcutCatalog.SelectSameTypes);
+
+    /// <summary>切分工具快捷键。</summary>
+    public KeyGesture? SplitToolGesture => GetShortcutGesture(EditShortcutCatalog.SplitTool);
+    /// <summary>普通选择快捷键。</summary>
+    public KeyGesture? SelectToolGesture => GetShortcutGesture(EditShortcutCatalog.SelectTool);
+    /// <summary>切换切分工具。</summary>
+    public AsyncRelayCommand SplitToolCommand { get; }
+    /// <summary>切换普通选择。</summary>
+    public AsyncRelayCommand SelectToolCommand { get; }
+    private bool _isSplitTool;
+    /// <summary>A+ 当前使用切分工具。</summary>
+    public bool IsSplitTool
+    {
+        get => _isSplitTool;
+        private set { if (Set(ref _isSplitTool, value)) OnPropertyChanged(nameof(IsSelectTool)); }
+    }
+    /// <summary>A+ 当前使用普通操作。</summary>
+    public bool IsSelectTool => !IsSplitTool;
+
+    private void PostWhileRunning(Action action)
+        => Dispatcher.UIThread.Post(() => { if (!_startupCancellation.Token.IsCancellationRequested) action(); });
+
+    private void OnPointerToolChanged(object? sender, PointerToolState state)
+        => PostWhileRunning(() => IsSplitTool = state.Splitting);
+
+    private void OnPointerSplitRequested(object? sender, PointerSplitRequest request)
+        => PostWhileRunning(() => _ = ApplyPointerSplitAsync(request));
+
+    private async Task SetPointerToolAsync(bool splitting)
+    {
+        try { await _session.SetPointerToolAsync(splitting, _startupCancellation.Token); }
+        catch (Exception ex) { Log.Append($"切换操作方式失败：{ex.Message}"); }
+    }
+
+    private async Task ApplyPointerSplitAsync(PointerSplitRequest request)
+    {
+        if (!await TryEnterEditAsync()) return;
+        string? error = null;
+        try
+        {
+            if (Busy) { error = "请先结束当前编辑操作。"; return; }
+            EditOutcome outcome = await _editService.ApplyPointerSplitAsync(request, _startupCancellation.Token);
+            error = outcome.Error;
+            Log.Append(outcome.Success
+                ? $"切分：处理 {outcome.Applied} 个物件，生成 {outcome.Created} 段。"
+                : $"切分失败：{outcome.Error}");
+        }
+        catch (Exception ex) { error = ex.Message; Log.Append($"切分失败：{error}"); }
+        finally
+        {
+            _editGate.Release();
+            try
+            {
+                if (!_startupCancellation.Token.IsCancellationRequested)
+                    await _session.CompletePointerSplitAsync(request.RequestId, error, _startupCancellation.Token);
+            }
+            catch (Exception ex) { Log.Append($"切分状态同步失败：{ex.Message}"); }
+        }
+    }
+
+    private async Task<bool> TryEnterEditAsync()
+    {
+        if (_startupCancellation.Token.IsCancellationRequested) return false;
+        try
+        {
+            await _editGate.WaitAsync(_startupCancellation.Token);
+            return true;
+        }
+        catch (OperationCanceledException) when (_startupCancellation.Token.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
 
     private KeyGesture? GetShortcutGesture(string action)
         => _preferences.Shortcuts.Edit.TryGetValue(action, out string? text) &&
@@ -326,6 +403,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     {
         _session.StateChanged -= OnSessionStateChanged;
         _session.ShortcutInvoked -= OnShortcutInvoked;
+        _session.PointerSplitRequested -= OnPointerSplitRequested;
+        _session.PointerToolChanged -= OnPointerToolChanged;
         _startupCancellation.Cancel();
         _editGate.Dispose();
         _ = _session.DisposeAsync();
@@ -1208,6 +1287,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         OnPropertyChanged(nameof(FilterArcGesture));
         OnPropertyChanged(nameof(SelectAllGesture));
         OnPropertyChanged(nameof(SelectSameTypesGesture));
+        OnPropertyChanged(nameof(SplitToolGesture));
+        OnPropertyChanged(nameof(SelectToolGesture));
     }
 
     /// <summary>按当前命令键匹配编辑快捷键；命中时执行并返回 <c>true</c>。</summary>
@@ -1251,6 +1332,12 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
                 break;
             case EditShortcutCatalog.QuickSplit:
                 _ = QuickSplitAsync();
+                break;
+            case EditShortcutCatalog.SplitTool:
+                _ = SetPointerToolAsync(true);
+                break;
+            case EditShortcutCatalog.SelectTool:
+                _ = SetPointerToolAsync(false);
                 break;
             case EditShortcutCatalog.FilterTap:
                 if (SelectionFilter.ToggleTapCommand.CanExecute(null)) SelectionFilter.ToggleTapCommand.Execute(null);
@@ -1587,6 +1674,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     private void OnSessionStateChanged(object? sender, EventArgs e)
     {
         IsConnected = _session.IsConnected;
+        if (!IsConnected) IsSplitTool = false;
         StatusText = _session.Connection switch
         {
             ConnectionState.Connecting => "连接中…",
@@ -1610,6 +1698,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         ConnectCommand.RaiseCanExecuteChanged();
         DisconnectCommand.RaiseCanExecuteChanged();
         RefreshCommand.RaiseCanExecuteChanged();
+        SplitToolCommand.RaiseCanExecuteChanged();
+        SelectToolCommand.RaiseCanExecuteChanged();
         UndoCommand.RaiseCanExecuteChanged();
         RedoCommand.RaiseCanExecuteChanged();
         CutCommand.RaiseCanExecuteChanged();
