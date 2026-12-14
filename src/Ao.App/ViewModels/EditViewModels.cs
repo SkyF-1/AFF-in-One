@@ -32,17 +32,23 @@ public sealed class EditCategoryViewModel : ObservableObject
 public sealed class EditContentViewModel : ObservableObject
 {
     private EditCategoryViewModel? _selectedCategory;
-    private bool _isConnected;
+    private bool _busy;
+    private int _arcCount;
+    private string _feedback = "";
+    private bool _failed;
 
     /// <summary>创建编辑面板。</summary>
     /// <param name="transform">变换编辑器。</param>
     /// <param name="split">切分编辑器。</param>
     /// <param name="dock">停靠编辑器。</param>
+    /// <param name="connect">独立浮窗也可以连接 A+。</param>
     public EditContentViewModel(
         TransformEditorViewModel transform,
         SplitEditorViewModel split,
-        DockEditorViewModel dock)
+        DockEditorViewModel dock,
+        AsyncRelayCommand connect)
     {
+        ConnectCommand = connect;
         Transform = transform;
         Split = split;
         Dock = dock;
@@ -53,6 +59,12 @@ public sealed class EditContentViewModel : ObservableObject
             new("停靠", dock)
         };
         SelectedCategory = Categories[0];
+        foreach (var editor in new ObservableObject[] { Transform, Split, Dock })
+            editor.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(Transform.SelectedOperation)) Report("", false);
+            };
+        Dock.ApplyCommand.CanExecuteChanged += (_, _) => OnPropertyChanged(nameof(Hint));
     }
 
     /// <summary>所有编辑操作标签。</summary>
@@ -73,29 +85,81 @@ public sealed class EditContentViewModel : ObservableObject
         get => _selectedCategory;
         set
         {
-            if (Set(ref _selectedCategory, value)) OnPropertyChanged(nameof(CurrentContent));
+            if (!Set(ref _selectedCategory, value)) return;
+            OnPropertyChanged(nameof(CurrentContent));
+            Report("", false);
         }
     }
 
     /// <summary>当前标签内容。</summary>
     public object? CurrentContent => _selectedCategory?.Content;
 
-    /// <summary>更新连接状态。</summary>
-    /// <param name="connected">是否已连接。</param>
-    public void SetConnected(bool connected)
+    /// <summary>连接到 A+。</summary>
+    public AsyncRelayCommand ConnectCommand { get; }
+    /// <summary>当前已连接。</summary>
+    public bool Connected { get; private set; }
+    /// <summary>执行期间锁定参数。</summary>
+    public bool CanEdit => Connected && !_busy;
+    /// <summary>当前操作的目标数。</summary>
+    public string ApplyLabel
     {
-        _isConnected = connected;
-        Transform.SetConnected(connected);
-        Split.SetConnected(connected);
-        Dock.SetConnected(connected);
+        get
+        {
+            if (_busy) return "处理中…";
+            var verb = CurrentContent == Transform ? $"应用{Transform.SelectedOperation?.DisplayName}" :
+                CurrentContent == Split ? "执行细分" : "应用停靠";
+            return _arcCount == 0 ? verb : $"{verb}（{_arcCount}）";
+        }
     }
 
-    /// <summary>刷新所有应用按钮的可用状态。</summary>
-    public void RefreshAvailability()
+    /// <summary>当前操作结果或缺少的必要条件。</summary>
+    public string Hint
     {
-        Transform.RefreshAvailability();
-        Split.RefreshAvailability();
-        Dock.RefreshAvailability();
+        get
+        {
+            if (!Connected || _busy) return "";
+            if (_failed) return _feedback;
+            if (_arcCount == 0) return "请在 A+ 中选择 Arc";
+            if (CurrentContent == Dock)
+            {
+                if (Dock.ReferenceA == null) return "请添加或选择第一基准";
+                if (Dock.IsDual && Dock.ReferenceB == null) return "请选择第二基准";
+                if (!Dock.IsDual && Dock.Parameters.Any(p => p.Key == "endpoints" && p.ToDouble() == 0))
+                    return "请选择停靠端点";
+            }
+            return _feedback;
+        }
+    }
+
+    /// <summary>以错误颜色显示反馈。</summary>
+    public bool Failed => _failed;
+
+    internal void Report(string message, bool failed)
+    {
+        _feedback = message;
+        _failed = failed;
+        OnPropertyChanged(nameof(Failed));
+        OnPropertyChanged(nameof(Hint));
+        OnPropertyChanged(nameof(ApplyLabel));
+    }
+
+    internal void SetContext(bool connected, bool busy, int arcCount)
+    {
+        if (Connected == connected && _busy == busy && _arcCount == arcCount) return;
+        if (Connected != connected || busy || _arcCount != arcCount)
+        {
+            _feedback = "";
+            _failed = false;
+        }
+        Connected = connected;
+        _busy = busy;
+        _arcCount = arcCount;
+        Transform.SetConnected(CanEdit && arcCount > 0);
+        Split.SetConnected(CanEdit && arcCount > 0);
+        Dock.SetContext(CanEdit, arcCount > 0);
+        OnPropertyChanged(nameof(Connected));
+        OnPropertyChanged(nameof(CanEdit));
+        Report(_feedback, _failed);
     }
 }
 
@@ -370,6 +434,7 @@ public sealed class DockEditorViewModel : ObservableObject
     private DockReferenceGroupViewModel? _referenceA;
     private DockReferenceGroupViewModel? _referenceB;
     private bool _isConnected;
+    private bool _hasArc;
     private int _nextReferenceNumber = 1;
 
     /// <summary>创建停靠编辑器。</summary>
@@ -430,7 +495,7 @@ public sealed class DockEditorViewModel : ObservableObject
         Parameters = new ObservableCollection<OperationParameterViewModel>();
         ReferenceGroups = new ObservableCollection<DockReferenceGroupViewModel>();
         ApplyCommand = new AsyncRelayCommand(() => _apply(this), CanApply);
-        AddReferenceCommand = new AsyncRelayCommand(_addReference, () => _isConnected);
+        AddReferenceCommand = new AsyncRelayCommand(_addReference, () => _isConnected && _hasArc);
         SelectReferenceCommand = new AsyncRelayCommand(SelectSelectedReferenceAsync, () => _selectedReference != null && _isConnected);
         RemoveReferenceCommand = new RelayCommand(RemoveSelectedReference, () => _selectedReference != null);
         SelectedOperation = Operations[0];
@@ -564,10 +629,10 @@ public sealed class DockEditorViewModel : ObservableObject
         return new DockRequest(SelectedKind, endpoints, cycle, references);
     }
 
-    /// <summary>更新连接状态。</summary>
-    public void SetConnected(bool connected)
+    internal void SetContext(bool connected, bool hasArc)
     {
         _isConnected = connected;
+        _hasArc = hasArc;
         RefreshAvailability();
     }
 
@@ -582,7 +647,7 @@ public sealed class DockEditorViewModel : ObservableObject
 
     private bool CanApply()
     {
-        if (!_isConnected || ReferenceA == null) return false;
+        if (!_isConnected || !_hasArc || ReferenceA == null) return false;
         if (SelectedKind == DockEditKind.Dual) return ReferenceB != null;
         return Parameters.All(parameter => parameter.Key != "endpoints" || parameter.ToDouble() > 0);
     }

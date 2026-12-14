@@ -3,18 +3,35 @@
              xmlns:vm="using:Ao.App.ViewModels"
              x:Class="Ao.App.Views.EditPanelView"
              x:DataType="vm:EditContentViewModel">
-  <TabControl ItemsSource="{Binding Categories}"
-              SelectedItem="{Binding SelectedCategory}"
-              Padding="0">
-    <TabControl.ItemTemplate>
-      <DataTemplate x:DataType="vm:EditCategoryViewModel">
-        <TextBlock Text="{Binding Title}" Margin="14,6" />
-      </DataTemplate>
-    </TabControl.ItemTemplate>
-    <TabControl.ContentTemplate>
-      <DataTemplate>
-        <ContentControl Content="{Binding Content}" />
-      </DataTemplate>
-    </TabControl.ContentTemplate>
-  </TabControl>
+  <UserControl.Styles>
+    <Style Selector="TextBlock.failed">
+      <Setter Property="Foreground" Value="{DynamicResource ErrorForeground}" />
+    </Style>
+  </UserControl.Styles>
+  <Grid RowDefinitions="*,Auto">
+    <TabControl ItemsSource="{Binding Categories}" IsEnabled="{Binding CanEdit}"
+                SelectedItem="{Binding SelectedCategory}">
+      <TabControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:EditCategoryViewModel">
+          <TextBlock Text="{Binding Title}" />
+        </DataTemplate>
+      </TabControl.ItemTemplate>
+      <TabControl.ContentTemplate>
+        <DataTemplate>
+          <ContentControl Content="{Binding Content}" />
+        </DataTemplate>
+      </TabControl.ContentTemplate>
+    </TabControl>
+    <Border Grid.Row="1" BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="0,1,0,0" Padding="12">
+      <StackPanel Spacing="8">
+        <TextBlock Text="{Binding Hint}" IsVisible="{Binding Hint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Classes.failed="{Binding Failed}"
+                   TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" FontSize="12" ToolTip.Tip="{Binding Hint}" />
+        <Button x:Name="ApplyEditButton" Classes="accent" Command="{Binding CurrentContent.ApplyCommand}"
+                IsVisible="{Binding Connected}" Content="{Binding ApplyLabel}"
+                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+        <Button Classes="accent" Content="连接 Arcade-plus" Command="{Binding ConnectCommand}" IsVisible="{Binding !Connected}"
+                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+      </StackPanel>
+    </Border>
+  </Grid>
 </UserControl>

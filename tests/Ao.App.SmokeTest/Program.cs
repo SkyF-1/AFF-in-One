@@ -609,10 +609,49 @@ using (var filterBridge = new SelectionFilterBridge())
     var tapItem = window.FindControl<MenuItem>("FilterTapMenuItem")!;
     var arcItem = window.FindControl<MenuItem>("FilterArcMenuItem")!;
     var holdItem = window.FindControl<MenuItem>("FilterHoldMenuItem")!;
+    var arcButton = window.FindControl<Button>("ArcFilterButton")!;
+    var apply = window.GetVisualDescendants().OfType<EditPanelView>().Single().FindControl<Button>("ApplyEditButton")!;
+    Check("工具栏筛选与菜单共用命令和选中状态", arcButton.Command == arcItem.Command &&
+        arcButton.Classes.Contains("selected") && window.FindControl<Button>("TapFilterButton")!.Classes.Contains("selected") &&
+        !window.FindControl<Button>("HoldFilterButton")!.Classes.Contains("selected"));
+    Check("混选时应用按钮只显示可编辑的 Arc 数量", viewModel.Edit.CanEdit && apply.IsVisible &&
+        apply.Command == viewModel.TransformEditor.ApplyCommand && (string?)apply.Content == "应用平移（1）");
+    filterBridge.RejectEdits = true;
+    apply.Command!.Execute(null);
+    PumpUntil(() => !viewModel.Busy && apply.Command.CanExecute(null));
+    Check("编辑失败时就地显示原因，并更新折叠日志", viewModel.Edit.Failed &&
+        viewModel.Edit.Hint.Contains("谱面已改变") && viewModel.Log.Latest.Contains(viewModel.Edit.Hint));
+    filterBridge.RejectEdits = false;
+    apply.Command.Execute(null);
+    PumpUntil(() => !viewModel.Busy && apply.Command.CanExecute(null));
+    Check("重试成功后显示实际修改数量", !viewModel.Edit.Failed && viewModel.Edit.Hint.Contains("修改 1 条") &&
+        viewModel.Log.Latest.Contains(viewModel.Edit.Hint));
+    var unchangedRow = viewModel.Selection.Rows[1];
+    var replaceSelection = viewModel.SelectionFilter.RefreshAsync();
+    PumpUntil(() => replaceSelection.IsCompleted);
+    Check("相同选择轮询后保留操作结果并复用未变化的行", viewModel.Edit.Hint.Contains("修改 1 条") &&
+          viewModel.Selection.Rows[1] == unchangedRow);
+    filterBridge.SelectManually(8, 2);
+    replaceSelection = viewModel.SelectionFilter.RefreshAsync();
+    PumpUntil(() => replaceSelection.IsCompleted);
+    Check("更换等量 Arc 后清除旧反馈", viewModel.Edit.Hint == "" &&
+          viewModel.Selection.ArcCount == 1 && viewModel.Selection.Rows.Any(row => row.Id == 8));
+    filterBridge.SelectManually(1, 2);
+    replaceSelection = viewModel.SelectionFilter.RefreshAsync();
+    PumpUntil(() => replaceSelection.IsCompleted);
+    viewModel.Edit.SelectedCategory = viewModel.Edit.Categories[1];
+    Check("切换细分时同步应用命令和文案", apply.Command == viewModel.SplitEditor.ApplyCommand &&
+        (string?)apply.Content == "执行细分（1）" && viewModel.Edit.Hint == "");
+    viewModel.Edit.SelectedCategory = viewModel.Edit.Categories[2];
+    Check("停靠未选基准时解释不可执行的原因", apply.Command == viewModel.DockEditor.ApplyCommand &&
+        !apply.Command!.CanExecute(null) && viewModel.Edit.Hint.Contains("第一基准"));
+    viewModel.Edit.SelectedCategory = viewModel.Edit.Categories[0];
     Check("手动混合选择同步勾选但不扩大选择",
         tapItem.IsChecked && arcItem.IsChecked && !holdItem.IsChecked && filterSession.Selection.Count == 2);
-    arcItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    arcButton.Command!.Execute(null);
     PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("纯 Tap 选择禁用 Arc 编辑并给出提示", !arcButton.Classes.Contains("selected") &&
+        !apply.Command!.CanExecute(null) && viewModel.Edit.Hint.Contains("选择 Arc"));
     Check("取消 arc 后即时选中区间内全部 tap",
         !arcItem.IsChecked && tapItem.IsChecked && filterSession.Selection.Count == 2 &&
         filterSession.Selection.All(n => n.Kind == "tap"));
@@ -646,6 +685,9 @@ using (var filterBridge = new SelectionFilterBridge())
 
     PressKey(window, Key.C, KeyModifiers.None);
     PumpUntil(() => viewModel.IsSplitTool);
+    Check("C 通过桥接切换切分工具并同步菜单和工具栏", viewModel.IsSplitTool && !viewModel.IsSelectTool &&
+        window.FindControl<Button>("SplitToolButton")!.Classes.Contains("selected") &&
+        !window.FindControl<Button>("SelectToolButton")!.Classes.Contains("selected"));
     PressKey(window, Key.V, KeyModifiers.None);
     PumpUntil(() => viewModel.IsSelectTool);
     Check("V 通过桥接返回普通选择", viewModel.IsSelectTool);
@@ -788,6 +830,8 @@ using (var filterBridge = new SelectionFilterBridge())
     disconnect.GetAwaiter().GetResult();
     Check("断开连接清除勾选并禁用筛选", !tapItem.IsChecked && !holdItem.IsChecked &&
         !arcItem.IsChecked && tapItem.Command?.CanExecute(null) == false);
+    Check("断开后清空工具栏旧工程、选中物件和编辑反馈", viewModel.Project.DisplayName == "工程" &&
+        !viewModel.Selection.Rows.Any() && !viewModel.Edit.CanEdit && !apply.IsVisible && viewModel.Edit.Hint == "");
     Check("断开连接禁用三项选择操作", !beforeItem.Command!.CanExecute(null) &&
         !afterItem.Command!.CanExecute(null) && !invertItem.Command!.CanExecute(null));
     Check("断开连接禁用全选和取消选择", !allItem.Command!.CanExecute(null) &&

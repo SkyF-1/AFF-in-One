@@ -1,0 +1,20 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- 16 × 16 逻辑像素，颜色及描边在 Controls.axaml 中统一设置。 -->
+  <StreamGeometry x:Key="AppIcon">M1.5,7 V9 M4.75,4 V12 M8,1.5 V14.5 M11.25,5 V11 M14.5,6.5 V9.5</StreamGeometry>
+  <StreamGeometry x:Key="KeyboardIcon">M2.5,3 H13.5 Q15,3 15,4.5 V11.5 Q15,13 13.5,13 H2.5 Q1,13 1,11.5 V4.5 Q1,3 2.5,3 Z M3.6,5.7 h.1 M6.5,5.7 h.1 M9.4,5.7 h.1 M12.3,5.7 h.1 M3.6,8.1 h.1 M6.5,8.1 h.1 M9.4,8.1 h.1 M12.3,8.1 h.1 M5.4,10.5 H10.6</StreamGeometry>
+  <StreamGeometry x:Key="SlidersIcon">M1.5,3 H4 M7,3 H14.5 M4,3 a1.5,1.5 0 1 0 3,0 a1.5,1.5 0 1 0 -3,0 M1.5,8 H9 M12,8 H14.5 M9,8 a1.5,1.5 0 1 0 3,0 a1.5,1.5 0 1 0 -3,0 M1.5,13 H5 M8,13 H14.5 M5,13 a1.5,1.5 0 1 0 3,0 a1.5,1.5 0 1 0 -3,0</StreamGeometry>
+  <StreamGeometry x:Key="ProjectIcon">M2.5,3 H6 L8,5 H13.5 Q15,5 15,6.5 V12 Q15,13.5 13.5,13.5 H2.5 Q1,13.5 1,12 V4.5 Q1,3 2.5,3 Z M1,7 H15</StreamGeometry>
+  <StreamGeometry x:Key="SelectionIcon">M1.5,3 L2.6,4.1 L4.5,1.9 M7,3 H14.5 M1.5,8 L2.6,9.1 L4.5,6.9 M7,8 H14.5 M1.5,13 L2.6,14.1 L4.5,11.9 M7,13 H14.5</StreamGeometry>
+  <StreamGeometry x:Key="OverviewIcon">M6,12 V3 L14,1.5 V10.5 M6,6 L14,4.5 M6,12 a2.25,2 0 1 1 -4.5,0 a2.25,2 0 1 1 4.5,0 M14,10.5 a2.25,2 0 1 1 -4.5,0 a2.25,2 0 1 1 4.5,0</StreamGeometry>
+  <StreamGeometry x:Key="LogIcon">M2,3 L7,8 L2,13 M8,13 H14</StreamGeometry>
+  <StreamGeometry x:Key="LayoutsIcon">M2.5,2 H13.5 Q15,2 15,3.5 V12.5 Q15,14 13.5,14 H2.5 Q1,14 1,12.5 V3.5 Q1,2 2.5,2 Z M6,2 V14 M6,8 H15</StreamGeometry>
+  <StreamGeometry x:Key="StatisticsIcon">M2,1.5 V14 H14.5 M5.5,10.5 V7 M9.2,10.5 V2 M13,10.5 V5</StreamGeometry>
+  <StreamGeometry x:Key="PreferencesIcon">M6.3,2.7 L7,1.2 H9 L9.7,2.7 L11,3.25 L12.55,2.75 L14,4.25 L13.5,5.7 L14,7 L15,7.5 V9 L13.75,9.6 L13.15,11 L13.6,12.4 L12.2,13.8 L10.7,13.25 L9.5,13.8 L9,15 H7 L6.4,13.6 L5.1,13.1 L3.6,13.6 L2.2,12.2 L2.75,10.7 L2.25,9.5 L1,9 V7 L2.35,6.4 L2.9,5 L2.35,3.6 L3.8,2.3 L5.1,2.9 Z M5.5,8 a2.5,2.5 0 1 1 5,0 a2.5,2.5 0 1 1 -5,0</StreamGeometry>
+  <StreamGeometry x:Key="ThemeIcon">M8,1.5 a6.5,6.5 0 1 0 0,13 a6.5,6.5 0 1 0 0,-13 M8,1.5 V14.5 M10.5,3 V13 M12.5,4.5 V11.5</StreamGeometry>
+  <StreamGeometry x:Key="ConnectIcon">M5,2 V6 M11,2 V6 M3,6 H13 M4,6 V8 A4,4 0 0 0 12,8 V6 M8,12 V15</StreamGeometry>
+  <StreamGeometry x:Key="ExpandIcon">M3.5,6 L8,10.5 12.5,6</StreamGeometry>
+  <StreamGeometry x:Key="CollapseIcon">M3.5,10.5 L8,6 12.5,10.5</StreamGeometry>
+  <StreamGeometry x:Key="CheckIcon">M2.5,8.5 L6,12 L13.5,4</StreamGeometry>
+  <StreamGeometry x:Key="RefreshIcon">M14,7 A6,6 0 1 0 13.2,11 M14,2 V7 H9</StreamGeometry>
+</ResourceDictionary>

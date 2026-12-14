@@ -4,29 +4,45 @@
              x:Class="Ao.App.Views.PanelHost"
              x:DataType="vm:PanelViewModel">
   <Border Background="{DynamicResource PanelBackground}"
-          CornerRadius="6"
+          CornerRadius="9" ClipToBounds="True"
           BorderBrush="{DynamicResource PanelBorderBrush}"
           BorderThickness="1">
     <Grid>
-      <Grid RowDefinitions="30,*">
+      <Grid RowDefinitions="34,*">
         <!-- 按住标题栏可拖到其他停靠区；浮动时拖动可移动窗口 -->
         <Grid x:Name="HeaderBar"
               ColumnDefinitions="*,Auto,Auto,Auto"
               Background="{DynamicResource PanelHeaderBackground}"
               Cursor="SizeAll">
 
-          <TextBlock Text="{Binding Title}" Margin="10,0" VerticalAlignment="Center"
-                     FontWeight="SemiBold" FontSize="12" />
+          <Grid Margin="12,0,4,0" ColumnDefinitions="16,*" ColumnSpacing="8"
+                ToolTip.Tip="拖动标题栏移动面板，双击切换浮动和停靠">
+            <Path x:Name="HeaderIcon" Classes="glyph" />
+            <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" Classes="caption" />
+          </Grid>
 
-          <ToggleButton Grid.Column="1" Classes="panelButton" Content="📌"
-                        IsChecked="{Binding IsTopmost}" IsVisible="{Binding IsFloating}"
-                        ToolTip.Tip="始终置顶（仅浮动时）" />
+          <ToggleButton Grid.Column="1" Classes="panelButton" IsVisible="{Binding IsFloating}"
+                        IsChecked="{Binding IsTopmost, Mode=TwoWay}"
+                        ToolTip.Tip="始终置顶" AutomationProperties.Name="始终置顶">
+            <Path Width="16" Height="16" Stroke="{Binding $parent[ToggleButton].Foreground}" StrokeThickness="1.5"
+                  Data="M 4,2 H 12 M 5,2 V 7 L 3,9 V 10 H 13 V 9 L 11,7 V 2 M 8,10 V 15" />
+          </ToggleButton>
 
-          <Button Grid.Column="2" Classes="panelButton" Content="⇱"
-                  Command="{Binding ToggleFloatCommand}" ToolTip.Tip="浮动 / 停靠" />
+          <Button Grid.Column="2" Classes="panelButton" Command="{Binding ToggleFloatCommand}"
+                  ToolTip.Tip="{Binding FloatLabel}" AutomationProperties.Name="{Binding FloatLabel}">
+            <Grid Width="16" Height="16">
+              <Path IsVisible="{Binding !IsFloating}" Stroke="{DynamicResource StrongForeground}" StrokeThickness="1.4"
+                    Data="M 7,3 H 2 V 14 H 13 V 9 M 8,8 L 14,2 M 9,2 H 14 V 7" />
+              <Path IsVisible="{Binding IsFloating}" Stroke="{DynamicResource StrongForeground}" StrokeThickness="1.4"
+                    Data="M 7,3 H 2 V 14 H 13 V 9 M 14,2 L 7,9 M 7,4 V 9 H 12" />
+            </Grid>
+          </Button>
 
-          <Button Grid.Column="3" Classes="panelButton" Content="✕"
-                  Command="{Binding CloseCommand}" ToolTip.Tip="关闭（可从“窗口”菜单重新打开）" />
+          <Button Grid.Column="3" Classes="panelButton" Margin="0,0,4,0"
+                  Command="{Binding CloseCommand}" ToolTip.Tip="关闭面板" AutomationProperties.Name="关闭面板">
+            <Path Width="16" Height="16" Stroke="{DynamicResource StrongForeground}" StrokeThickness="1.4"
+                  Data="M 3,3 L 13,13 M 13,3 L 3,13" />
+          </Button>
         </Grid>
 
         <ContentControl Grid.Row="1" Content="{Binding Content}" />

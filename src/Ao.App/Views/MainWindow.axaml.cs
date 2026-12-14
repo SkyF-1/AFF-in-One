@@ -537,6 +537,10 @@ public partial class MainWindow : Window
         if (_viewModel == null) return;
 
         WindowMenuItem.Items.Clear();
+        var layouts = new MenuItem { Header = "工作区布局" };
+        PopulateLayouts(layouts);
+        WindowMenuItem.Items.Add(layouts);
+        WindowMenuItem.Items.Add(new Separator());
         foreach (PanelViewModel panel in _viewModel.Panels)
         {
             WindowMenuItem.Items.Add(new MenuItem
@@ -566,6 +570,57 @@ public partial class MainWindow : Window
             Header = "恢复默认布局(_R)",
             Command = _viewModel.ResetLayoutCommand
         });
+    }
+
+    private void OnLayoutsOpened(object? sender, RoutedEventArgs e)
+    {
+        if (ReferenceEquals(e.Source, LayoutsMenuItem)) PopulateLayouts(LayoutsMenuItem);
+    }
+
+    private void PopulateLayouts(MenuItem root)
+    {
+        if (_viewModel == null) return;
+        root.Items.Clear();
+        void AddLayout(string name) => root.Items.Add(new MenuItem
+        {
+            Header = new TextBlock { Text = name, MaxWidth = 280, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis },
+            Command = new RelayCommand(() => _viewModel?.ApplyLayout(name))
+        });
+        foreach (var name in MainWindowViewModel.Presets) AddLayout(name);
+        if (_viewModel.Workspace.Layouts.Count > 0)
+        {
+            root.Items.Add(new Separator());
+            foreach (string name in _viewModel.Workspace.Layouts.Keys.Order()) AddLayout(name);
+        }
+        root.Items.Add(new Separator());
+        var manage = new MenuItem { Header = "保存与管理布局…" };
+        manage.Click += OnManageLayouts;
+        root.Items.Add(manage);
+    }
+
+    private async void OnManageLayouts(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is not { } model) return;
+        var dialog = new LayoutsWindow { DataContext = model };
+        await dialog.ShowDialog(this);
+    }
+
+    internal string? SaveCurrentLayout(string name)
+    {
+        if (_viewModel == null) return "工作区已关闭。";
+        CaptureDockMetrics();
+        _panelWindows?.CapturePlacements();
+        return _viewModel.SaveLayout(name, _leftWidth, _rightWidth, _bottomHeight, _overviewWidth);
+    }
+
+    private void OnToggleProject(object? sender, RoutedEventArgs e) => ToggleSummary("project");
+    private void OnToggleLog(object? sender, RoutedEventArgs e) => ToggleSummary("log");
+
+    private void ToggleSummary(string id)
+    {
+        if (_viewModel?.Panels.FirstOrDefault(p => p.Id == id) is not { } panel) return;
+        if (panel.IsFloating) _panelWindows?.Activate(panel);
+        else _viewModel.TogglePanelCommand.Execute(panel);
     }
 
     private async void OnOpenChartFileClick(object? sender, RoutedEventArgs e)

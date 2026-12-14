@@ -7,43 +7,66 @@
 
   <Application.Resources>
     <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="/Styles/Icons.axaml" />
+      </ResourceDictionary.MergedDictionaries>
       <ResourceDictionary.ThemeDictionaries>
 
         <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="FieldBackground" Color="#333337" />
+          <SolidColorBrush x:Key="ButtonSurface" Color="#414145" />
+          <SolidColorBrush x:Key="PopupBackground" Color="#303034" />
+          <SolidColorBrush x:Key="FocusBrush" Color="#55BECD" />
+          <SolidColorBrush x:Key="PrimaryBrush" Color="#1A7785" />
+          <SolidColorBrush x:Key="PrimaryHover" Color="#208391" />
+          <SolidColorBrush x:Key="ToolActiveBackground" Color="#23444C" />
+          <SolidColorBrush x:Key="ToolActiveForeground" Color="#92E4ED" />
+          <SolidColorBrush x:Key="ConnectedBrush" Color="#68D5A7" />
+          <SolidColorBrush x:Key="ErrorForeground" Color="#FFA197" />
           <SolidColorBrush x:Key="AppBackground" Color="#1E1E1E" />
-          <SolidColorBrush x:Key="MenuBackground" Color="#2B2B2B" />
+          <SolidColorBrush x:Key="MenuBackground" Color="#2D2D30" />
           <SolidColorBrush x:Key="PanelBackground" Color="#252526" />
           <SolidColorBrush x:Key="PanelHeaderBackground" Color="#2D2D30" />
-          <SolidColorBrush x:Key="HoverBackground" Color="#3A3A3D" />
-          <SolidColorBrush x:Key="PanelBorderBrush" Color="#3F3F46" />
-          <SolidColorBrush x:Key="StrongForeground" Color="#DDDDDD" />
-          <SolidColorBrush x:Key="SubtleForeground" Color="#9A9A9A" />
+          <SolidColorBrush x:Key="HoverBackground" Color="#46464D" />
+          <SolidColorBrush x:Key="PanelBorderBrush" Color="#414146" />
+          <SolidColorBrush x:Key="StrongForeground" Color="#E8E8EB" />
+          <SolidColorBrush x:Key="SubtleForeground" Color="#B1B3BC" />
           <SolidColorBrush x:Key="MutedForeground" Color="#8A8A8A" />
           <SolidColorBrush x:Key="TableHeaderForeground" Color="#BDBDBD" />
-          <SolidColorBrush x:Key="DropHighlight" Color="#334A9EFF" />
-          <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#2B2B2B" />
-          <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#3F3F46" />
-          <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#DDDDDD" />
-          <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#3A3A3D" />
+          <SolidColorBrush x:Key="DropHighlight" Color="#302AABBD" />
+          <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#2D2D30" />
+          <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#414146" />
+          <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#E8E8EB" />
+          <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#46464D" />
           <SolidColorBrush x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" Color="#8A8A8A" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="FieldBackground" Color="#F1F2F5" />
+          <SolidColorBrush x:Key="ButtonSurface" Color="#E9EAEE" />
+          <SolidColorBrush x:Key="PopupBackground" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="FocusBrush" Color="#118194" />
+          <SolidColorBrush x:Key="PrimaryBrush" Color="#087888" />
+          <SolidColorBrush x:Key="PrimaryHover" Color="#086877" />
+          <SolidColorBrush x:Key="ToolActiveBackground" Color="#DDF1F4" />
+          <SolidColorBrush x:Key="ToolActiveForeground" Color="#046271" />
+          <SolidColorBrush x:Key="ConnectedBrush" Color="#008557" />
+          <SolidColorBrush x:Key="ErrorForeground" Color="#B52A23" />
           <SolidColorBrush x:Key="AppBackground" Color="#F3F3F3" />
-          <SolidColorBrush x:Key="MenuBackground" Color="#EAEAEA" />
+          <SolidColorBrush x:Key="MenuBackground" Color="#F5F5F7" />
           <SolidColorBrush x:Key="PanelBackground" Color="#FFFFFF" />
-          <SolidColorBrush x:Key="PanelHeaderBackground" Color="#F0F0F0" />
-          <SolidColorBrush x:Key="HoverBackground" Color="#E2E2E2" />
-          <SolidColorBrush x:Key="PanelBorderBrush" Color="#D0D0D0" />
-          <SolidColorBrush x:Key="StrongForeground" Color="#202020" />
-          <SolidColorBrush x:Key="SubtleForeground" Color="#666666" />
+          <SolidColorBrush x:Key="PanelHeaderBackground" Color="#F5F5F7" />
+          <SolidColorBrush x:Key="HoverBackground" Color="#E5E7ED" />
+          <SolidColorBrush x:Key="PanelBorderBrush" Color="#D6D8DE" />
+          <SolidColorBrush x:Key="StrongForeground" Color="#202124" />
+          <SolidColorBrush x:Key="SubtleForeground" Color="#5C6069" />
           <SolidColorBrush x:Key="MutedForeground" Color="#777777" />
           <SolidColorBrush x:Key="TableHeaderForeground" Color="#444444" />
-          <SolidColorBrush x:Key="DropHighlight" Color="#334A9EFF" />
-          <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#EAEAEA" />
-          <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#D0D0D0" />
-          <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#202020" />
-          <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#E2E2E2" />
+          <SolidColorBrush x:Key="DropHighlight" Color="#302AABBD" />
+          <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#F5F5F7" />
+          <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#D6D8DE" />
+          <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#202124" />
+          <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#E5E7ED" />
           <SolidColorBrush x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" Color="#777777" />
         </ResourceDictionary>
 
@@ -66,54 +89,23 @@
 
           <Separator Margin="0,8" />
 
-          <TextBlock Text="通信" FontWeight="SemiBold" />
-          <TextBlock Text="地址端口" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
-          <TextBlock Text="{Binding ConnectionText}" FontSize="12" />
-          <TextBlock Text="在“文件 → 首选项…”中修改" Foreground="{DynamicResource MutedForeground}"
-                     FontSize="11" TextWrapping="Wrap" />
-          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4">
-            <Button Content="连接" Command="{Binding ConnectCommand}" />
-            <Button Content="断开" Command="{Binding DisconnectCommand}" />
-            <Button Content="首选项…" Command="{Binding OpenPreferencesCommand}" />
+          <StackPanel Orientation="Horizontal" Spacing="7">
+            <Path Classes="glyph" Data="{StaticResource ConnectIcon}" />
+            <TextBlock Text="通信" Classes="caption" />
           </StackPanel>
+          <TextBlock Text="{Binding ConnectionText}" FontSize="12" />
+          <WrapPanel Margin="0,4">
+            <Button Content="连接" Command="{Binding ConnectCommand}" Margin="0,0,6,6" />
+            <Button Content="断开" Command="{Binding DisconnectCommand}" Margin="0,0,6,6" />
+            <Button Content="首选项…" Command="{Binding OpenPreferencesCommand}" Margin="0,0,0,6" />
+          </WrapPanel>
         </StackPanel>
       </ScrollViewer>
     </DataTemplate>
 
     <!-- 选中物件 -->
     <DataTemplate DataType="vm:SelectionContentViewModel">
-      <Grid RowDefinitions="Auto,*">
-        <TextBlock Text="{Binding Summary}" Margin="10,8" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
-        <Grid Grid.Row="1" RowDefinitions="30,*">
-          <Grid ColumnDefinitions="60,70,80,80,50,80,80,80" Background="{DynamicResource PanelHeaderBackground}">
-            <TextBlock Text="ID" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
-            <TextBlock Grid.Column="1" Text="类型" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
-            <TextBlock Grid.Column="2" Text="时间" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
-            <TextBlock Grid.Column="3" Text="结束" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
-            <TextBlock Grid.Column="4" Text="轨道" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
-            <TextBlock Grid.Column="5" Text="X 起点" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
-            <TextBlock Grid.Column="6" Text="X 终点" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
-            <TextBlock Grid.Column="7" Text="可变换" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource TableHeaderForeground}" />
-          </Grid>
-
-          <ListBox Grid.Row="1" ItemsSource="{Binding Rows}" Background="Transparent">
-            <ListBox.ItemTemplate>
-              <DataTemplate x:DataType="vm:NoteRowViewModel">
-                <Grid ColumnDefinitions="60,70,80,80,50,80,80,80" Height="24">
-                  <TextBlock Text="{Binding ObjectId}" Margin="8,0" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="1" Text="{Binding Kind}" Margin="8,0" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="2" Text="{Binding Timing}" Margin="8,0" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="3" Text="{Binding EndTiming}" Margin="8,0" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="4" Text="{Binding Track}" Margin="8,0" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="5" Text="{Binding XStart}" Margin="8,0" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="6" Text="{Binding XEnd}" Margin="8,0" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="7" Text="{Binding Transformable}" Margin="8,0" VerticalAlignment="Center" />
-                </Grid>
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
-        </Grid>
-      </Grid>
+      <views:SelectionView />
     </DataTemplate>
 
     <DataTemplate DataType="vm:OverviewViewModel">
@@ -136,7 +128,7 @@
 
     <!-- 日志：只读但可选中复制 -->
     <DataTemplate DataType="vm:LogContentViewModel">
-      <TextBox Text="{Binding Text, Mode=OneWay}"
+      <TextBox Classes="log" Text="{Binding Text, Mode=OneWay}"
                IsReadOnly="True" AcceptsReturn="True"
                TextWrapping="NoWrap"
                Background="Transparent" BorderThickness="0"
@@ -150,12 +142,13 @@
 
   <Application.Styles>
     <FluentTheme />
+    <StyleInclude Source="/Styles/Controls.axaml" />
 
     <Style Selector="FlyoutPresenter">
       <Setter Property="Padding" Value="0" />
-      <Setter Property="Background" Value="{DynamicResource MenuBackground}" />
+      <Setter Property="Background" Value="{DynamicResource PopupBackground}" />
       <Setter Property="BorderBrush" Value="{DynamicResource PanelBorderBrush}" />
-      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="CornerRadius" Value="8" />
     </Style>
 
     <Style Selector="MenuFlyoutPresenter">
@@ -165,6 +158,7 @@
     </Style>
 
     <Style Selector="MenuItem">
+      <Setter Property="FontSize" Value="13" />
       <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
       <Setter Property="Padding" Value="10,5" />
     </Style>
@@ -174,10 +168,17 @@
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
       <Setter Property="Padding" Value="10,4" />
-      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="CornerRadius" Value="5" />
     </Style>
     <Style Selector="Button.menu:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource HoverBackground}" />
+    </Style>
+    <Style Selector="Button.tool:disabled /template/ ContentPresenter, Button.menu:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource MutedForeground}" />
+    </Style>
+    <Style Selector="Button.tool:disabled Path, Button.menu:disabled Path">
+      <Setter Property="Opacity" Value="0.55" />
     </Style>
 
     <Style Selector="Menu">
@@ -186,37 +187,29 @@
     <Style Selector="Menu > MenuItem">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="Padding" Value="10,4" />
-      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="CornerRadius" Value="5" />
     </Style>
     <Style Selector="Menu > MenuItem:selected /template/ Border#PART_LayoutRoot">
       <Setter Property="Background" Value="{DynamicResource HoverBackground}" />
     </Style>
 
-    <Style Selector="Button.panelButton">
+    <Style Selector="Button.panelButton, ToggleButton.panelButton">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
       <Setter Property="Padding" Value="5,0" />
-      <Setter Property="MinWidth" Value="22" />
-      <Setter Property="Height" Value="22" />
+      <Setter Property="MinWidth" Value="28" />
+      <Setter Property="Height" Value="26" />
       <Setter Property="FontSize" Value="12" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
 
-    <Style Selector="ToggleButton.panelButton">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
-      <Setter Property="Padding" Value="5,0" />
-      <Setter Property="MinWidth" Value="22" />
-      <Setter Property="Height" Value="22" />
-      <Setter Property="FontSize" Value="12" />
-      <Setter Property="HorizontalContentAlignment" Value="Center" />
-      <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Style Selector="ToggleButton.panelButton:checked">
+      <Setter Property="Foreground" Value="{DynamicResource ToolActiveForeground}" />
     </Style>
     <Style Selector="ToggleButton.panelButton:checked /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource HoverBackground}" />
+      <Setter Property="Background" Value="{DynamicResource ToolActiveBackground}" />
     </Style>
 
     <Style Selector="ListBoxItem">

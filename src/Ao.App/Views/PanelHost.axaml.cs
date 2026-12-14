@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 
 namespace Ao.App.Views;
@@ -18,6 +19,20 @@ public partial class PanelHost : UserControl
     public PanelHost()
     {
         InitializeComponent();
+        DataContextChanged += (_, _) =>
+        {
+            var panel = DataContext as PanelViewModel;
+            string? key = panel?.Id switch
+            {
+                "project" => "ProjectIcon",
+                "selection" => "SelectionIcon",
+                "edit" => "SlidersIcon",
+                "log" => "LogIcon",
+                "overview" => "OverviewIcon",
+                _ => null
+            };
+            HeaderIcon.Data = key == null ? null : this.FindResource(key) as Geometry;
+        };
         HeaderBar.PointerPressed += OnHeaderPointerPressed;
         HeaderBar.PointerMoved += OnHeaderPointerMoved;
         HeaderBar.PointerReleased += OnHeaderPointerReleased;

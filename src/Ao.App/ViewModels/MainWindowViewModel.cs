@@ -99,7 +99,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             ApplyDockEditAsync,
             AddReferenceAsync,
             SelectReferenceAsync);
-        Edit = new EditContentViewModel(TransformEditor, SplitEditor, DockEditor);
+        Edit = new EditContentViewModel(TransformEditor, SplitEditor, DockEditor, ConnectCommand);
         Overview = new OverviewViewModel(_session);
         Overview.ConfigureNavigation(_preferences.Shortcuts.Navigation);
 
@@ -347,8 +347,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
     public string StatusText
     {
         get => _statusText;
-        private set => Set(ref _statusText, value);
+        private set { if (Set(ref _statusText, value)) OnPropertyChanged(nameof(ConnectLabel)); }
     }
+
+    /// <summary>工具栏连接按钮。</summary>
+    public string ConnectLabel => StatusText == "连接中…" ? StatusText : "连接 A+";
 
     /// <summary>当前是否已连接。</summary>
     public bool IsConnected
@@ -1430,6 +1433,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         }
     }
 
+    private void ReportEdit(string message, bool failed = false)
+    {
+        Edit.Report(message, failed);
+        Log.Append(message);
+    }
+
     private async Task ApplyTransformEditAsync(TransformEditorViewModel editor)
     {
         Busy = true;
@@ -1441,16 +1450,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             if (outcome.Success)
             {
                 string verb = editor.SelectedKind == TransformEditKind.Translate ? "平移" : "缩放";
-                Log.Append($"{verb}：修改 {outcome.Applied} 条 arc。");
+                ReportEdit($"{verb}：修改 {outcome.Applied} 条 arc。");
             }
             else
             {
-                Log.Append($"变换失败：{outcome.Error}");
+                ReportEdit($"变换失败：{outcome.Error}", failed: true);
             }
         }
         catch (Exception ex)
         {
-            Log.Append($"变换失败：{ex.Message}");
+            ReportEdit($"变换失败：{ex.Message}", failed: true);
         }
         finally
         {
@@ -1467,16 +1476,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
                 editor.SelectedKind, editor.CollectParameters(), _stopping));
             if (outcome.Success)
             {
-                Log.Append($"切分：处理 {outcome.Applied} 条原始 arc，生成 {outcome.Created} 条新 arc。");
+                ReportEdit($"切分：处理 {outcome.Applied} 条原始 arc，生成 {outcome.Created} 条新 arc。");
             }
             else
             {
-                Log.Append($"切分失败：{outcome.Error}");
+                ReportEdit($"切分失败：{outcome.Error}", failed: true);
             }
         }
         catch (Exception ex)
         {
-            Log.Append($"切分失败：{ex.Message}");
+            ReportEdit($"切分失败：{ex.Message}", failed: true);
         }
         finally
         {
@@ -1494,16 +1503,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
                 _editService.ApplyDockAsync(request, _stopping));
             if (outcome.Success)
             {
-                Log.Append($"停靠：修改 {outcome.Applied} 条 arc。");
+                ReportEdit($"停靠：修改 {outcome.Applied} 条 arc。");
             }
             else
             {
-                Log.Append($"停靠失败：{outcome.Error}");
+                ReportEdit($"停靠失败：{outcome.Error}", failed: true);
             }
         }
         catch (Exception ex)
         {
-            Log.Append($"停靠失败：{ex.Message}");
+            ReportEdit($"停靠失败：{ex.Message}", failed: true);
         }
         finally
         {
@@ -1519,11 +1528,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             DockReferenceGroup group = await _editService.CreateReferenceGroupAsync(
                 DockEditor.NextReferenceName, _stopping);
             DockEditor.AddReference(new DockReferenceGroupViewModel(group));
-            Log.Append($"已添加基准组“{group.Name}”：{group.Arcs.Count} 条 arc。");
+            ReportEdit($"已添加基准组“{group.Name}”：{group.Arcs.Count} 条 arc。");
         }
         catch (Exception ex)
         {
-            Log.Append($"添加基准失败：{ex.Message}");
+            ReportEdit($"添加基准失败：{ex.Message}", failed: true);
         }
         finally
         {
@@ -1538,11 +1547,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             IReadOnlyList<long> selected = await _editService.SelectReferenceAsync(
                 reference.Group, _stopping);
             await _session.RefreshSelectionAsync(_stopping);
-            Log.Append($"已在 A+ 中选中基准组“{reference.Name}”（{selected.Count} 个物件）。");
+            ReportEdit($"已在 A+ 中选中基准组“{reference.Name}”（{selected.Count} 个物件）。");
         }
         catch (Exception ex)
         {
-            Log.Append($"选择基准失败：{ex.Message}");
+            ReportEdit($"选择基准失败：{ex.Message}", failed: true);
         }
     }
 
@@ -1674,13 +1683,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             _ => "未连接"
         };
 
-        Project.Folder = _session.Project.Folder ?? "(未打开工程)";
-        Project.Difficulty = _session.Project.DifficultyDisplay;
-        Project.AffPath = _session.Project.AffPath ?? "(无)";
-        RecordRecentChart();
+        var project = IsConnected ? _session.Project : null;
+        Project.Folder = project?.Folder ?? "(未打开工程)";
+        Project.Difficulty = project?.DifficultyDisplay ?? "-";
+        Project.AffPath = project?.AffPath ?? "(无)";
+        if (IsConnected) RecordRecentChart();
 
-        Selection.SetRows(_session.Selection);
-        Edit.SetConnected(_session.IsConnected);
+        if (Selection.SetRows(IsConnected ? _session.Selection : Array.Empty<AffObjectDto>()))
+            Edit.Report("", false);
         RefreshCommands();
     }
 
@@ -1697,8 +1707,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         CutCommand.RaiseCanExecuteChanged();
         CopyCommand.RaiseCanExecuteChanged();
         PasteCommand.RaiseCanExecuteChanged();
-        Edit.SetConnected(_session.IsConnected);
-        Edit.RefreshAvailability();
+        Edit.SetContext(_session.IsConnected, Busy, Selection.ArcCount);
     }
 
     private string DescribeSelection()

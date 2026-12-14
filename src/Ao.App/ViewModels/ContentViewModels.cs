@@ -38,15 +38,19 @@ public sealed class ProjectContentViewModel : ObservableObject
     public string Folder
     {
         get => _folder;
-        set => Set(ref _folder, value);
+        set { if (Set(ref _folder, value)) OnPropertyChanged(nameof(DisplayName)); }
     }
 
     /// <summary>当前难度。</summary>
     public string Difficulty
     {
         get => _difficulty;
-        set => Set(ref _difficulty, value);
+        set { if (Set(ref _difficulty, value)) OnPropertyChanged(nameof(DisplayName)); }
     }
+
+    /// <summary>工具栏中只显示最后一级工程名和难度。</summary>
+    public string DisplayName => Folder == "(未打开工程)" ? "工程" :
+        $"{Path.GetFileName(Path.TrimEndingDirectorySeparator(Folder))}  ·  {Difficulty}";
 
     /// <summary>当前 aff 路径。</summary>
     public string AffPath
@@ -101,6 +105,9 @@ public sealed class SelectionContentViewModel : ObservableObject
     /// <summary>列表行。</summary>
     public ObservableCollection<NoteRowViewModel> Rows { get; } = new();
 
+    /// <summary>当前可用于批量编辑的 Arc 数量。</summary>
+    public int ArcCount { get; private set; }
+
     /// <summary>统计摘要。</summary>
     public string Summary
     {
@@ -113,13 +120,24 @@ public sealed class SelectionContentViewModel : ObservableObject
 
     /// <summary>用新的选择集替换列表。</summary>
     /// <param name="notes">选择集。</param>
-    public void SetRows(IReadOnlyList<AffObjectDto> notes)
+    /// <returns>选择的物件是否发生变化。</returns>
+    public bool SetRows(IReadOnlyList<AffObjectDto> notes)
     {
-        Rows.Clear();
-        foreach (AffObjectDto note in notes) Rows.Add(new NoteRowViewModel(note));
-
-        int arcCount = notes.Count(n => n.Kind == "arc");
-        Summary = $"{notes.Count} 个物件（{arcCount} 个 Arc）";
+        // 定时轮询中未变化的行保持原对象，避免打断列表选择和滚动。
+        bool changed = Rows.Count != notes.Count;
+        while (Rows.Count > notes.Count) Rows.RemoveAt(Rows.Count - 1);
+        for (int i = 0; i < notes.Count; i++)
+        {
+            if (i == Rows.Count) Rows.Add(new NoteRowViewModel(notes[i]));
+            else if (!Rows[i].Matches(notes[i]))
+            {
+                changed |= Rows[i].Id != notes[i].Id;
+                Rows[i] = new NoteRowViewModel(notes[i]);
+            }
+        }
+        ArcCount = notes.Count(n => n.Kind == "arc" && n.Timing.HasValue && n.EndTiming.HasValue);
+        Summary = $"已选 {notes.Count}  ·  {ArcCount} 个 Arc";
+        return changed;
     }
 }
 
@@ -145,6 +163,9 @@ public sealed class LogContentViewModel : ObservableObject
         private set => Set(ref _text, value);
     }
 
+    /// <summary>折叠日志栏中的最后一条记录。</summary>
+    public string Latest => _lines.LastOrDefault() ?? "";
+
     /// <summary>保留的最大行数；调小时立即截断。</summary>
     public int MaxLines
     {
@@ -168,6 +189,7 @@ public sealed class LogContentViewModel : ObservableObject
     public void Append(string message)
     {
         _lines.Add($"[{DateTime.Now:HH:mm:ss}] {message}");
+        OnPropertyChanged(nameof(Latest));
         Trim();
         Text = string.Join(Environment.NewLine, _lines);
     }
@@ -176,6 +198,7 @@ public sealed class LogContentViewModel : ObservableObject
     public void Clear()
     {
         _lines.Clear();
+        OnPropertyChanged(nameof(Latest));
         Text = "";
     }
 

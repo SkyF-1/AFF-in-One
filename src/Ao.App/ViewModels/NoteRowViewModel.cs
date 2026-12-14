@@ -5,10 +5,12 @@ namespace Ao.App.ViewModels;
 /// <summary>选择列表中的一行。只做显示格式化，不包含业务逻辑。</summary>
 public sealed class NoteRowViewModel
 {
+    private readonly AffObjectDto _note;
     /// <summary>由 A+ 返回的物件构造一行。</summary>
     /// <param name="note">物件。</param>
     public NoteRowViewModel(AffObjectDto note)
     {
+        _note = note;
         IsArc = note.Kind == "arc";
 
         ObjectId = note.Id.ToString();
@@ -27,6 +29,17 @@ public sealed class NoteRowViewModel
         XEnd = IsArc ? note.GetDouble("XEnd").ToString("0.####") : "-";
         Transformable = IsArc ? "可变换" : "—";
     }
+
+    internal long Id => _note.Id;
+
+    internal bool Matches(AffObjectDto note) => Id == note.Id && _note.Kind == note.Kind &&
+        _note.Timing == note.Timing && _note.EndTiming == note.EndTiming &&
+        _note.GetInt("Track") == note.GetInt("Track") &&
+        _note.GetDouble("XStart") == note.GetDouble("XStart") && _note.GetDouble("XEnd") == note.GetDouble("XEnd");
+
+    /// <summary>窄面板中也能查看完整行信息。</summary>
+    public string Detail => $"#{ObjectId}   {Kind}   {Timing} – {EndTiming} ms\n" +
+        (IsArc ? $"X  {XStart} → {XEnd}    {Transformable}" : $"轨道  {Track}");
 
     /// <summary>物件在 A+ 会话中的稳定 ID。</summary>
     public string ObjectId { get; }

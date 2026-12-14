@@ -81,4 +81,33 @@ public sealed partial class MainWindowViewModel
     {
         foreach (var panel in Panels.Where(p => p.IsFloating).ToArray()) ToggleFloat(panel);
     }
+
+    internal string? SaveLayout(string name, double left, double right, double bottom, double farRight)
+        => UpdateLayout(name, new WorkspaceLayout
+        {
+            LeftWidth = left, RightWidth = right, BottomHeight = bottom, OverviewWidth = farRight,
+            Panels = CapturePanels()
+        });
+
+    internal string? DeleteLayout(string name) => UpdateLayout(name, null);
+
+    private string? UpdateLayout(string name, WorkspaceLayout? layout)
+    {
+        name = name.Trim();
+        if (name.Length is 0 or > 40) return "请输入 1 到 40 个字符的名称。";
+        if (Presets.Contains(name)) return "该名称已用于内置布局。";
+        var layouts = _workspace.Layouts;
+        layouts.TryGetValue(name, out var previous);
+        if (layout != null) layouts[name] = layout;
+        else if (!layouts.Remove(name)) return "未找到该布局。";
+        string? error = WorkspaceStore.Save(SettingsPaths.WorkspaceFile, _workspace);
+        if (error != null)
+        {
+            if (previous == null) layouts.Remove(name);
+            else layouts[name] = previous;
+            return $"保存工作区失败：{error}";
+        }
+        Log.Append(layout == null ? $"已删除布局“{name}”。" : $"已保存布局“{name}”。");
+        return null;
+    }
 }

@@ -1,0 +1,27 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:Ao.App.Views"
+        x:Class="Ao.App.Views.LayoutsWindow" Title="保存与管理布局"
+        Width="410" Height="374" CanResize="False"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource PanelBackground}">
+  <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" Background="{DynamicResource PanelBackground}">
+    <TextBox x:Name="LayoutName" Margin="16,16,16,10" Grid.Row="1" Watermark="布局名称" MaxLength="40" />
+    <Grid Grid.Row="2" Margin="16,0,16,16">
+      <ListBox x:Name="SavedLayouts" Classes="padded" />
+      <TextBlock x:Name="Empty" Text="暂无自定义布局" Foreground="{DynamicResource SubtleForeground}"
+                 HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
+    </Grid>
+    <TextBlock x:Name="Error" Grid.Row="3" Margin="16,0,16,10" TextWrapping="Wrap" MaxLines="2"
+               IsVisible="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource ErrorForeground}" />
+    <Border Grid.Row="4" Classes="footer">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+        <Button x:Name="DeleteButton" Click="DeleteLayout" Content="删除" />
+        <Button Grid.Column="2" Click="Cancel" Content="取消" IsCancel="True" />
+        <Button x:Name="SaveButton" Grid.Column="3" Click="SaveLayout" Content="保存当前布局"
+                IsDefault="True" Classes="accent" />
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

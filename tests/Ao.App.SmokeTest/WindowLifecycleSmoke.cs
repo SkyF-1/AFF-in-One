@@ -33,7 +33,24 @@ internal static class WindowLifecycleSmoke
         main.Show();
         Dispatcher.UIThread.RunJobs();
         main.UpdateLayout();
-        model.TogglePanelCommand.Execute(model.Panels.Single(p => p.Id == "log"));
+        var editor = main.GetVisualDescendants().OfType<EditPanelView>().Single();
+        check("离线时禁用编辑，只显示连接入口", !editor.FindControl<Button>("ApplyEditButton")!.IsVisible &&
+            !editor.GetVisualDescendants().OfType<TabControl>().Single().IsEnabled &&
+            editor.GetVisualDescendants().OfType<Button>().Any(b => b.Command == model.ConnectCommand && b.IsVisible));
+        Preview(main, "workspace-offline");
+        var selection = main.GetVisualDescendants().OfType<SelectionView>().Single();
+        var columns = selection.FindControl<Panel>("ColumnHeaders")!.Children;
+        check("宽表格显示全部列", columns.Count == 8 && columns.All(c => c.IsVisible));
+        void Toggle(string name) => main.FindControl<Button>(name)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Toggle("ProjectButton");
+        Toggle("LogButton");
+        Dispatcher.UIThread.RunJobs();
+        main.UpdateLayout();
+        check("工具栏展开工程和日志，表格按可用宽度收起次要列", model.HasLeftPanel && model.HasBottomPanel &&
+            columns[0].IsVisible && columns[1].IsVisible && !columns[7].IsVisible &&
+            columns.Last(c => c.IsVisible).Bounds.Right >= selection.Bounds.Width - 6);
+        Toggle("ProjectButton");
+        check("再次点击收起工程", !model.HasLeftPanel);
         var edit = model.RightPanel!;
         var log = model.BottomPanel!;
         var overview = model.FarRightPanel!;
@@ -85,6 +102,9 @@ internal static class WindowLifecycleSmoke
         model.TogglePanelCommand.Execute(log);
         log.ToggleFloatCommand.Execute(null);
         Floating(overview).SnapRight(screen);
+        WorkspaceSmoke.Run(main, desktop, check);
+        check("从自定义布局恢复多个浮窗且尺寸和置顶正确", Restored(Floating(edit)) &&
+            Floating(overview).IsRightSnapped && Floating(overview).Topmost && Floating(log).IsVisible);
 
         main.DataContext = null;
         model.SaveWorkspace(300, 320, 220, main.Width, main.Height, main.Position.X, main.Position.Y, false);
@@ -115,8 +135,28 @@ internal static class WindowLifecycleSmoke
         model.Preferences.Connection.Port = bridge.Port;
         model.ConnectCommand.Execute(null);
         PumpUntil(() => model.IsConnected && !model.Busy && model.Overview.Scene != null);
+        model.ApplyLayout(MainWindowViewModel.StandardLayout);
+        Dispatcher.UIThread.RunJobs();
+        main.UpdateLayout();
+        var table = main.GetVisualDescendants().OfType<SelectionView>().Single();
+        check("连接后实际表格渲染混合选择", table.GetVisualDescendants().OfType<ListBoxItem>().Count() == 2 &&
+            table.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Arc" && t.IsEffectivelyVisible) &&
+            model.Project.DisplayName.Contains("Aurora") && model.Project.DisplayName.Contains("Future"));
+        Preview(main, "workspace-connected");
+        model.PreviewTheme(ThemePreference.Dark);
+        model.PreviewTheme(ThemePreference.Light);
+        model.Edit.SelectedCategory = model.Edit.Categories[2];
+        Dispatcher.UIThread.RunJobs();
+        main.UpdateLayout();
+        Preview(main, "workspace-light");
+        model.PreviewTheme(model.Preferences.Appearance.Theme);
+        model.ApplyLayout("多窗");
+        Dispatcher.UIThread.RunJobs();
         model.TransformEditor.ApplyCommand.Execute(null);
         PumpUntil(() => bridge.EditReceived.Task.IsCompleted);
+        check("编辑提交期间禁用重复操作", !model.Edit.CanEdit && model.Edit.ApplyLabel == "处理中…" &&
+            !model.TransformEditor.ApplyCommand.CanExecute(null) && !model.UndoCommand.CanExecute(null) &&
+            !model.RefreshCommand.CanExecute(null));
         model.OpenStatisticsCommand.Execute(null);
         if (menuExit) model.ExitCommand.Execute(null);
         else main.Close();
@@ -128,6 +168,7 @@ internal static class WindowLifecycleSmoke
         check("主窗口退出无残留浮窗或统计窗口", desktop.Windows.Count == 0);
 
         var workspace = WorkspaceStore.Load(SettingsPaths.WorkspaceFile, out var warning);
+        check("退出自动保存保留自定义布局", workspace.Layouts.ContainsKey("多窗"));
         var saved = workspace.Panels.Single(p => p.Id == edit.Id);
         var navigation = workspace.Panels.Single(p => p.Id == overview.Id);
         check("退出保存浮动状态、位置、尺寸和总览贴边", warning == null &&
