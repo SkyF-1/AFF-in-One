@@ -2,66 +2,43 @@ using System.Collections.ObjectModel;
 using Ao.App.Shortcuts;
 using Ao.Core.Editing;
 using Ao.Core.Preferences;
+using Ao.Core.Navigation;
 using Avalonia.Input;
 
 namespace Ao.App.ViewModels;
 
-/// <summary>快捷键设置中的一行。</summary>
-public sealed class ShortcutRowViewModel : ObservableObject
+/// <summary>键盘和导航快捷键使用同一套显示、录入和清除操作。</summary>
+public abstract class BindingRowViewModel : ObservableObject
 {
-    private readonly Action<ShortcutRowViewModel> _beginCapture;
-    private readonly Action<ShortcutRowViewModel> _clear;
     private string _gesture;
     private bool _isCapturing;
 
-    /// <summary>创建一行。</summary>
-    /// <param name="definition">动作定义。</param>
-    /// <param name="gesture">当前快捷键文本。</param>
-    /// <param name="beginCapture">请求开始捕获。</param>
-    /// <param name="clear">请求清除。</param>
-    public ShortcutRowViewModel(
-        EditShortcutDefinition definition,
-        string gesture,
-        Action<ShortcutRowViewModel> beginCapture,
-        Action<ShortcutRowViewModel> clear)
+    internal BindingRowViewModel(string gesture, Action<BindingRowViewModel> change, Action<BindingRowViewModel> clear)
     {
-        Definition = definition;
-        _gesture = gesture ?? "";
-        _beginCapture = beginCapture;
-        _clear = clear;
-        ChangeCommand = new RelayCommand(() => _beginCapture(this));
-        ClearCommand = new RelayCommand(() => _clear(this));
+        _gesture = gesture;
+        ChangeCommand = new RelayCommand(() => change(this));
+        ClearCommand = new RelayCommand(() => clear(this));
     }
 
-    /// <summary>动作定义。</summary>
-    public EditShortcutDefinition Definition { get; }
+    /// <summary>操作名称。</summary>
+    public abstract string DisplayName { get; }
 
-    /// <summary>动作标识。</summary>
-    public string ActionId => Definition.Id;
-
-    /// <summary>动作名称。</summary>
-    public string DisplayName => Definition.DisplayName;
-
-    /// <summary>当前快捷键文本；空字符串表示禁用。</summary>
+    /// <summary>保存到首选项的值。空值表示禁用。</summary>
     public string Gesture => _gesture;
 
-    /// <summary>界面显示的快捷键。</summary>
-    public string GestureText => IsCapturing
-        ? "请按新的快捷键…"
-        : string.IsNullOrEmpty(_gesture) ? "未设置" : _gesture;
+    internal virtual string Prompt => "请按新的快捷键…";
+    internal virtual string FormattedGesture => Gesture;
 
-    /// <summary>是否正在等待按键。</summary>
-    public bool IsCapturing
-    {
-        get => _isCapturing;
-        private set
-        {
-            if (!Set(ref _isCapturing, value)) return;
-            OnPropertyChanged(nameof(GestureText));
-        }
-    }
+    /// <summary>当前绑定或录入提示。</summary>
+    public string GestureText => IsCapturing ? Prompt : Gesture.Length == 0 ? "未设置" : FormattedGesture;
 
-    /// <summary>更改快捷键。</summary>
+    /// <summary>是否正在等待输入。</summary>
+    public bool IsCapturing => _isCapturing;
+
+    /// <summary>再次点击取消录入。</summary>
+    public string ChangeLabel => IsCapturing ? "取消" : "更改";
+
+    /// <summary>开始或取消更改。</summary>
     public RelayCommand ChangeCommand { get; }
 
     /// <summary>清除快捷键。</summary>
@@ -69,19 +46,39 @@ public sealed class ShortcutRowViewModel : ObservableObject
 
     internal void SetGesture(string gesture)
     {
-        _gesture = gesture ?? "";
-        OnPropertyChanged(nameof(Gesture));
-        OnPropertyChanged(nameof(GestureText));
+        if (Set(ref _gesture, gesture, nameof(Gesture))) OnPropertyChanged(nameof(GestureText));
     }
 
-    internal void SetCapturing(bool value) => IsCapturing = value;
+    internal void SetCapturing(bool value)
+    {
+        if (!Set(ref _isCapturing, value, nameof(IsCapturing))) return;
+        OnPropertyChanged(nameof(GestureText));
+        OnPropertyChanged(nameof(ChangeLabel));
+    }
 }
 
-/// <summary>快捷键设置对话框：编辑 5 个编辑操作快捷键。</summary>
+/// <summary>编辑与选择的键盘快捷键。</summary>
+public sealed class ShortcutRowViewModel : BindingRowViewModel
+{
+    internal ShortcutRowViewModel(EditShortcutDefinition definition, string gesture,
+        Action<BindingRowViewModel> change, Action<BindingRowViewModel> clear)
+        : base(gesture, change, clear) => Definition = definition;
+
+    /// <summary>动作定义。</summary>
+    public EditShortcutDefinition Definition { get; }
+
+    /// <summary>动作标识。</summary>
+    public string ActionId => Definition.Id;
+
+    /// <inheritdoc />
+    public override string DisplayName => Definition.DisplayName;
+}
+
+/// <summary>快捷键设置对话框。只有按下确定才将草稿提交给应用。</summary>
 public sealed class ShortcutSettingsViewModel : ObservableObject
 {
     private readonly Func<ShortcutPreferences, string?> _commit;
-    private ShortcutRowViewModel? _recording;
+    private BindingRowViewModel? _recording;
     private string _errorMessage = "";
     private bool _canSave = true;
 
@@ -102,9 +99,18 @@ public sealed class ShortcutSettingsViewModel : ObservableObject
             Rows.Add(new ShortcutRowViewModel(definition, gesture, BeginCapture, Clear));
         }
 
+        var navigation = NavigationShortcutCatalog.Normalize(current.Navigation);
+        foreach (var definition in NavigationShortcutCatalog.All)
+            NavigationRows.Add(new NavigationShortcutRowViewModel(definition, navigation[definition.Id], BeginCapture, Clear));
+
         ResetDefaultsCommand = new RelayCommand(ResetDefaults);
         OkCommand = new RelayCommand(Ok, () => CanSave);
-        CancelCommand = new RelayCommand(() => CloseRequested?.Invoke(this, EventArgs.Empty));
+        CancelCommand = new RelayCommand(() =>
+        {
+            CancelCapture();
+            CloseRequested?.Invoke(this, EventArgs.Empty);
+        });
+        ValidateNavigation();
     }
 
     /// <summary>请求关闭对话框。</summary>
@@ -112,6 +118,8 @@ public sealed class ShortcutSettingsViewModel : ObservableObject
 
     /// <summary>所有快捷键行。</summary>
     public ObservableCollection<ShortcutRowViewModel> Rows { get; }
+    /// <summary>导航鼠标与滚轮绑定。</summary>
+    public ObservableCollection<NavigationShortcutRowViewModel> NavigationRows { get; } = new();
 
     /// <summary>是否正在捕获按键。</summary>
     public bool IsCapturing => _recording != null;
@@ -165,9 +173,7 @@ public sealed class ShortcutSettingsViewModel : ObservableObject
 
         if (key is Key.Back or Key.Delete && modifiers == KeyModifiers.None)
         {
-            _recording.SetGesture("");
-            CancelCapture();
-            ErrorMessage = "";
+            Clear(_recording);
             return true;
         }
 
@@ -178,14 +184,19 @@ public sealed class ShortcutSettingsViewModel : ObservableObject
             return true;
         }
 
-        string? text = ShortcutGestureHelper.Format(key, modifiers);
-        if (text == null)
+        if (_recording is NavigationShortcutRowViewModel mouse)
         {
-            ErrorMessage = "请使用 Ctrl/Alt/Shift 加字母、数字、方向键或 F1–F12。";
+            ErrorMessage = mouse.Prompt;
             return true;
         }
 
-        if (!ShortcutGestureHelper.TryParse(text, out KeyGesture? gesture) || gesture == null) return true;
+        string? text = ShortcutGestureHelper.Format(key, modifiers);
+        if (!ShortcutGestureHelper.TryParse(text, out var gesture) || gesture == null || text == null)
+        {
+            ErrorMessage = "请使用字母单键，或 Ctrl/Alt/Shift 加字母、数字、方向键或 F1–F12。";
+            return true;
+        }
+
         if (IsReserved(gesture))
         {
             ErrorMessage = "该快捷键已被系统菜单占用。";
@@ -207,32 +218,64 @@ public sealed class ShortcutSettingsViewModel : ObservableObject
 
         _recording.SetGesture(text);
         CancelCapture();
-        ErrorMessage = "";
         return true;
     }
 
-    private void BeginCapture(ShortcutRowViewModel row)
+    internal bool HandleNavigation(NavigationShortcutRowViewModel row, NavigationInput input, KeyModifiers modifiers)
     {
+        if (_recording != row) return false;
+        if (input == NavigationInput.None || (input == NavigationInput.Wheel) != row.UsesWheel)
+        {
+            ErrorMessage = row.UsesWheel ? "请在高亮区域滚动滚轮。" : "请在高亮区域按下鼠标左键、中键或右键。";
+            return true;
+        }
+        if (!ShortcutGestureHelper.TryNavigationModifiers(modifiers, out var keys))
+        {
+            ErrorMessage = "可使用 Ctrl、Shift 和 Alt 作为修饰键。";
+            return true;
+        }
+
+        var candidate = new NavigationGesture(input, keys).ToString();
+        var proposed = NavigationBindings();
+        proposed[row.Definition.Id] = candidate;
+        if (NavigationShortcutCatalog.FindConflict(proposed) is { } conflict)
+        {
+            // 冲突时继续等待输入，Esc 可无损退出。
+            ErrorMessage = conflict;
+            return true;
+        }
+        row.SetGesture(candidate);
         CancelCapture();
+        return true;
+    }
+
+    private void BeginCapture(BindingRowViewModel row)
+    {
+        bool cancel = _recording == row;
+        CancelCapture();
+        if (cancel) return;
         _recording = row;
         row.SetCapturing(true);
+        CanSave = false;
         OnPropertyChanged(nameof(IsCapturing));
         ErrorMessage = "";
     }
 
-    private void Clear(ShortcutRowViewModel row)
+    private void Clear(BindingRowViewModel row)
     {
         row.SetGesture("");
-        if (_recording == row) CancelCapture();
-        ErrorMessage = "";
+        CancelCapture();
     }
 
-    private void CancelCapture()
+    internal void CancelCapture()
     {
-        if (_recording == null) return;
-        _recording.SetCapturing(false);
-        _recording = null;
-        OnPropertyChanged(nameof(IsCapturing));
+        if (_recording != null)
+        {
+            _recording.SetCapturing(false);
+            _recording = null;
+            OnPropertyChanged(nameof(IsCapturing));
+        }
+        ValidateNavigation();
     }
 
     private void ResetDefaults()
@@ -242,19 +285,20 @@ public sealed class ShortcutSettingsViewModel : ObservableObject
         {
             row.SetGesture(EditShortcutCatalog.DefaultGesture(row.ActionId));
         }
-
-        ErrorMessage = "";
+        foreach (var row in NavigationRows) row.SetGesture(row.Definition.DefaultGesture);
+        ValidateNavigation();
     }
 
     private void Ok()
     {
-        CancelCapture();
+        if (IsCapturing || !ValidateNavigation()) return;
 
         var shortcuts = new ShortcutPreferences();
         foreach (ShortcutRowViewModel row in Rows)
         {
             shortcuts.Edit[row.ActionId] = row.Gesture;
         }
+        shortcuts.Navigation = NavigationBindings();
 
         string? error = _commit(shortcuts);
         if (error != null)
@@ -264,6 +308,17 @@ public sealed class ShortcutSettingsViewModel : ObservableObject
         }
 
         CloseRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private Dictionary<string, string> NavigationBindings()
+        => NavigationRows.ToDictionary(row => row.Definition.Id, row => row.Gesture, StringComparer.Ordinal);
+
+    private bool ValidateNavigation()
+    {
+        string? conflict = NavigationShortcutCatalog.FindConflict(NavigationBindings());
+        ErrorMessage = conflict ?? "";
+        CanSave = conflict == null;
+        return CanSave;
     }
 
     private static bool IsReserved(KeyGesture gesture)

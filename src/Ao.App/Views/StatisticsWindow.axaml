@@ -1,9 +1,12 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Ao.App.ViewModels"
+        xmlns:views="using:Ao.App.Views"
         x:Class="Ao.App.Views.StatisticsWindow"
         x:DataType="vm:StatisticsViewModel"
         Title="统计信息"
+        ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="PreferSystemChrome"
+        ExtendClientAreaTitleBarHeightHint="34"
         Width="780" Height="780"
         MinWidth="640" MinHeight="480"
         CanResize="True"
@@ -42,29 +45,34 @@
       <Setter Property="Background" Value="{DynamicResource PanelBackground}" />
       <Setter Property="BorderBrush" Value="{DynamicResource PanelBorderBrush}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="CornerRadius" Value="9" />
       <Setter Property="Padding" Value="12" />
     </Style>
   </Window.Styles>
 
-  <Grid RowDefinitions="Auto,*">
-
-    <Border Background="{DynamicResource MenuBackground}"
+  <Grid RowDefinitions="Auto,Auto,*" Background="{DynamicResource AppBackground}">
+    <views:WindowHeading Glyph="{StaticResource StatisticsIcon}" />
+    <Border Grid.Row="1" Background="{DynamicResource PanelBackground}"
             BorderBrush="{DynamicResource PanelBorderBrush}"
             BorderThickness="0,0,0,1">
       <Grid ColumnDefinitions="*,Auto" Margin="14,8">
         <TextBlock Text="{Binding StatusText}"
                    Foreground="{DynamicResource SubtleForeground}"
                    FontSize="12" VerticalAlignment="Center" />
-        <Button Grid.Column="1" Content="刷新" Command="{Binding RefreshCommand}" />
+        <Button Grid.Column="1" Command="{Binding RefreshCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <Path Classes="glyph" Data="{StaticResource RefreshIcon}" />
+            <TextBlock Text="刷新" />
+          </StackPanel>
+        </Button>
       </Grid>
     </Border>
 
-    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled">
       <StackPanel Margin="14,10" Spacing="10">
 
         <TextBlock Text="{Binding ErrorMessage}" IsVisible="{Binding HasError}"
-                   Foreground="#D9534F" TextWrapping="Wrap" />
+                   Foreground="{DynamicResource ErrorForeground}" TextWrapping="Wrap" />
 
         <Border Classes="card">
           <StackPanel>
@@ -109,7 +117,7 @@
             <StackPanel IsVisible="{Binding IsTreeExpanded}" Margin="18,4,0,0" Spacing="6">
               <Grid ColumnDefinitions="Auto,Auto,*">
                 <TextBlock Text="排列" Classes="cell" />
-                <ComboBox Grid.Column="1" Margin="8,0,0,0" MinWidth="110"
+                <ComboBox Grid.Column="1" Margin="8,0,0,0" MinWidth="174"
                           ItemsSource="{Binding TreeModes}"
                           SelectedIndex="{Binding SelectedTreeModeIndex, Mode=TwoWay}" />
               </Grid>

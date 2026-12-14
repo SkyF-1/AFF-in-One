@@ -143,6 +143,7 @@
   <Application.Styles>
     <FluentTheme />
     <StyleInclude Source="/Styles/Controls.axaml" />
+    <StyleInclude Source="/Styles/ComboBox.axaml" />
 
     <Style Selector="FlyoutPresenter">
       <Setter Property="Padding" Value="0" />

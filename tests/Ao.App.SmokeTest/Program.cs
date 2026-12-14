@@ -371,6 +371,39 @@ Check("快捷键设置窗口包含 12 个更改按钮",
     shortcutWindow.GetVisualDescendants().OfType<Button>()
         .Count(button => button.Content?.ToString() == "更改") == 12);
 
+var navRows = shortcutViewModel.NavigationRows;
+Check("快捷键设置包含七项导航操作", navRows.Count == 7 && shortcutViewModel.CanSave);
+var navPan = navRows.Single(r => r.Definition.Id == Ao.Core.Navigation.NavigationShortcutCatalog.PanView);
+navPan.ChangeCommand.Execute(null);
+shortcutViewModel.HandleNavigation(navPan, NavigationInput.Left, KeyModifiers.None);
+Check("导航重复拖动绑定阻止保存并保留旧绑定", shortcutViewModel.HasError && !shortcutViewModel.CanSave && navPan.Gesture == "Middle");
+shortcutViewModel.HandleNavigation(navPan, NavigationInput.Left, KeyModifiers.Alt);
+Check("修饰键消除导航绑定冲突", !shortcutViewModel.HasError && shortcutViewModel.CanSave && navPan.Gesture == "Alt+Left");
+shortcutViewModel.ResetDefaultsCommand.Execute(null);
+Check("恢复默认同时还原导航绑定", navPan.Gesture == "Middle" && shortcutViewModel.CanSave);
+var shortcutTabs = shortcutWindow.FindControl<TabControl>("ShortcutTabs")!;
+shortcutTabs.SelectedIndex = 1;
+Dispatcher.UIThread.RunJobs();
+shortcutWindow.UpdateLayout();
+Check("导航页的七组更改和清除按钮复用键盘布局",
+    !shortcutWindow.GetVisualDescendants().OfType<ComboBox>().Any() &&
+    shortcutWindow.GetVisualDescendants().OfType<Button>().Count(b => b.Content?.ToString() == "更改") == 7 &&
+    shortcutWindow.GetVisualDescendants().OfType<Button>().Count(b => b.Content?.ToString() == "清除") == 7);
+Check("导航页加载保留全部默认绑定", navRows.All(row => row.Gesture == row.Definition.DefaultGesture));
+WindowLifecycleSmoke.Preview(shortcutWindow, "navigation-shortcuts");
+ControlStyleSmoke.CheckNavigation(shortcutWindow, Check);
+var originalShortcuts = viewModel.Preferences.Shortcuts;
+var navSettings = new ShortcutSettingsViewModel(originalShortcuts, viewModel.CommitShortcutSettings);
+var livePan = navSettings.NavigationRows.Single(r => r.Definition.Id == Ao.Core.Navigation.NavigationShortcutCatalog.PanView);
+livePan.ChangeCommand.Execute(null);
+navSettings.HandleNavigation(livePan, NavigationInput.Right, KeyModifiers.Alt);
+Check("修改对话框不提前改变运行绑定", viewModel.Overview.MatchesNavigation(Ao.Core.Navigation.NavigationShortcutCatalog.PanView,
+    Ao.Core.Navigation.NavigationInput.Middle, Ao.Core.Navigation.NavigationModifiers.None));
+navSettings.OkCommand.Execute(null);
+Check("保存导航绑定立即应用于运行中的总览", viewModel.Preferences.Shortcuts.Navigation[Ao.Core.Navigation.NavigationShortcutCatalog.PanView] == "Alt+Right" &&
+    viewModel.Overview.MatchesNavigation(Ao.Core.Navigation.NavigationShortcutCatalog.PanView, Ao.Core.Navigation.NavigationInput.Right, Ao.Core.Navigation.NavigationModifiers.Alt));
+Check("恢复原快捷键设置", viewModel.CommitShortcutSettings(originalShortcuts) == null);
+shortcutTabs.SelectedIndex = 0;
 shortcutWindow.Close();
 
 var recentFolder = Path.Combine(smokeConfig, "chart-folder");
@@ -573,6 +606,11 @@ var window = new MainWindow { DataContext = viewModel };
 window.Measure(new Size(1180, 760));
 window.Arrange(new Rect(0, 0, 1180, 760));
 MenuItem? analysisMenu = window.FindControl<MenuItem>("AnalysisMenuItem");
+var pointerTools = window.FindControl<MenuItem>("PointerToolsMenuItem")!;
+Check("操作方式只在编辑菜单中出现并保留 V 和 C",
+    !window.FindControl<Menu>("MainMenu")!.Items.Contains(pointerTools) &&
+    window.FindControl<MenuItem>("EditMenuItem")!.Items.Contains(pointerTools) &&
+    pointerTools.Items.OfType<MenuItem>().Select(item => item.InputGesture?.Key).SequenceEqual(new Key?[] { Key.V, Key.C }));
 Check("主菜单包含分析", analysisMenu != null && analysisMenu.Header?.ToString() == "分析(_A)");
 MenuItem? selectionMenu = window.FindControl<MenuItem>("SelectionMenuItem");
 Check("选择菜单使用不冲突的 S 访问符", selectionMenu?.Header?.ToString() == "选择(_S)");

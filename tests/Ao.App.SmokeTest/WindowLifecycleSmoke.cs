@@ -38,6 +38,17 @@ internal static class WindowLifecycleSmoke
             !editor.GetVisualDescendants().OfType<TabControl>().Single().IsEnabled &&
             editor.GetVisualDescendants().OfType<Button>().Any(b => b.Command == model.ConnectCommand && b.IsVisible));
         Preview(main, "workspace-offline");
+        model.OpenPreferencesCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        var preferences = desktop.Windows.OfType<PreferencesWindow>().Single();
+        preferences.UpdateLayout();
+        Preview(preferences, "preferences");
+        preferences.FindControl<TabControl>("PreferenceTabs")!.SelectedIndex = 1;
+        Dispatcher.UIThread.RunJobs();
+        preferences.UpdateLayout();
+        Preview(preferences, "preferences-edit");
+        preferences.Close();
+        Dispatcher.UIThread.RunJobs();
         var selection = main.GetVisualDescendants().OfType<SelectionView>().Single();
         var columns = selection.FindControl<Panel>("ColumnHeaders")!.Children;
         check("宽表格显示全部列", columns.Count == 8 && columns.All(c => c.IsVisible));
@@ -144,11 +155,13 @@ internal static class WindowLifecycleSmoke
             model.Project.DisplayName.Contains("Aurora") && model.Project.DisplayName.Contains("Future"));
         Preview(main, "workspace-connected");
         model.PreviewTheme(ThemePreference.Dark);
+        ControlStyleSmoke.CheckEditor(main, check);
         model.PreviewTheme(ThemePreference.Light);
         model.Edit.SelectedCategory = model.Edit.Categories[2];
         Dispatcher.UIThread.RunJobs();
         main.UpdateLayout();
         Preview(main, "workspace-light");
+        ControlStyleSmoke.CheckEditor(main, check);
         model.PreviewTheme(model.Preferences.Appearance.Theme);
         model.ApplyLayout("多窗");
         Dispatcher.UIThread.RunJobs();

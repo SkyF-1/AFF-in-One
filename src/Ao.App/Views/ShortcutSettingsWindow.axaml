@@ -1,62 +1,77 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Ao.App.ViewModels"
+        xmlns:views="using:Ao.App.Views"
         x:Class="Ao.App.Views.ShortcutSettingsWindow"
         x:DataType="vm:ShortcutSettingsViewModel"
         Title="快捷键设置"
-        Width="500" Height="360"
-        CanResize="False"
-        ShowInTaskbar="False"
+        ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="PreferSystemChrome"
+        ExtendClientAreaTitleBarHeightHint="34"
+        Width="560" Height="558"
+        CanResize="False" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner"
-        Background="{DynamicResource AppBackground}">
+        Background="{DynamicResource PanelBackground}">
+
+  <Window.Resources>
+    <DataTemplate x:Key="BindingRow" x:DataType="vm:BindingRowViewModel">
+      <Grid ColumnDefinitions="1.25*,*,Auto,Auto" ColumnSpacing="8" Margin="0,3">
+        <TextBlock Text="{Binding DisplayName}" Classes="caption" FontWeight="Normal" />
+        <Border Grid.Column="1" Classes="gesture" Classes.recording="{Binding IsCapturing}"
+                PointerPressed="OnGesturePointerPressed" PointerWheelChanged="OnGestureWheel">
+          <TextBlock Text="{Binding GestureText}" FontSize="12" VerticalAlignment="Center"
+                     AutomationProperties.LiveSetting="Polite" />
+        </Border>
+        <Button Grid.Column="2" Content="{Binding ChangeLabel}" Command="{Binding ChangeCommand}" />
+        <Button Grid.Column="3" Content="清除" Command="{Binding ClearCommand}" />
+      </Grid>
+    </DataTemplate>
+  </Window.Resources>
 
   <Window.Styles>
-    <Style Selector="TextBlock.name">
-      <Setter Property="FontSize" Value="12" />
-      <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
-      <Setter Property="VerticalAlignment" Value="Center" />
+    <Style Selector="Border.gesture">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="Padding" Value="7,0" />
+      <Setter Property="TextElement.Foreground" Value="{DynamicResource SubtleForeground}" />
     </Style>
-    <Style Selector="TextBlock.gesture">
-      <Setter Property="FontSize" Value="12" />
-      <Setter Property="Foreground" Value="{DynamicResource SubtleForeground}" />
-      <Setter Property="VerticalAlignment" Value="Center" />
+    <Style Selector="Border.gesture.recording">
+      <Setter Property="Cursor" Value="Cross" />
+      <Setter Property="Background" Value="{DynamicResource ToolActiveBackground}" />
+      <Setter Property="TextElement.Foreground" Value="{DynamicResource ToolActiveForeground}" />
+    </Style>
+    <Style Selector="ItemsControl.bindings">
+      <Setter Property="ItemTemplate" Value="{StaticResource BindingRow}" />
+      <Setter Property="Margin" Value="16,10,16,12" />
+    </Style>
+    <Style Selector="ItemsControl.bindings Button">
+      <Setter Property="Padding" Value="10,3" />
+      <Setter Property="Height" Value="26" />
+      <Setter Property="CornerRadius" Value="4" />
     </Style>
   </Window.Styles>
 
-  <Grid RowDefinitions="*,Auto,Auto">
-
-    <ScrollViewer>
-      <ItemsControl ItemsSource="{Binding Rows}" Margin="20,16">
-        <ItemsControl.ItemsPanel>
-          <ItemsPanelTemplate>
-            <StackPanel Spacing="6" />
-          </ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="vm:ShortcutRowViewModel">
-            <Grid ColumnDefinitions="*,160,Auto,Auto" ColumnSpacing="8">
-              <TextBlock Text="{Binding DisplayName}" Classes="name" />
-              <TextBlock Grid.Column="1" Text="{Binding GestureText}" Classes="gesture" />
-              <Button Grid.Column="2" Content="更改" Command="{Binding ChangeCommand}" Padding="10,3" />
-              <Button Grid.Column="3" Content="清除" Command="{Binding ClearCommand}" Padding="10,3" />
-            </Grid>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-    </ScrollViewer>
-
-    <TextBlock Grid.Row="1" Text="{Binding ErrorMessage}" IsVisible="{Binding HasError}"
-               Foreground="#D9534F" TextWrapping="Wrap" Margin="20,0,20,8" />
-
-    <Border Grid.Row="2" Padding="16,12"
-            Background="{DynamicResource MenuBackground}"
-            BorderBrush="{DynamicResource PanelBorderBrush}"
-            BorderThickness="0,1,0,0">
+  <Grid RowDefinitions="Auto,*,Auto,Auto" Background="{DynamicResource PanelBackground}">
+    <views:WindowHeading Glyph="{StaticResource KeyboardIcon}" />
+    <TabControl Grid.Row="1" x:Name="ShortcutTabs" SelectionChanged="OnTabChanged">
+      <TabItem Header="编辑与选择">
+        <ScrollViewer>
+          <ItemsControl Classes="bindings" ItemsSource="{Binding Rows}" />
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="导航">
+        <ScrollViewer>
+          <ItemsControl Classes="bindings" ItemsSource="{Binding NavigationRows}" />
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+    <TextBlock Grid.Row="2" Text="{Binding ErrorMessage}" IsVisible="{Binding HasError}"
+               Foreground="{DynamicResource ErrorForeground}" TextWrapping="Wrap" Margin="16,0,16,8" />
+    <Border Grid.Row="3" Classes="footer">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <Button Content="恢复默认" Command="{Binding ResetDefaultsCommand}" />
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
           <Button Content="取消" Command="{Binding CancelCommand}" IsCancel="True" />
-          <Button Content="确定" Command="{Binding OkCommand}" IsDefault="True" />
+          <Button Classes="accent" Content="确定" Command="{Binding OkCommand}" IsDefault="True" />
         </StackPanel>
       </Grid>
     </Border>

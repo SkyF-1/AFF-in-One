@@ -7,15 +7,13 @@
   <ScrollViewer>
     <StackPanel Margin="12" Spacing="10">
       <ComboBox ItemsSource="{Binding Operations}" SelectedItem="{Binding SelectedOperation}"
-                HorizontalAlignment="Stretch">
+                ToolTip.Tip="{Binding Description}" HorizontalAlignment="Stretch">
         <ComboBox.ItemTemplate>
           <DataTemplate x:DataType="vm:EditOperationOption">
             <TextBlock Text="{Binding DisplayName}" />
           </DataTemplate>
         </ComboBox.ItemTemplate>
       </ComboBox>
-      <TextBlock Text="{Binding Description}" TextWrapping="Wrap"
-                 Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
       <ItemsControl ItemsSource="{Binding Parameters}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:OperationParameterViewModel">
@@ -23,10 +21,6 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <Button Content="应用变换" Command="{Binding ApplyCommand}"
-              HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-      <TextBlock Text="修改由 Arcade-plus 执行并进入它的撤销栈；AO 不直接写 aff 文件。"
-                 TextWrapping="Wrap" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
     </StackPanel>
   </ScrollViewer>
 </UserControl>

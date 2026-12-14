@@ -5,7 +5,7 @@
              x:Class="Ao.App.Views.ParameterRow"
              x:DataType="vm:OperationParameterViewModel">
   <Grid ColumnDefinitions="116,*" Margin="0,4">
-    <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center"
+    <TextBlock Text="{Binding DisplayName}" Foreground="{DynamicResource SubtleForeground}" VerticalAlignment="Center"
                TextWrapping="Wrap" FontSize="12" />
     <views:NumericSpinner Grid.Column="1" DataContext="{Binding}"
                           IsVisible="{Binding IsNumeric}" />

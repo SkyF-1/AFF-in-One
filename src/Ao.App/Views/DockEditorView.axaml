@@ -7,66 +7,59 @@
   <ScrollViewer>
     <StackPanel Margin="12" Spacing="10">
       <ComboBox ItemsSource="{Binding Operations}" SelectedItem="{Binding SelectedOperation}"
-                HorizontalAlignment="Stretch">
+                ToolTip.Tip="{Binding Description}" HorizontalAlignment="Stretch">
         <ComboBox.ItemTemplate>
           <DataTemplate x:DataType="vm:EditOperationOption">
             <TextBlock Text="{Binding DisplayName}" />
           </DataTemplate>
         </ComboBox.ItemTemplate>
       </ComboBox>
-      <TextBlock Text="{Binding Description}" TextWrapping="Wrap"
-                 Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
 
-      <Border BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="1"
-              CornerRadius="4" Padding="8">
-        <StackPanel Spacing="6">
-          <DockPanel>
-            <TextBlock Text="基准物件" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
-              <Button Content="添加当前选择" Command="{Binding AddReferenceCommand}" />
-              <Button Content="移除" Command="{Binding RemoveReferenceCommand}" />
-            </StackPanel>
-          </DockPanel>
-          <ListBox ItemsSource="{Binding ReferenceGroups}"
-                   SelectedItem="{Binding SelectedReference}"
-                   DoubleTapped="OnReferenceDoubleTapped"
-                   Height="120">
-            <ListBox.ItemTemplate>
-              <DataTemplate x:DataType="vm:DockReferenceGroupViewModel">
-                <StackPanel>
-                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                  <TextBlock Text="{Binding Summary}" FontSize="11"
-                             Foreground="{DynamicResource SubtleForeground}" />
-                </StackPanel>
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
-          <TextBlock Text="双击基准组可在 Arcade-plus 中选中它。"
-                     FontSize="11" Foreground="{DynamicResource SubtleForeground}" />
-          <Grid ColumnDefinitions="64,*,64,*" RowSpacing="6" ColumnSpacing="6">
-            <TextBlock Text="第一基准" VerticalAlignment="Center" />
-            <ComboBox Grid.Column="1" ItemsSource="{Binding ReferenceGroups}"
-                      SelectedItem="{Binding ReferenceA}" HorizontalAlignment="Stretch">
-              <ComboBox.ItemTemplate>
-                <DataTemplate x:DataType="vm:DockReferenceGroupViewModel">
-                  <TextBlock Text="{Binding Name}" />
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
-            <TextBlock Grid.Column="2" Text="第二基准" IsVisible="{Binding IsDual}"
-                       VerticalAlignment="Center" />
-            <ComboBox Grid.Column="3" ItemsSource="{Binding ReferenceGroups}"
-                      SelectedItem="{Binding ReferenceB}" IsVisible="{Binding IsDual}"
-                      HorizontalAlignment="Stretch">
-              <ComboBox.ItemTemplate>
-                <DataTemplate x:DataType="vm:DockReferenceGroupViewModel">
-                  <TextBlock Text="{Binding Name}" />
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
-          </Grid>
+      <DockPanel>
+        <TextBlock Text="基准物件" Classes="caption" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+          <Button Content="添加当前选择" Command="{Binding AddReferenceCommand}" />
+          <Button Content="移除" Command="{Binding RemoveReferenceCommand}" />
         </StackPanel>
-      </Border>
+      </DockPanel>
+      <ListBox Classes="padded" ItemsSource="{Binding ReferenceGroups}"
+               SelectedItem="{Binding SelectedReference}"
+               DoubleTapped="OnReferenceDoubleTapped"
+               ToolTip.Tip="双击基准组在 A+ 中选中它" Height="104">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:DockReferenceGroupViewModel">
+            <StackPanel>
+              <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding Summary}" FontSize="11"
+                         Foreground="{DynamicResource SubtleForeground}" />
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <Grid ColumnDefinitions="64,*" RowDefinitions="Auto,Auto" RowSpacing="6" ColumnSpacing="6">
+        <TextBlock Text="第一基准" FontSize="13" Foreground="{DynamicResource SubtleForeground}" VerticalAlignment="Center" />
+        <ComboBox Grid.Column="1" ItemsSource="{Binding ReferenceGroups}"
+                  PlaceholderText="选择基准" IsEnabled="{Binding !!ReferenceGroups.Count}"
+                  SelectedItem="{Binding ReferenceA}" HorizontalAlignment="Stretch">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:DockReferenceGroupViewModel">
+              <TextBlock Text="{Binding Name}" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <TextBlock Grid.Row="1" Text="第二基准" IsVisible="{Binding IsDual}" FontSize="13" Foreground="{DynamicResource SubtleForeground}"
+                   VerticalAlignment="Center" />
+        <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding ReferenceGroups}"
+                  PlaceholderText="选择基准" IsEnabled="{Binding !!ReferenceGroups.Count}"
+                  SelectedItem="{Binding ReferenceB}" IsVisible="{Binding IsDual}"
+                  HorizontalAlignment="Stretch">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:DockReferenceGroupViewModel">
+              <TextBlock Text="{Binding Name}" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+      </Grid>
 
       <ItemsControl ItemsSource="{Binding Parameters}">
         <ItemsControl.ItemTemplate>
@@ -75,9 +68,7 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <Button Content="应用停靠" Command="{Binding ApplyCommand}"
-              HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-      <TextBlock Text="基准组内 Arc 不得时间重叠；首尾相接时坐标必须连续。"
+      <TextBlock Text="组内 Arc 的时间不能重叠，相接端点的坐标须一致。"
                  TextWrapping="Wrap" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
     </StackPanel>
   </ScrollViewer>

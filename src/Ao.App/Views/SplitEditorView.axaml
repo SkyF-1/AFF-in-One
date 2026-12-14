@@ -7,15 +7,13 @@
   <ScrollViewer>
     <StackPanel Margin="12" Spacing="10">
       <ComboBox ItemsSource="{Binding Operations}" SelectedItem="{Binding SelectedOperation}"
-                HorizontalAlignment="Stretch">
+                ToolTip.Tip="{Binding Description}" HorizontalAlignment="Stretch">
         <ComboBox.ItemTemplate>
           <DataTemplate x:DataType="vm:EditOperationOption">
             <TextBlock Text="{Binding DisplayName}" />
           </DataTemplate>
         </ComboBox.ItemTemplate>
       </ComboBox>
-      <TextBlock Text="{Binding Description}" TextWrapping="Wrap"
-                 Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
       <ItemsControl ItemsSource="{Binding Parameters}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:OperationParameterViewModel">
@@ -23,9 +21,7 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <Button Content="应用切分" Command="{Binding ApplyCommand}"
-              HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-      <TextBlock Text="新段统一为形状 s；原 Arc 上的 ArcTap 会按时间重新挂到对应新段。"
+      <TextBlock Text="新段形状为 s，ArcTap 按时间归入对应新段。"
                  TextWrapping="Wrap" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
     </StackPanel>
   </ScrollViewer>

@@ -5,6 +5,8 @@
         x:Class="Ao.App.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="AFF in One"
+        ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="PreferSystemChrome"
+        ExtendClientAreaTitleBarHeightHint="34"
         Width="1180" Height="760"
         MinWidth="1120" MinHeight="680"
         WindowStartupLocation="CenterScreen"
@@ -60,6 +62,7 @@
     </Style>
   </Window.Styles>
   <DockPanel Background="{DynamicResource AppBackground}">
+    <views:WindowHeading DockPanel.Dock="Top" Glyph="{StaticResource AppIcon}" />
 
     <!-- 顶部菜单栏 -->
     <Border DockPanel.Dock="Top" Background="{DynamicResource MenuBackground}">
@@ -86,6 +89,14 @@
             <MenuItem Header="拷贝(_C)" InputGesture="Ctrl+C" Command="{Binding CopyCommand}" />
             <MenuItem Header="粘贴(_P)" InputGesture="Ctrl+V" Command="{Binding PasteCommand}" />
             <Separator />
+            <MenuItem x:Name="PointerToolsMenuItem" Header="操作方式">
+              <MenuItem Header="普通选择" InputGesture="{Binding SelectToolGesture}"
+                        ToggleType="Radio" IsChecked="{Binding IsSelectTool, Mode=OneWay}"
+                        Command="{Binding SelectToolCommand}" />
+              <MenuItem Header="切分" InputGesture="{Binding SplitToolGesture}"
+                        ToggleType="Radio" IsChecked="{Binding IsSplitTool, Mode=OneWay}"
+                        Command="{Binding SplitToolCommand}" />
+            </MenuItem>
             <MenuItem Header="刷新选择(_S)" InputGesture="Ctrl+R" Command="{Binding RefreshCommand}" />
             <MenuItem Header="清空日志(_L)" Command="{Binding Log.ClearCommand}" />
           </MenuItem>
@@ -119,15 +130,6 @@
 
           <MenuItem x:Name="AnalysisMenuItem" Header="分析(_A)">
             <MenuItem Header="统计信息(_S)…" Command="{Binding OpenStatisticsCommand}" />
-          </MenuItem>
-
-          <MenuItem x:Name="PointerToolsMenuItem" Header="操作方式">
-            <MenuItem Header="普通选择" InputGesture="{Binding SelectToolGesture}"
-                      ToggleType="Radio" IsChecked="{Binding IsSelectTool, Mode=OneWay}"
-                      Command="{Binding SelectToolCommand}" />
-            <MenuItem Header="切分" InputGesture="{Binding SplitToolGesture}"
-                      ToggleType="Radio" IsChecked="{Binding IsSplitTool, Mode=OneWay}"
-                      Command="{Binding SplitToolCommand}" />
           </MenuItem>
 
           <MenuItem x:Name="WindowMenuItem" Header="窗口(_W)"

@@ -1,0 +1,13 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Ao.App.Views.WindowHeading"
+             x:Name="Heading" IsHitTestVisible="False" Height="34"
+             IsVisible="{Binding $parent[Window].IsExtendedIntoWindowDecorations}"
+             Background="{DynamicResource PanelHeaderBackground}">
+  <!-- 留出系统标题栏按钮的空间，拖动、双击及关闭交给窗口管理器。 -->
+  <Grid ColumnDefinitions="16,*" Margin="12,0,148,0" ColumnSpacing="8">
+    <Path Classes="glyph" Data="{Binding Glyph, ElementName=Heading}" />
+    <TextBlock Grid.Column="1" Text="{Binding $parent[Window].Title}" Classes="caption"
+               TextTrimming="CharacterEllipsis" />
+  </Grid>
+</UserControl>

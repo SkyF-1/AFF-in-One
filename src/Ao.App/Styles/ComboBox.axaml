@@ -1,0 +1,110 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Styles.Resources>
+    <ControlTheme x:Key="PickerOptionTheme" TargetType="ComboBoxItem">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="Margin" Value="0,1" />
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border CornerRadius="6" Padding="9,4" Background="{TemplateBinding Background}">
+            <Grid ColumnDefinitions="*,16" ColumnSpacing="5">
+              <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}" VerticalContentAlignment="Center" />
+              <Path Name="Check" Classes="glyph" Grid.Column="1" IsVisible="{TemplateBinding IsSelected}"
+                    Data="{DynamicResource CheckIcon}" />
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+      <Style Selector="^:pointerover, ^:focus">
+        <Setter Property="Background" Value="{DynamicResource HoverBackground}" />
+      </Style>
+      <Style Selector="^:selected">
+        <Setter Property="Foreground" Value="{DynamicResource ToolActiveForeground}" />
+        <Setter Property="Background" Value="{DynamicResource ToolActiveBackground}" />
+        <Setter Property="FontWeight" Value="Medium" />
+      </Style>
+      <Style Selector="^:disabled">
+        <Setter Property="Opacity" Value="0.62" />
+      </Style>
+    </ControlTheme>
+  </Styles.Resources>
+
+  <!-- 保留 ComboBox 对焦点、键盘、选择和弹窗生命周期的处理。 -->
+  <Style Selector="ComboBox[IsEditable=False]">
+    <Setter Property="ItemContainerTheme" Value="{StaticResource PickerOptionTheme}" />
+    <Setter Property="MinHeight" Value="34" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Padding" Value="11,5" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Background" Value="{DynamicResource FieldBackground}" />
+    <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource PanelBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="MaxDropDownHeight" Value="316" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Panel>
+          <Border Name="Field" Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
+            <Grid ColumnDefinitions="*,16" ColumnSpacing="8" IsHitTestVisible="False">
+              <TextBlock Name="Placeholder" Text="{TemplateBinding PlaceholderText}" IsVisible="False"
+                         VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                         Foreground="{DynamicResource SubtleForeground}" />
+              <ContentPresenter Name="PART_ContentPresenter"
+                                Content="{TemplateBinding SelectionBoxItem}"
+                                ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+              <Path Name="Chevron" Grid.Column="1" Classes="glyph" />
+            </Grid>
+          </Border>
+          <Popup Name="PART_Popup" IsOpen="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                 IsLightDismissEnabled="True" Placement="Bottom" VerticalOffset="5"
+                 WindowManagerAddShadowHint="True" InheritsTransform="True">
+            <Border Name="Options" Padding="4" CornerRadius="8" BorderThickness="1"
+                    Width="{Binding Bounds.Width, RelativeSource={RelativeSource TemplatedParent}}"
+                    MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                    BorderBrush="{DynamicResource PanelBorderBrush}" Background="{DynamicResource PopupBackground}">
+              <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}"
+                                KeyboardNavigation.TabNavigation="Contained" />
+              </ScrollViewer>
+            </Border>
+          </Popup>
+        </Panel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ComboBox[SelectedIndex=-1] /template/ TextBlock#Placeholder">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+  <Style Selector="ComboBox /template/ Path#Chevron">
+    <Setter Property="Data" Value="{DynamicResource ExpandIcon}" />
+  </Style>
+  <Style Selector="ComboBox:pointerover /template/ Border#Field">
+    <Setter Property="Background" Value="{DynamicResource HoverBackground}" />
+  </Style>
+  <Style Selector="ComboBox:focus-visible /template/ Border#Field, ComboBox[IsDropDownOpen=True] /template/ Border#Field">
+    <Setter Property="BorderBrush" Value="{DynamicResource FocusBrush}" />
+    <Setter Property="BoxShadow" Value="0 0 0 2 #2246AFC0" />
+    <Setter Property="Background" Value="{DynamicResource FieldBackground}" />
+  </Style>
+  <Style Selector="ComboBox[IsDropDownOpen=True] /template/ Path#Chevron">
+    <Setter Property="Data" Value="{DynamicResource CollapseIcon}" />
+    <Setter Property="Stroke" Value="{DynamicResource FocusBrush}" />
+  </Style>
+  <Style Selector="ComboBox:disabled /template/ Border#Field">
+    <Setter Property="Opacity" Value="0.62" />
+  </Style>
+  <Style Selector="ComboBoxItem:selected /template/ Path#Check">
+    <Setter Property="Stroke" Value="{DynamicResource ToolActiveForeground}" />
+  </Style>
+</Styles>
