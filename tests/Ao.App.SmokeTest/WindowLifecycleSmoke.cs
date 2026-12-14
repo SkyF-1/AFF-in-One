@@ -65,6 +65,7 @@ internal static class WindowLifecycleSmoke
             columns.Last(c => c.IsVisible).Bounds.Right >= selection.Bounds.Width - 6);
         Toggle("ProjectButton");
         check("再次点击收起工程", !model.HasLeftPanel);
+        LogPanelSmoke.Check(main, model, check);
         var edit = model.RightPanel!;
         var log = model.BottomPanel!;
         var overview = model.FarRightPanel!;
@@ -80,6 +81,7 @@ internal static class WindowLifecycleSmoke
         check("浮窗保持独立，统计窗口跟随主窗口", Floating(edit).Owner == null &&
             desktop.Windows.OfType<StatisticsWindow>().Single().Owner == main);
         TitleBarSmoke.Check(desktop.Windows.OfType<StatisticsWindow>().Single(), check);
+        LogPanelSmoke.Check(Floating(log), model, check);
         main.WindowState = WindowState.Minimized;
         Dispatcher.UIThread.RunJobs();
         check("最小化主窗口保留独立浮窗", Floating(overview).IsVisible &&

@@ -126,16 +126,31 @@
       <views:DockEditorView />
     </DataTemplate>
 
-    <!-- 日志：只读但可选中复制 -->
+    <!-- 日志保留 TextBox 的选择、滚动和复制，单独使用无框的只读模板。 -->
     <DataTemplate DataType="vm:LogContentViewModel">
       <TextBox Classes="log" Text="{Binding Text, Mode=OneWay}"
-               IsReadOnly="True" AcceptsReturn="True"
-               TextWrapping="NoWrap"
-               Background="Transparent" BorderThickness="0"
-               Padding="10,6" FontSize="12"
+               IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+               AutomationProperties.Name="日志内容" FocusAdorner="{x:Null}"
+               Background="Transparent" BorderThickness="0" Padding="12,8"
+               Foreground="{DynamicResource StrongForeground}"
+               SelectionBrush="{DynamicResource ToolActiveBackground}"
+               FontSize="13" LineHeight="22"
                FontFamily="Consolas,Menlo,monospace"
-               ScrollViewer.HorizontalScrollBarVisibility="Auto"
-               ScrollViewer.VerticalScrollBarVisibility="Auto" />
+               IsInactiveSelectionHighlightEnabled="True" ClearSelectionOnLostFocus="False">
+        <TextBox.Template>
+          <ControlTemplate>
+            <ScrollViewer Name="PART_ScrollViewer" Background="Transparent" Padding="{TemplateBinding Padding}"
+                          HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+              <views:LogTextPresenter Name="PART_TextPresenter" Text="{TemplateBinding Text}"
+                                      LineHeight="{TemplateBinding LineHeight}"
+                                      TimestampBrush="{DynamicResource SubtleForeground}"
+                                      SelectionBrush="{TemplateBinding SelectionBrush}"
+                                      SelectionStart="{TemplateBinding SelectionStart}" SelectionEnd="{TemplateBinding SelectionEnd}"
+                                      CaretIndex="{TemplateBinding CaretIndex}" CaretBrush="Transparent" />
+            </ScrollViewer>
+          </ControlTemplate>
+        </TextBox.Template>
+      </TextBox>
     </DataTemplate>
 
   </Application.DataTemplates>

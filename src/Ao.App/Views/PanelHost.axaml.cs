@@ -3,7 +3,10 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 
 namespace Ao.App.Views;
@@ -14,11 +17,14 @@ public partial class PanelHost : UserControl
     private PanelViewModel? _dragPanel;
     private Point _dragStart;
     private bool _dragging;
+    private bool _copyPending;
+    private IDisposable? _copyFeedback;
 
     /// <summary>创建面板外框。</summary>
     public PanelHost()
     {
         InitializeComponent();
+        CopyLogButton.DataContext = null;
         DataContextChanged += (_, _) =>
         {
             var panel = DataContext as PanelViewModel;
@@ -32,6 +38,9 @@ public partial class PanelHost : UserControl
                 _ => null
             };
             HeaderIcon.Data = key == null ? null : this.FindResource(key) as Geometry;
+            CopyLogButton.DataContext = panel?.Content as LogContentViewModel;
+            CopyLogButton.IsVisible = CopyLogButton.DataContext != null;
+            ResetCopyFeedback();
         };
         HeaderBar.PointerPressed += OnHeaderPointerPressed;
         HeaderBar.PointerMoved += OnHeaderPointerMoved;
@@ -43,6 +52,51 @@ public partial class PanelHost : UserControl
             _dragPanel = null;
             _dragging = false;
         };
+    }
+
+    private async void OnCopyLog(object? sender, RoutedEventArgs e)
+    {
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        await CopyLogAsync(clipboard == null ? null : text => clipboard.SetTextAsync(text));
+    }
+
+    // 复制当前快照，不修改文本选择，也不把复制结果写回日志。
+    internal async Task CopyLogAsync(Func<string, Task>? writeText)
+    {
+        if (_copyPending || CopyLogButton.DataContext is not LogContentViewModel log || log.Text.Length == 0) return;
+        _copyPending = true;
+        ResetCopyFeedback();
+        bool copied = false;
+        try
+        {
+            if (writeText != null)
+            {
+                await writeText(log.Text);
+                copied = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning($"复制日志失败：{ex.Message}");
+        }
+        finally
+        {
+            _copyPending = false;
+        }
+
+        if (CopyLogButton.DataContext != log || !this.IsAttachedToVisualTree()) return;
+        CopyLogButton.Classes.Add(copied ? "copied" : "failed");
+        ToolTip.SetTip(CopyLogButton, copied ? "已复制全部日志" : "复制失败，请重试");
+        _copyFeedback = DispatcherTimer.RunOnce(ResetCopyFeedback, TimeSpan.FromSeconds(1.6));
+    }
+
+    private void ResetCopyFeedback()
+    {
+        _copyFeedback?.Dispose();
+        _copyFeedback = null;
+        CopyLogButton.Classes.Remove("copied");
+        CopyLogButton.Classes.Remove("failed");
+        ToolTip.SetTip(CopyLogButton, "复制全部日志");
     }
 
     private void OnHeaderPointerPressed(object? sender, PointerPressedEventArgs e)

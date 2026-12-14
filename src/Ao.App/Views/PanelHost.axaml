@@ -3,6 +3,27 @@
              xmlns:vm="using:Ao.App.ViewModels"
              x:Class="Ao.App.Views.PanelHost"
              x:DataType="vm:PanelViewModel">
+  <UserControl.Styles>
+    <Style Selector="Button.copyLog Path">
+      <Setter Property="Data" Value="{StaticResource CopyIcon}" />
+      <Setter Property="Stroke" Value="{DynamicResource StrongForeground}" />
+    </Style>
+    <Style Selector="Button.copyLog.copied Path">
+      <Setter Property="Data" Value="{StaticResource CheckIcon}" />
+      <Setter Property="Stroke" Value="{DynamicResource FocusBrush}" />
+      <Setter Property="StrokeThickness" Value="1.8" />
+    </Style>
+    <Style Selector="Button.copyLog.failed Path">
+      <Setter Property="Data" Value="{StaticResource AlertIcon}" />
+      <Setter Property="Stroke" Value="{DynamicResource ErrorForeground}" />
+    </Style>
+    <Style Selector="Button.copyLog:disabled Path">
+      <Setter Property="Opacity" Value="0.4" />
+    </Style>
+    <Style Selector="Button.copyLog:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+  </UserControl.Styles>
   <Border Background="{DynamicResource PanelBackground}"
           CornerRadius="9" ClipToBounds="True"
           BorderBrush="{DynamicResource PanelBorderBrush}"
@@ -11,7 +32,7 @@
       <Grid RowDefinitions="34,*">
         <!-- 按住标题栏可拖到其他停靠区；浮动时拖动可移动窗口 -->
         <Grid x:Name="HeaderBar"
-              ColumnDefinitions="*,Auto,Auto,Auto"
+              ColumnDefinitions="*,Auto,Auto,Auto,Auto"
               Background="{DynamicResource PanelHeaderBackground}"
               Cursor="SizeAll">
 
@@ -21,14 +42,22 @@
             <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" Classes="caption" />
           </Grid>
 
-          <ToggleButton Grid.Column="1" Classes="panelButton" IsVisible="{Binding IsFloating}"
+          <Button x:Name="CopyLogButton" Grid.Column="1" Classes="panelButton copyLog"
+                  x:DataType="vm:LogContentViewModel" IsVisible="False" Cursor="Arrow"
+                  IsEnabled="{Binding Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}"
+                  ToolTip.Tip="复制全部日志" AutomationProperties.Name="复制全部日志"
+                  Click="OnCopyLog">
+            <Path Classes="glyph" />
+          </Button>
+
+          <ToggleButton Grid.Column="2" Classes="panelButton" IsVisible="{Binding IsFloating}"
                         IsChecked="{Binding IsTopmost, Mode=TwoWay}"
                         ToolTip.Tip="始终置顶" AutomationProperties.Name="始终置顶">
             <Path Width="16" Height="16" Stroke="{Binding $parent[ToggleButton].Foreground}" StrokeThickness="1.5"
                   Data="M 4,2 H 12 M 5,2 V 7 L 3,9 V 10 H 13 V 9 L 11,7 V 2 M 8,10 V 15" />
           </ToggleButton>
 
-          <Button Grid.Column="2" Classes="panelButton" Command="{Binding ToggleFloatCommand}"
+          <Button Grid.Column="3" Classes="panelButton" Command="{Binding ToggleFloatCommand}"
                   ToolTip.Tip="{Binding FloatLabel}" AutomationProperties.Name="{Binding FloatLabel}">
             <Grid Width="16" Height="16">
               <Path IsVisible="{Binding !IsFloating}" Stroke="{DynamicResource StrongForeground}" StrokeThickness="1.4"
@@ -38,7 +67,7 @@
             </Grid>
           </Button>
 
-          <Button Grid.Column="3" Classes="panelButton" Margin="0,0,4,0"
+          <Button Grid.Column="4" Classes="panelButton" Margin="0,0,4,0"
                   Command="{Binding CloseCommand}" ToolTip.Tip="关闭面板" AutomationProperties.Name="关闭面板">
             <Path Width="16" Height="16" Stroke="{DynamicResource StrongForeground}" StrokeThickness="1.4"
                   Data="M 3,3 L 13,13 M 13,3 L 3,13" />
