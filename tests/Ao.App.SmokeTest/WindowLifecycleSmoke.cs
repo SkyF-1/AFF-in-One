@@ -1,0 +1,165 @@
+using Ao.App.Settings;
+using Ao.App.ViewModels;
+using Ao.App.Views;
+using Ao.Core.Preferences;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+
+/// <summary>在独立配置下运行真实的桌面生命周期，唯一连接目标是本进程的测试桥。</summary>
+internal static class WindowLifecycleSmoke
+{
+    public static void Run(Action<string, bool> check, bool menuExit)
+    {
+        var desktop = (IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
+        var main = (MainWindow)desktop.MainWindow!;
+        var model = (MainWindowViewModel)main.DataContext!;
+        int exits = 0;
+        desktop.Exit += (_, _) => exits++;
+        using var subscription = Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) =>
+        {
+            window.Opacity = 0;
+            window.ShowInTaskbar = false;
+            window.ShowActivated = false;
+        });
+        FloatingPanelWindow Floating(PanelViewModel panel) => desktop.Windows.OfType<FloatingPanelWindow>()
+            .Single(w => w.DataContext == panel);
+
+        check("主窗口控制应用生命周期", desktop.ShutdownMode == ShutdownMode.OnMainWindowClose);
+        main.Show();
+        Dispatcher.UIThread.RunJobs();
+        main.UpdateLayout();
+        model.TogglePanelCommand.Execute(model.Panels.Single(p => p.Id == "log"));
+        var edit = model.RightPanel!;
+        var log = model.BottomPanel!;
+        var overview = model.FarRightPanel!;
+        edit.ToggleFloatCommand.Execute(null);
+        log.ToggleFloatCommand.Execute(null);
+        overview.IsTopmost = true;
+        overview.ToggleFloatCommand.Execute(null);
+        model.OpenStatisticsCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        check("多浮窗首次打开错开位置，置顶与标题绑定有效",
+            Floating(edit).Position != Floating(log).Position && Floating(overview).Topmost &&
+            Floating(overview).Title == overview.Title);
+        check("浮窗保持独立，统计窗口跟随主窗口", Floating(edit).Owner == null &&
+            desktop.Windows.OfType<StatisticsWindow>().Single().Owner == main);
+        main.WindowState = WindowState.Minimized;
+        Dispatcher.UIThread.RunJobs();
+        check("最小化主窗口保留独立浮窗", Floating(overview).IsVisible &&
+            Floating(overview).WindowState == WindowState.Normal && Floating(edit).IsVisible);
+        main.WindowState = WindowState.Normal;
+
+        void CancelClose(object? sender, WindowClosingEventArgs e) => e.Cancel = true;
+        main.Closing += CancelClose;
+        model.ExitCommand.Execute(null);
+        main.Closing -= CancelClose;
+        check("菜单退出可取消，取消时保留全部窗口且不写布局", desktop.Windows.Count == 5 &&
+            exits == 0 && !File.Exists(SettingsPaths.WorkspaceFile));
+
+        var editWindow = Floating(edit);
+        var screen = main.Screens.ScreenFromWindow(main) ?? main.Screens.Primary!;
+        editWindow.Width = 388;
+        editWindow.Height = 266;
+        editWindow.Position = new PixelPoint(screen.WorkingArea.X + 50, screen.WorkingArea.Y + 65);
+        Dispatcher.UIThread.RunJobs();
+        var position = editWindow.Position;
+        editWindow.Close();
+        check("系统关闭浮窗同步菜单和停靠区", !edit.IsOpen && !edit.IsFloating &&
+            edit.CheckMark.Trim() == "" && !model.HasRightPanel && editWindow.HostViewModel == null);
+        model.TogglePanelCommand.Execute(edit);
+        check("一次菜单点击即可找回面板", model.RightPanel == edit);
+        edit.ToggleFloatCommand.Execute(null);
+        bool Restored(FloatingPanelWindow window) => window.Position == position &&
+            Math.Abs(window.Width - 388) < 1 && Math.Abs(window.Height - 266) < 1;
+        check("浮窗再次打开恢复位置和尺寸", Restored(Floating(edit)));
+        edit.ToggleFloatCommand.Execute(null);
+        check("回停靠区时面板仍打开", model.RightPanel == edit && edit.IsOpen && !edit.IsFloating);
+        edit.ToggleFloatCommand.Execute(null);
+        log.CloseCommand.Execute(null);
+        check("标题栏关闭浮窗同步模型", !log.IsOpen && !log.IsFloating && !model.HasBottomPanel);
+        model.TogglePanelCommand.Execute(log);
+        log.ToggleFloatCommand.Execute(null);
+        Floating(overview).SnapRight(screen);
+
+        main.DataContext = null;
+        model.SaveWorkspace(300, 320, 220, main.Width, main.Height, main.Position.X, main.Position.Y, false);
+        var layout = WorkspaceStore.Load(SettingsPaths.WorkspaceFile, out _);
+        layout.Panels.Single(p => p.Id == log.Id).FloatingWindow = new(900000, -900000, 50000, 50000);
+        check("写入离屏测试布局", WorkspaceStore.Save(SettingsPaths.WorkspaceFile, layout) == null);
+        var replacement = new MainWindowViewModel();
+        main.DataContext = replacement;
+        edit.ToggleFloatCommand.Execute(null);
+        edit.ToggleFloatCommand.Execute(null);
+        model.ExitCommand.Execute(null);
+        check("切换工作区解除旧面板和退出事件", desktop.Windows.Count == 4 && main.IsVisible &&
+            desktop.Windows.OfType<FloatingPanelWindow>().All(w => w.HostViewModel == replacement));
+        DisposeModel(model);
+        model = replacement;
+        edit = model.Panels.Single(p => p.Id == "edit");
+        overview = model.Panels.Single(p => p.Id == "overview");
+        var restoredLog = Floating(model.Panels.Single(p => p.Id == "log"));
+        var target = main.Screens.ScreenFromWindow(restoredLog)!;
+        check("离屏或过大的浮窗恢复到可用工作区", target.WorkingArea.Contains(restoredLog.Position) &&
+            restoredLog.Width * target.Scaling <= target.WorkingArea.Width + 1 &&
+            restoredLog.Height * target.Scaling <= target.WorkingArea.Height + 1);
+        check("重新读取工作区保留位置、置顶和贴边", Restored(Floating(edit)) &&
+            Floating(overview).IsRightSnapped && Floating(overview).Topmost);
+
+        using var bridge = new SelectionFilterBridge { HoldEdits = true };
+        model.Preferences.Connection.Host = "127.0.0.1";
+        model.Preferences.Connection.Port = bridge.Port;
+        model.ConnectCommand.Execute(null);
+        PumpUntil(() => model.IsConnected && !model.Busy && model.Overview.Scene != null);
+        model.TransformEditor.ApplyCommand.Execute(null);
+        PumpUntil(() => bridge.EditReceived.Task.IsCompleted);
+        model.OpenStatisticsCommand.Execute(null);
+        if (menuExit) model.ExitCommand.Execute(null);
+        else main.Close();
+        if (main.IsVisible) main.Close();
+        // BridgeClient 单次请求要等 5 秒才超时，退出必须主动取消。
+        PumpUntil(() => exits == 1 && bridge.Disconnected, 4000);
+        check("退出时取消在途编辑，断开桥接，重复关闭只退出一次",
+            !model.IsConnected && !model.Busy && model.DisposeAsync().IsCompletedSuccessfully && exits == 1);
+        check("主窗口退出无残留浮窗或统计窗口", desktop.Windows.Count == 0);
+
+        var workspace = WorkspaceStore.Load(SettingsPaths.WorkspaceFile, out var warning);
+        var saved = workspace.Panels.Single(p => p.Id == edit.Id);
+        var navigation = workspace.Panels.Single(p => p.Id == overview.Id);
+        check("退出保存浮动状态、位置、尺寸和总览贴边", warning == null &&
+            saved is { IsOpen: true, IsFloating: true, FloatingWindow: { } bounds } &&
+            bounds.X == position.X && bounds.Y == position.Y &&
+            Math.Abs(bounds.Width - 388) < 1 && Math.Abs(bounds.Height - 266) < 1 &&
+            navigation is { IsFloating: true, IsTopmost: true, FloatingWindow.RightSnapped: true });
+    }
+
+    internal static void Preview(Window main, string name)
+    {
+        var content = main.GetVisualChildren().OfType<Control>().First();
+        using var bitmap = new RenderTargetBitmap(PixelSize.FromSize(content.Bounds.Size, 1));
+        bitmap.Render(content);
+        bitmap.Save(Path.Combine(AppContext.BaseDirectory, name + ".png"));
+    }
+
+    internal static void DisposeModel(MainWindowViewModel model)
+    {
+        var disposed = model.DisposeAsync().AsTask();
+        PumpUntil(() => disposed.IsCompleted);
+        disposed.GetAwaiter().GetResult();
+    }
+
+    private static void PumpUntil(Func<bool> condition, int timeoutMs = 8000)
+    {
+        var timeout = Environment.TickCount64 + timeoutMs;
+        while (!condition() && Environment.TickCount64 < timeout)
+        {
+            Dispatcher.UIThread.RunJobs();
+            Thread.Sleep(10);
+        }
+        if (!condition()) throw new TimeoutException("窗口生命周期测试等待超时。");
+    }
+}

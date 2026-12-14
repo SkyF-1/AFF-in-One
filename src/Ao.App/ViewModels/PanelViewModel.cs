@@ -1,3 +1,5 @@
+using Ao.App.Settings;
+
 namespace Ao.App.ViewModels;
 
 /// <summary>面板的停靠区域。</summary>
@@ -13,7 +15,10 @@ public enum DockPosition
     Right,
 
     /// <summary>底部。</summary>
-    Bottom
+    Bottom,
+
+    /// <summary>主工作区右侧的窄导航区域。</summary>
+    FarRight
 }
 
 /// <summary>面板状态的宿主：负责浮动、停靠与关闭时的布局调整。</summary>
@@ -56,6 +61,7 @@ public sealed class PanelViewModel : ObservableObject
         Title = title;
         Content = content;
         _dock = dock;
+        DefaultDock = dock;
         _host = host;
 
         CloseCommand = new RelayCommand(() => _host.ClosePanel(this));
@@ -70,6 +76,9 @@ public sealed class PanelViewModel : ObservableObject
 
     /// <summary>内容视图模型。</summary>
     public object Content { get; }
+
+    internal FloatingWindowState? FloatingWindow { get; set; }
+    internal DockPosition DefaultDock { get; }
 
     /// <summary>当前停靠区域。</summary>
     public DockPosition Dock
@@ -92,8 +101,14 @@ public sealed class PanelViewModel : ObservableObject
     public bool IsFloating
     {
         get => _isFloating;
-        internal set => Set(ref _isFloating, value);
+        internal set
+        {
+            if (Set(ref _isFloating, value)) OnPropertyChanged(nameof(FloatLabel));
+        }
     }
+
+    /// <summary>标题栏按钮的下一步操作。</summary>
+    public string FloatLabel => IsFloating ? "停靠到主窗口" : "浮动窗口";
 
     /// <summary>浮动时是否始终置顶。</summary>
     public bool IsTopmost

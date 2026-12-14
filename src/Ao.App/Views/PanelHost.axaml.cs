@@ -21,6 +21,13 @@ public partial class PanelHost : UserControl
         HeaderBar.PointerPressed += OnHeaderPointerPressed;
         HeaderBar.PointerMoved += OnHeaderPointerMoved;
         HeaderBar.PointerReleased += OnHeaderPointerReleased;
+        HeaderBar.PointerCaptureLost += (_, _) =>
+        {
+            this.FindAncestorOfType<FloatingPanelWindow>()?.CancelPanelMove();
+            this.FindAncestorOfType<MainWindow>()?.ClearDropTarget();
+            _dragPanel = null;
+            _dragging = false;
+        };
     }
 
     private void OnHeaderPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -35,11 +42,19 @@ public partial class PanelHost : UserControl
         }
 
         if (DataContext is not PanelViewModel panel) return;
+        if (e.ClickCount == 2)
+        {
+            panel.ToggleFloatCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
 
         // 浮动窗口：拖动标题栏移动窗口
         if (this.FindAncestorOfType<FloatingPanelWindow>() is { } floating)
         {
-            floating.BeginMoveDrag(e);
+            floating.BeginPanelMove(e);
+            e.Pointer.Capture(HeaderBar);
+            e.Handled = true;
             return;
         }
 
@@ -51,6 +66,7 @@ public partial class PanelHost : UserControl
 
     private void OnHeaderPointerMoved(object? sender, PointerEventArgs e)
     {
+        if (this.FindAncestorOfType<FloatingPanelWindow>()?.ContinuePanelMove(e) == true) { e.Handled = true; return; }
         if (_dragPanel == null) return;
 
         Point position = e.GetPosition(this);
@@ -68,6 +84,8 @@ public partial class PanelHost : UserControl
 
     private void OnHeaderPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (this.FindAncestorOfType<FloatingPanelWindow>()?.EndPanelMove(e) == true)
+        { e.Pointer.Capture(null); e.Handled = true; return; }
         if (_dragPanel == null) return;
 
         if (this.FindAncestorOfType<MainWindow>() is { } main)
@@ -98,7 +116,7 @@ public partial class PanelHost : UserControl
             "ResizeSouthEast" => WindowEdge.SouthEast,
             _ => WindowEdge.SouthEast
         };
-        floating.BeginResizeDrag(edge, e);
+        floating.ResizePanel(edge, e);
         e.Handled = true;
     }
 }

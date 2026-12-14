@@ -29,6 +29,7 @@ public sealed class ArcadeSession : IAsyncDisposable
     private BridgeClient? _client;
     private CancellationTokenSource? _pollCts;
     private Task? _pollTask;
+    private Task? _disposeTask;
     private long _revision = -1;
     private string _chartId = "";
 
@@ -157,6 +158,7 @@ public sealed class ArcadeSession : IAsyncDisposable
     /// <summary>断开连接并停止轮询；可重复调用。</summary>
     public async Task DisconnectAsync()
     {
+        Task? polling = _pollTask;
         StopPolling();
 
         BridgeClient? client = _client;
@@ -172,6 +174,12 @@ public sealed class ArcadeSession : IAsyncDisposable
             catch
             {
             }
+        }
+
+        if (polling != null)
+        {
+            try { await polling.ConfigureAwait(false); }
+            catch (OperationCanceledException) { /* 轮询可能在第一次调度前即被取消。 */ }
         }
 
         if (Connection != ConnectionState.Disconnected)
@@ -649,9 +657,13 @@ public sealed class ArcadeSession : IAsyncDisposable
 
     /// <summary>关闭连接并释放内部资源。</summary>
     /// <returns>释放完成的任务。</returns>
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync() => new(_disposeTask ??= DisposeCoreAsync());
+
+    private async Task DisposeCoreAsync()
     {
         await DisconnectAsync().ConfigureAwait(false);
+        // 断开连接会唤醒未完成的请求；等其 finally 释放操作锁后再销毁锁。
+        await _op.WaitAsync().ConfigureAwait(false);
         _op.Dispose();
     }
 

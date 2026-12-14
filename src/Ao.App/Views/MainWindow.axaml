@@ -10,6 +10,26 @@
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource AppBackground}">
 
+  <Window.Styles>
+    <Style Selector="Border.dockTarget">
+      <Setter Property="Background" Value="{DynamicResource PanelBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource SubtleForeground}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="BoxShadow" Value="0 3 12 0 #30000000" />
+      <Setter Property="Width" Value="104" />
+      <Setter Property="Height" Value="52" />
+    </Style>
+    <Style Selector="Border.dockTarget.selected">
+      <Setter Property="Background" Value="{DynamicResource DropHighlight}" />
+      <Setter Property="BorderThickness" Value="3" />
+    </Style>
+    <Style Selector="Border.dockTarget TextBlock">
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+  </Window.Styles>
   <DockPanel>
 
     <!-- 顶部菜单栏 -->
@@ -115,6 +135,7 @@
     </Border>
 
     <!-- 停靠区域（拖动分隔条可调整面板大小） -->
+    <Grid x:Name="WorkspaceGrid" ColumnDefinitions="*,6,240">
     <Grid x:Name="DockArea" Margin="6">
       <Grid.RowDefinitions>
         <RowDefinition Height="*" />
@@ -172,6 +193,21 @@
         <Border CornerRadius="6" IsHitTestVisible="False"
                 Background="{DynamicResource DropHighlight}" IsVisible="{Binding IsDropBottom}" />
       </Grid>
+    </Grid>
+      <GridSplitter x:Name="OverviewSplitter" Grid.Column="1" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                    Background="Transparent" IsVisible="{Binding HasFarRightPanel}" />
+      <Border Grid.Column="2" Margin="0,6,6,6" IsVisible="{Binding HasFarRightPanel}">
+        <views:PanelHost DataContext="{Binding FarRightPanel}" />
+      </Border>
+      <Border Grid.Column="2" Background="{DynamicResource DropHighlight}" IsHitTestVisible="False"
+              IsVisible="{Binding IsDropFarRight}" />
+      <Canvas x:Name="DockGuide" Grid.ColumnSpan="3" IsHitTestVisible="False" IsVisible="False">
+        <Border Classes="dockTarget" Classes.selected="{Binding IsDropLeft}" Tag="Left"><TextBlock Text="左侧" /></Border>
+        <Border Classes="dockTarget" Classes.selected="{Binding IsDropCenter}" Tag="Center"><TextBlock Text="中央" /></Border>
+        <Border Classes="dockTarget" Classes.selected="{Binding IsDropRight}" Tag="Right"><TextBlock Text="右侧" /></Border>
+        <Border Classes="dockTarget" Classes.selected="{Binding IsDropBottom}" Tag="Bottom"><TextBlock Text="底部" /></Border>
+        <Border Classes="dockTarget" Classes.selected="{Binding IsDropFarRight}" Tag="FarRight"><TextBlock Text="最右侧" /></Border>
+      </Canvas>
     </Grid>
   </DockPanel>
 </Window>

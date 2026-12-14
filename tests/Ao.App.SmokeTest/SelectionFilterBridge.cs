@@ -97,6 +97,10 @@ internal sealed class SelectionFilterBridge : IDisposable
                 {
                     switch (method)
                     {
+                        case "edit.transaction":
+                            result = new EditTransactionResult { ChartId = "filter-ui", Revision = 1,
+                                SelectionIds = _selected.ToList(), Upserted = _notes.Where(n => n.Id == 1).ToList() };
+                            break;
                         case "chart.info":
                             result = new AffChartInfo { ChartId = "filter-ui", Revision = 1, ChartLoaded = true,
                                 AffPath = Chart, Difficulty = 2 };

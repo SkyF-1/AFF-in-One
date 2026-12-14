@@ -9,7 +9,7 @@ namespace Ao.App.Settings;
 /// 与 <see cref="AoPreferences"/> 分开保存：这里的内容由程序自动维护，
 /// 不放进首选项对话框，否则用户拖完面板还得点“确定”。
 /// </remarks>
-public sealed class WorkspaceState
+public sealed class WorkspaceState : WorkspaceLayout
 {
     /// <summary>当前结构版本。</summary>
     public const int CurrentSchemaVersion = 1;
@@ -32,16 +32,26 @@ public sealed class WorkspaceState
     /// <summary>主窗口是否最大化。</summary>
     public bool WindowMaximized { get; set; }
 
+    /// <summary>用户保存的具名布局。与当前窗口的自动恢复状态分开。</summary>
+    public Dictionary<string, WorkspaceLayout> Layouts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>可在同一主窗口内切换的面板及分隔条布局。</summary>
+public class WorkspaceLayout
+{
     /// <summary>左侧面板宽度。</summary>
     public double LeftWidth { get; set; } = 300;
 
     /// <summary>右侧面板宽度。</summary>
     public double RightWidth { get; set; } = 320;
 
+    /// <summary>右侧导航区域宽度。</summary>
+    public double OverviewWidth { get; set; } = 240;
+
     /// <summary>底部面板高度。</summary>
     public double BottomHeight { get; set; } = 220;
 
-    /// <summary>四个面板的停靠、开关与浮动状态。</summary>
+    /// <summary>各面板的停靠、开关与浮动状态。</summary>
     public List<PanelLayoutState> Panels { get; set; } = new();
 }
 
@@ -62,7 +72,13 @@ public sealed class PanelLayoutState
 
     /// <summary>浮动时是否置顶。</summary>
     public bool IsTopmost { get; set; }
+
+    /// <summary>上次浮动的位置与尺寸；早期工作区没有此字段。</summary>
+    public FloatingWindowState? FloatingWindow { get; set; }
 }
+
+/// <summary>位置用屏幕物理像素，尺寸用逻辑像素。贴边总览保留拖离时的高度。</summary>
+public sealed record FloatingWindowState(int X, int Y, double Width, double Height, bool RightSnapped = false);
 
 /// <summary>工作区状态文件的读写。</summary>
 public static class WorkspaceStore
@@ -74,14 +90,28 @@ public static class WorkspaceStore
     public static WorkspaceState Load(string path, out string? warning)
     {
         WorkspaceState state = JsonFile<WorkspaceState>.Load(path, out warning);
-        state.Panels ??= new List<PanelLayoutState>();
-
         state.WindowWidth = Math.Clamp(state.WindowWidth, 1000, 10000);
         state.WindowHeight = Math.Clamp(state.WindowHeight, 680, 10000);
+        Normalize(state);
+        var layouts = new Dictionary<string, WorkspaceLayout>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, layout) in state.Layouts ?? new())
+        {
+            if (string.IsNullOrWhiteSpace(name) || layout == null) continue;
+            Normalize(layout);
+            layouts[name.Trim()] = layout;
+        }
+        state.Layouts = layouts;
+        return state;
+    }
+
+    private static void Normalize(WorkspaceLayout state)
+    {
+        state.Panels ??= new();
+        state.Panels.RemoveAll(p => p == null || string.IsNullOrWhiteSpace(p.Id));
         state.LeftWidth = Math.Clamp(state.LeftWidth, 120, 1200);
         state.RightWidth = Math.Clamp(state.RightWidth, 120, 1200);
+        state.OverviewWidth = double.IsFinite(state.OverviewWidth) ? Math.Clamp(state.OverviewWidth, 160, 1200) : 240;
         state.BottomHeight = Math.Clamp(state.BottomHeight, 80, 900);
-        return state;
     }
 
     /// <summary>保存工作区状态。</summary>

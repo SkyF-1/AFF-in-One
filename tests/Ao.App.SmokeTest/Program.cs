@@ -1,7 +1,8 @@
-using Ao.App.Settings;
+﻿using Ao.App.Settings;
 using Ao.App.ViewModels;
 using Ao.App.Views;
 using Ao.Core.Analysis;
+using Ao.Core.Navigation;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -16,9 +17,7 @@ Environment.SetEnvironmentVariable("AO_CONFIG_DIR", smokeConfig);
 
 AppBuilder.Configure<Ao.App.App>()
     .UsePlatformDetect()
-    .SetupWithoutStarting();
-
-using var viewModel = new MainWindowViewModel();
+    .SetupWithClassicDesktopLifetime(Array.Empty<string>());
 
 int failures = 0;
 void Check(string name, bool ok)
@@ -36,11 +35,21 @@ void Check(string name, bool ok)
 Check("测试配置目录已隔离",
     Ao.Core.Preferences.SettingsPaths.ConfigDirectory == Path.GetFullPath(smokeConfig));
 
-Check("默认布局",
-    viewModel.LeftPanel?.Id == "project" &&
+if (args.Contains("--windows-only")) return FinishTests();
+var viewModel = new MainWindowViewModel();
+
+Check("标准编辑布局折叠工程和日志",
+    !viewModel.HasLeftPanel &&
     viewModel.CenterPanel?.Id == "selection" &&
     viewModel.RightPanel?.Id == "edit" &&
-    viewModel.BottomPanel?.Id == "log");
+    !viewModel.HasBottomPanel);
+
+Check("谱面总览默认独立停靠在更右侧", viewModel.FarRightPanel?.Id == "overview");
+PanelViewModel overviewPanel = viewModel.Panels.Single(p => p.Id == "overview");
+overviewPanel.ToggleFloatCommand.Execute(null);
+Check("浮动导航保留原编辑区域", !viewModel.HasFarRightPanel && viewModel.RightPanel?.Id == "edit");
+overviewPanel.ToggleFloatCommand.Execute(null);
+Check("导航可以重新停靠", viewModel.FarRightPanel?.Id == "overview");
 
 Check("编辑面板包含三个标签",
     viewModel.Edit.Categories.Count == 3 &&
@@ -137,6 +146,9 @@ var released = new PointerReleasedEventArgs(
 pointerBox.RaiseEvent(released);
 Check("释放后保留拖拽结果", Math.Abs(pointerVm.ToDouble() - 0.6) < 1e-9);
 
+viewModel.ApplyLayout(MainWindowViewModel.FullLayout);
+Check("完整工作区显示五个面板", viewModel.Panels.All(p => p.IsOpen && !p.IsFloating) &&
+     viewModel.LeftPanel?.Id == "project" && viewModel.BottomPanel?.Id == "log");
 PanelViewModel logPanel = viewModel.Panels.First(p => p.Id == "log");
 logPanel.CloseCommand.Execute(null);
 Check("关闭日志后面板收起", !logPanel.IsOpen && !viewModel.HasBottomPanel);
@@ -153,7 +165,7 @@ Check("移动到右侧会与编辑面板互换位置",
 
 viewModel.ResetLayoutCommand.Execute(null);
 Check("恢复默认布局",
-    viewModel.LeftPanel?.Id == "project" && viewModel.RightPanel?.Id == "edit");
+    !viewModel.HasLeftPanel && project.Dock == DockPosition.Left && viewModel.RightPanel?.Id == "edit");
 
 PanelViewModel edit = viewModel.Panels.First(p => p.Id == "edit");
 edit.ToggleFloatCommand.Execute(null);
@@ -332,6 +344,7 @@ Check("快捷键可以恢复默认", quickSplitRow.Gesture == "Ctrl+Shift+C");
 var keepShortcuts = Ao.Core.Preferences.AoPreferences.CreateDefault();
 keepShortcuts.Normalize();
 keepShortcuts.Shortcuts.Edit[Ao.Core.Editing.EditShortcutCatalog.QuickSplit] = "Ctrl+Alt+K";
+keepShortcuts.Shortcuts.Navigation[NavigationShortcutCatalog.PanView] = "Alt+Right";
 Ao.Core.Preferences.AoPreferences? kept = null;
 var keepViewModel = new PreferencesViewModel(
     keepShortcuts,
@@ -340,6 +353,7 @@ var keepViewModel = new PreferencesViewModel(
 keepViewModel.ApplyCommand.Execute(null);
 Check("保存首选项不会重置快捷键",
     kept?.Shortcuts.Edit[Ao.Core.Editing.EditShortcutCatalog.QuickSplit] == "Ctrl+Alt+K");
+Check("保存首选项不会覆盖自定义导航手势", kept?.Shortcuts.Navigation[NavigationShortcutCatalog.PanView] == "Alt+Right");
 
 shortcutViewModel.Rows[1].ChangeCommand.Execute(null);
 bool conflictHandled = shortcutViewModel.HandleKey(Key.Left, KeyModifiers.Control);
@@ -348,11 +362,16 @@ shortcutViewModel.HandleKey(Key.Escape, KeyModifiers.None);
 Check("Esc 取消捕获", !shortcutViewModel.IsCapturing);
 
 var shortcutWindow = new ShortcutSettingsWindow { DataContext = shortcutViewModel };
-shortcutWindow.Measure(new Size(500, 360));
-shortcutWindow.Arrange(new Rect(0, 0, 500, 360));
+shortcutWindow.Opacity = 0;
+shortcutWindow.ShowActivated = false;
+shortcutWindow.Show();
+Dispatcher.UIThread.RunJobs();
+shortcutWindow.UpdateLayout();
 Check("快捷键设置窗口包含 12 个更改按钮",
     shortcutWindow.GetVisualDescendants().OfType<Button>()
         .Count(button => button.Content?.ToString() == "更改") == 12);
+
+shortcutWindow.Close();
 
 var recentFolder = Path.Combine(smokeConfig, "chart-folder");
 Directory.CreateDirectory(recentFolder);
@@ -387,8 +406,8 @@ var recentFolderVm = new RecentFolderMenuItemViewModel(recentFolder, _ => { });
 Check("最近谱面文件夹只列出 A+ 可打开的文件",
     recentFolderVm.Charts.Select(c => c.FileName).SequenceEqual(new[] { "0.aff", "2.aff" }));
 
-using (var recentViewModel = new MainWindowViewModel())
 {
+    var recentViewModel = new MainWindowViewModel();
     recentViewModel.RefreshRecentMenus();
     Check("最近谱面菜单按持久化记录生成",
         recentViewModel.RecentFolders.Any(folder =>
@@ -411,6 +430,7 @@ using (var recentViewModel = new MainWindowViewModel())
         recentMenu != null &&
         ReferenceEquals(recentMenu.Items.OfType<MenuItem>().FirstOrDefault(), folderItem) &&
         folderItem?.Items.Count > 0);
+    WindowLifecycleSmoke.DisposeModel(recentViewModel);
 }
 
 // ------------------------------------------------------------ 统计信息窗口
@@ -513,8 +533,12 @@ Check("分布可以收起", !distribution.IsExpanded && distribution.Glyph == "�
 distribution.ToggleCommand.Execute(null);
 
 var statisticsWindow = new StatisticsWindow { DataContext = statisticsViewModel };
-statisticsWindow.Measure(new Size(780, 780));
-statisticsWindow.Arrange(new Rect(0, 0, 780, 780));
+statisticsWindow.Opacity = 0;
+statisticsWindow.ShowActivated = false;
+statisticsWindow.Show();
+Dispatcher.UIThread.RunJobs();
+statisticsWindow.UpdateLayout();
+WindowLifecycleSmoke.Preview(statisticsWindow, "statistics");
 Check("统计窗口包含排列选择",
     statisticsWindow.GetVisualDescendants().OfType<ComboBox>().Any());
 Check("统计窗口显示按特征树",
@@ -533,11 +557,11 @@ Check("统计树列宽与表头对齐",
     Math.Abs(treeHeaderGrid.Bounds.Width - treeRowButton.Bounds.Width) < 2);
 
 statisticsViewModel.SelectedTreeModeIndex = 0;
+Dispatcher.UIThread.RunJobs();
 statisticsWindow.UpdateLayout();
-statisticsWindow.Measure(new Size(780, 780));
-statisticsWindow.Arrange(new Rect(0, 0, 780, 780));
 Check("切换回按语句排列（视图模型）",
     statisticsViewModel.Tree!.Rows.Any(row => row.Name == "音弧（Arc）"));
+statisticsWindow.Close();
 
 var statementWindow = new StatisticsWindow { DataContext = statisticsViewModel };
 statementWindow.Measure(new Size(780, 780));
@@ -781,6 +805,12 @@ viewModel.Edit.SelectedCategory = viewModel.Edit.Categories[2];
 window.Measure(new Size(1180, 760));
 window.Arrange(new Rect(0, 0, 1180, 760));
 Console.WriteLine("PASS  MainWindow 布局完成");
+double overviewDockWidth = window.FindControl<Grid>("WorkspaceGrid")!.ColumnDefinitions[2].ActualWidth;
+window.Width = 1500;
+window.Measure(new Size(1500, 760)); window.Arrange(new Rect(0, 0, 1500, 760));
+Check("主窗口拉宽后导航停靠列仍保持固定宽度", overviewDockWidth == viewModel.Overview.PanelWidth + 8 &&
+    window.FindControl<Grid>("WorkspaceGrid")!.ColumnDefinitions[2].ActualWidth == overviewDockWidth);
+Check("导航列不允许拖动分隔条拉宽", !window.FindControl<GridSplitter>("OverviewSplitter")!.IsEnabled);
 
 var floating = new FloatingPanelWindow
 {
@@ -796,15 +826,24 @@ Check("浮动窗口提供八个边缘拉伸区",
 Check("日志为可选择复制的只读文本框",
     floating.GetVisualDescendants().OfType<TextBox>().Any(t => t.IsReadOnly && t.IsHitTestVisible));
 
-try
-{
-    Directory.Delete(smokeConfig, recursive: true);
-}
-catch
-{
-    // 临时目录清理失败不影响测试结果。
-}
-
 Console.WriteLine();
-Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} TEST(S) FAILED");
-return failures == 0 ? 0 : 1;
+OverviewSmoke.Run(Check, viewModel);
+// 生命周期测试会结束 UI 调度器，先排空其余测试窗口的异步清理。
+WindowLifecycleSmoke.DisposeModel(viewModel);
+return FinishTests();
+
+int FinishTests()
+{
+    WindowLifecycleSmoke.Run(Check, args.Contains("--menu-exit"));
+    try
+    {
+        Directory.Delete(smokeConfig, recursive: true);
+    }
+    catch
+    {
+        // 临时目录清理失败不影响测试结果。
+    }
+
+    Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} TEST(S) FAILED");
+    return failures == 0 ? 0 : 1;
+}

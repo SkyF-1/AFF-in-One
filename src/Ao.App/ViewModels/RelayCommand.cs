@@ -36,6 +36,7 @@ public sealed class AsyncRelayCommand : ICommand
     private readonly Func<Task> _execute;
     private readonly Func<bool>? _canExecute;
     private bool _running;
+    internal Task Execution { get; private set; } = Task.CompletedTask;
 
     /// <summary>创建命令。</summary>
     /// <param name="execute">异步执行体。</param>
@@ -55,12 +56,13 @@ public sealed class AsyncRelayCommand : ICommand
     /// <inheritdoc />
     public async void Execute(object? parameter)
     {
-        if (_running) return;
+        if (!CanExecute(parameter)) return;
         _running = true;
         RaiseCanExecuteChanged();
         try
         {
-            await _execute();
+            Execution = _execute();
+            await Execution;
         }
         finally
         {

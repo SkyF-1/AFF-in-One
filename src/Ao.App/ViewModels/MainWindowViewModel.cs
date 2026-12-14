@@ -12,7 +12,6 @@ using Ao.Core.Editing;
 using Ao.Core.Preferences;
 using Ao.Core.Session;
 using Avalonia;
-using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -20,12 +19,12 @@ using Avalonia.Threading;
 namespace Ao.App.ViewModels;
 
 /// <summary>
-/// 主窗口的视图模型：组合四个面板，把界面动作转成业务调用。
+/// 主窗口的视图模型：组合工作面板和谱面总览，把界面动作转成业务调用。
 /// </summary>
 /// <remarks>
 /// 停靠/浮动/拖拽是这套自绘面板的核心；业务规则在 <c>Ao.Core</c>。
 /// </remarks>
-public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposable
+public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, IAsyncDisposable
 {
     private readonly ArcadeSession _session;
     private readonly EditService _editService;
@@ -33,13 +32,15 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     private readonly PreferencesStore _preferencesStore;
     private readonly WorkspaceState _workspace;
     private readonly RecentChartsState _recentCharts;
-    private readonly CancellationTokenSource _startupCancellation = new();
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly CancellationToken _stopping;
+    private Task? _startupTask;
+    private Task? _shutdownTask;
     private readonly SemaphoreSlim _editGate = new(1, 1);
     private readonly List<(string Action, KeyGesture Gesture)> _editShortcuts = new();
 
     private AoPreferences _preferences;
     private string? _lastRecordedAffPath;
-    private bool _startupStarted;
     private string _statusText = "未连接";
     private bool _isConnected;
     private bool _busy;
@@ -48,6 +49,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     /// <summary>创建视图模型、面板与命令。</summary>
     public MainWindowViewModel()
     {
+        _stopping = _lifetime.Token;
         _preferencesStore = new PreferencesStore(SettingsPaths.PreferencesFile);
         _preferences = _preferencesStore.Load(out string? preferencesWarning);
         ApplyTheme(_preferences.Appearance.Theme);
@@ -57,32 +59,33 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
         Log = new LogContentViewModel(_preferences.Logs.MaxLines);
 
-        _session = new ArcadeSession(action => Dispatcher.UIThread.Post(action));
+        _session = new ArcadeSession(PostWhileRunning);
         _session.StateChanged += OnSessionStateChanged;
-        _session.Log += message => Dispatcher.UIThread.Post(() => Log.Append(message));
+        _session.Log += OnSessionLog;
         _session.ShortcutInvoked += OnShortcutInvoked;
         _session.PointerSplitRequested += OnPointerSplitRequested;
         _session.PointerToolChanged += OnPointerToolChanged;
         _editService = new EditService(_session);
         _statisticsService = new ChartStatisticsService(_session);
-        SelectionFilter = new SelectionFilterViewModel(_session, Log.Append);
+        SelectionFilter = new SelectionFilterViewModel(_session, Log.Append, _stopping);
 
-        ConnectCommand = new AsyncRelayCommand(ConnectAsync);
-        DisconnectCommand = new AsyncRelayCommand(DisconnectAsync, () => _session.IsConnected);
-        RefreshCommand = new AsyncRelayCommand(RefreshAsync, () => _session.IsConnected);
-        UndoCommand = new AsyncRelayCommand(UndoAsync, () => _session.IsConnected);
-        RedoCommand = new AsyncRelayCommand(RedoAsync, () => _session.IsConnected);
-        CutCommand = new AsyncRelayCommand(CutAsync, () => _session.IsConnected);
-        CopyCommand = new AsyncRelayCommand(CopyAsync, () => _session.IsConnected);
+        ConnectCommand = new AsyncRelayCommand(ConnectAsync, () => !Busy && !_stopping.IsCancellationRequested);
+        bool SessionReady() => _session.IsConnected && !Busy && !_stopping.IsCancellationRequested;
+        DisconnectCommand = new AsyncRelayCommand(DisconnectAsync, SessionReady);
+        RefreshCommand = new AsyncRelayCommand(RefreshAsync, SessionReady);
+        UndoCommand = new AsyncRelayCommand(UndoAsync, SessionReady);
+        RedoCommand = new AsyncRelayCommand(RedoAsync, SessionReady);
+        CutCommand = new AsyncRelayCommand(CutAsync, SessionReady);
+        CopyCommand = new AsyncRelayCommand(CopyAsync, SessionReady);
         PasteCommand = new AsyncRelayCommand(
             PasteAsync,
-            () => _session.IsConnected && UsesClipboardPaste);
+            () => SessionReady() && UsesClipboardPaste);
         OpenPreferencesCommand = new RelayCommand(RequestPreferences);
         OpenShortcutSettingsCommand = new RelayCommand(RequestShortcutSettings);
         OpenStatisticsCommand = new RelayCommand(RequestStatistics);
+        SplitToolCommand = new AsyncRelayCommand(() => SetPointerToolAsync(true), SessionReady);
+        SelectToolCommand = new AsyncRelayCommand(() => SetPointerToolAsync(false), SessionReady);
 
-        SplitToolCommand = new AsyncRelayCommand(() => SetPointerToolAsync(true), () => _session.IsConnected && !Busy);
-        SelectToolCommand = new AsyncRelayCommand(() => SetPointerToolAsync(false), () => _session.IsConnected && !Busy);
         Project = new ProjectContentViewModel(
             ConnectCommand,
             DisconnectCommand,
@@ -97,22 +100,25 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
             AddReferenceAsync,
             SelectReferenceAsync);
         Edit = new EditContentViewModel(TransformEditor, SplitEditor, DockEditor);
+        Overview = new OverviewViewModel(_session);
+        Overview.ConfigureNavigation(_preferences.Shortcuts.Navigation);
 
         Panels = new ObservableCollection<PanelViewModel>
         {
             new("project", "工程", Project, DockPosition.Left, this),
             new("selection", "选中物件", Selection, DockPosition.Center, this),
             new("edit", "编辑", Edit, DockPosition.Right, this),
-            new("log", "日志", Log, DockPosition.Bottom, this)
+            new("log", "日志", Log, DockPosition.Bottom, this),
+            new("overview", "谱面总览", Overview, DockPosition.FarRight, this)
         };
 
         TogglePanelCommand = new RelayCommand<PanelViewModel>(TogglePanel);
-        ResetLayoutCommand = new RelayCommand(ResetLayout);
+        ResetLayoutCommand = new RelayCommand(() => ApplyLayout(StandardLayout));
         CycleThemeCommand = new RelayCommand(CycleTheme);
         OpenFolderCommand = new RelayCommand(OpenFolder);
-        ExitCommand = new RelayCommand(Exit);
+        ExitCommand = new RelayCommand(() => ExitRequested?.Invoke(this, EventArgs.Empty));
 
-        ApplyWorkspacePanels();
+        RestorePanels(_workspace);
         RefreshRecentMenus();
         RefreshEditShortcuts();
 
@@ -165,7 +171,9 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     public bool IsSelectTool => !IsSplitTool;
 
     private void PostWhileRunning(Action action)
-        => Dispatcher.UIThread.Post(() => { if (!_startupCancellation.Token.IsCancellationRequested) action(); });
+        => Dispatcher.UIThread.Post(() => { if (!_stopping.IsCancellationRequested) action(); });
+
+    private void OnSessionLog(string message) => PostWhileRunning(() => Log.Append(message));
 
     private void OnPointerToolChanged(object? sender, PointerToolState state)
         => PostWhileRunning(() => IsSplitTool = state.Splitting);
@@ -175,7 +183,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
     private async Task SetPointerToolAsync(bool splitting)
     {
-        try { await _session.SetPointerToolAsync(splitting, _startupCancellation.Token); }
+        try { await _session.SetPointerToolAsync(splitting, _stopping); }
         catch (Exception ex) { Log.Append($"切换操作方式失败：{ex.Message}"); }
     }
 
@@ -186,7 +194,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         try
         {
             if (Busy) { error = "请先结束当前编辑操作。"; return; }
-            EditOutcome outcome = await _editService.ApplyPointerSplitAsync(request, _startupCancellation.Token);
+            EditOutcome outcome = await _editService.ApplyPointerSplitAsync(request, _stopping);
             error = outcome.Error;
             Log.Append(outcome.Success
                 ? $"切分：处理 {outcome.Applied} 个物件，生成 {outcome.Created} 段。"
@@ -198,24 +206,10 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
             _editGate.Release();
             try
             {
-                if (!_startupCancellation.Token.IsCancellationRequested)
-                    await _session.CompletePointerSplitAsync(request.RequestId, error, _startupCancellation.Token);
+                if (!_stopping.IsCancellationRequested)
+                    await _session.CompletePointerSplitAsync(request.RequestId, error, _stopping);
             }
             catch (Exception ex) { Log.Append($"切分状态同步失败：{ex.Message}"); }
-        }
-    }
-
-    private async Task<bool> TryEnterEditAsync()
-    {
-        if (_startupCancellation.Token.IsCancellationRequested) return false;
-        try
-        {
-            await _editGate.WaitAsync(_startupCancellation.Token);
-            return true;
-        }
-        catch (OperationCanceledException) when (_startupCancellation.Token.IsCancellationRequested)
-        {
-            return false;
         }
     }
 
@@ -237,6 +231,15 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
     /// <summary>日志面板内容。</summary>
     public LogContentViewModel Log { get; }
+
+    /// <summary>谱面总览的同步与浏览状态。</summary>
+    public OverviewViewModel Overview { get; }
+    /// <summary>工作区最右侧的面板。</summary>
+    public PanelViewModel? FarRightPanel => Find(DockPosition.FarRight);
+    /// <summary>最右侧是否有停靠面板。</summary>
+    public bool HasFarRightPanel => FarRightPanel != null;
+    /// <summary>最右侧停靠区域是否为当前拖放目标。</summary>
+    public bool IsDropFarRight => _dropTarget == DockPosition.FarRight;
 
     /// <summary>所有面板。</summary>
     public ObservableCollection<PanelViewModel> Panels { get; }
@@ -315,6 +318,9 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
     /// <summary>退出程序。</summary>
     public RelayCommand ExitCommand { get; }
+
+    /// <summary>请求主窗口按正常关闭流程退出。</summary>
+    public event EventHandler? ExitRequested;
 
     /// <summary>请求打开首选项对话框；由主窗口负责创建对话框。</summary>
     public event EventHandler? PreferencesRequested;
@@ -396,18 +402,34 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         OnPropertyChanged(nameof(IsDropCenter));
         OnPropertyChanged(nameof(IsDropRight));
         OnPropertyChanged(nameof(IsDropBottom));
+        OnPropertyChanged(nameof(IsDropFarRight));
     }
 
-    /// <summary>释放会话与订阅。</summary>
-    public void Dispose()
+    /// <summary>停止接收命令，等待正在使用编辑锁的操作和连接任务退出后再释放会话。</summary>
+    public ValueTask DisposeAsync() => new(_shutdownTask ??= ShutdownAsync());
+
+    private async Task ShutdownAsync()
     {
         _session.StateChanged -= OnSessionStateChanged;
+        _session.Log -= OnSessionLog;
         _session.ShortcutInvoked -= OnShortcutInvoked;
         _session.PointerSplitRequested -= OnPointerSplitRequested;
         _session.PointerToolChanged -= OnPointerToolChanged;
-        _startupCancellation.Cancel();
-        _editGate.Dispose();
-        _ = _session.DisposeAsync();
+        _lifetime.Cancel();
+        try
+        {
+            await Task.WhenAll(Overview.DisposeAsync().AsTask(), _startupTask ?? Task.CompletedTask,
+                ConnectCommand.Execution, DisconnectCommand.Execution, _editGate.WaitAsync());
+        }
+        finally
+        {
+            _editGate.Dispose();
+            _lifetime.Dispose();
+            await _session.DisposeAsync();
+            IsConnected = false;
+            IsSplitTool = false;
+            StatusText = "未连接";
+        }
     }
 
     // ------------------------------------------------------------ 面板布局
@@ -423,6 +445,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     /// <inheritdoc />
     public void ToggleFloat(PanelViewModel panel)
     {
+        if (!panel.IsOpen) return;
         if (panel.IsFloating)
         {
             panel.IsFloating = false;
@@ -470,38 +493,12 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
         if (panel.IsOpen)
         {
-            panel.IsOpen = false;
-            panel.IsFloating = false;
+            ClosePanel(panel);
+            return;
         }
-        else
-        {
-            panel.IsOpen = true;
-            panel.IsFloating = false;
-            EnsureDock(panel);
-        }
-
+        panel.IsOpen = true;
+        EnsureDock(panel);
         RefreshZones();
-    }
-
-    private void ResetLayout()
-    {
-        foreach (PanelViewModel panel in Panels)
-        {
-            panel.IsFloating = false;
-            panel.IsOpen = true;
-        }
-
-        SetDock("project", DockPosition.Left);
-        SetDock("selection", DockPosition.Center);
-        SetDock("edit", DockPosition.Right);
-        SetDock("log", DockPosition.Bottom);
-        RefreshZones();
-    }
-
-    private void SetDock(string id, DockPosition position)
-    {
-        PanelViewModel? panel = Panels.FirstOrDefault(p => p.Id == id);
-        if (panel != null) panel.Dock = position;
     }
 
     private PanelViewModel? Find(DockPosition position)
@@ -540,6 +537,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
     private void RefreshZones()
     {
+        OnPropertyChanged(nameof(FarRightPanel));
+        OnPropertyChanged(nameof(HasFarRightPanel));
         OnPropertyChanged(nameof(LeftPanel));
         OnPropertyChanged(nameof(CenterPanel));
         OnPropertyChanged(nameof(RightPanel));
@@ -576,8 +575,11 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     /// <summary>读取当前谱面的统计报告。</summary>
     /// <param name="ct">取消标记。</param>
     /// <returns>统计报告。</returns>
-    public Task<ChartStatisticsReport> LoadChartStatisticsAsync(CancellationToken ct)
-        => _statisticsService.LoadAsync(ct);
+    public async Task<ChartStatisticsReport> LoadChartStatisticsAsync(CancellationToken ct)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stopping);
+        return await _statisticsService.LoadAsync(linked.Token);
+    }
 
     /// <summary>请求主窗口弹出 aff 文件选择器（供快捷键调用）。</summary>
     public void RequestOpenChartFile() => OpenChartFileRequested?.Invoke(this, EventArgs.Empty);
@@ -595,7 +597,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         AoPreferences updated = _preferences.Clone();
         updated.Shortcuts = new ShortcutPreferences
         {
-            Edit = new Dictionary<string, string>(shortcuts.Edit, StringComparer.Ordinal)
+            Edit = new Dictionary<string, string>(shortcuts.Edit, StringComparer.Ordinal),
+            Navigation = new Dictionary<string, string>(shortcuts.Navigation, StringComparer.Ordinal)
         };
         return SavePreferences(updated, logSuccess: true);
     }
@@ -605,10 +608,13 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         AoPreferences updated = preferences.Clone();
         updated.Normalize();
 
+        string? navigationConflict = Ao.Core.Navigation.NavigationShortcutCatalog.FindConflict(updated.Shortcuts.Navigation);
+        if (navigationConflict != null) return navigationConflict;
         string? error = _preferencesStore.Save(updated);
         if (error != null) return $"保存首选项失败：{error}";
 
         _preferences = updated;
+        Overview.ConfigureNavigation(updated.Shortcuts.Navigation);
         ApplyTheme(updated.Appearance.Theme);
         Log.MaxLines = updated.Logs.MaxLines;
         Project.SetConnection(updated.Connection.Host, updated.Connection.Port);
@@ -638,22 +644,6 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         };
     }
 
-    private void ApplyWorkspacePanels()
-    {
-        foreach (PanelLayoutState saved in _workspace.Panels)
-        {
-            PanelViewModel? panel = Panels.FirstOrDefault(p => p.Id == saved.Id);
-            if (panel == null) continue;
-
-            if (Enum.TryParse(saved.Dock, ignoreCase: true, out DockPosition dock)) panel.Dock = dock;
-            panel.IsOpen = saved.IsOpen;
-            panel.IsFloating = saved.IsOpen && saved.IsFloating;
-            panel.IsTopmost = saved.IsTopmost;
-        }
-
-        RefreshZones();
-    }
-
     /// <summary>保存窗口与面板布局；由主窗口在关闭时调用。</summary>
     /// <param name="leftWidth">左侧面板宽度。</param>
     /// <param name="rightWidth">右侧面板宽度。</param>
@@ -663,6 +653,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     /// <param name="windowX">主窗口 X 坐标。</param>
     /// <param name="windowY">主窗口 Y 坐标。</param>
     /// <param name="maximized">主窗口是否最大化。</param>
+    /// <param name="overviewWidth">右侧导航区域宽度。</param>
     public void SaveWorkspace(
         double leftWidth,
         double rightWidth,
@@ -671,24 +662,19 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         double windowHeight,
         int windowX,
         int windowY,
-        bool maximized)
+        bool maximized,
+        double overviewWidth = 240)
     {
         _workspace.LeftWidth = leftWidth;
         _workspace.RightWidth = rightWidth;
+        _workspace.OverviewWidth = overviewWidth;
         _workspace.BottomHeight = bottomHeight;
         _workspace.WindowWidth = windowWidth;
         _workspace.WindowHeight = windowHeight;
         _workspace.WindowX = windowX;
         _workspace.WindowY = windowY;
         _workspace.WindowMaximized = maximized;
-        _workspace.Panels = Panels.Select(panel => new PanelLayoutState
-        {
-            Id = panel.Id,
-            Dock = panel.Dock.ToString(),
-            IsOpen = panel.IsOpen,
-            IsFloating = panel.IsFloating,
-            IsTopmost = panel.IsTopmost
-        }).ToList();
+        _workspace.Panels = CapturePanels();
 
         string? error = WorkspaceStore.Save(SettingsPaths.WorkspaceFile, _workspace);
         if (error != null) Log.Append($"保存窗口布局失败：{error}");
@@ -702,13 +688,12 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     }
 
     /// <summary>启动序列：按需启动 Arcade-plus，等主线程就绪后再连接。</summary>
-    public async Task StartupSequenceAsync()
-    {
-        if (_startupStarted) return;
-        _startupStarted = true;
+    public Task StartupSequenceAsync() => _startupTask ??= StartAsync();
 
+    private async Task StartAsync()
+    {
         var stopwatch = Stopwatch.StartNew();
-        CancellationToken cancellationToken = _startupCancellation.Token;
+        CancellationToken cancellationToken = _stopping;
 
         ArcadeStartState state = ArcadeStartState.NotRunning;
         if (_preferences.Connection.LaunchArcadeOnStartup)
@@ -1031,7 +1016,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         Busy = true;
         try
         {
-            using var cancellation = new CancellationTokenSource(timeoutMs);
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_stopping);
+            cancellation.CancelAfter(timeoutMs);
             await _session.ConnectAsync(host, port, cancellation.Token);
             await PushClipboardModeAsync();
             await PushShortcutConfigAsync();
@@ -1073,7 +1059,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         {
             await _session.ConfigureClipboardAsync(
                 UsesClipboardPaste ? "clipboard" : "native",
-                CancellationToken.None);
+                _stopping);
         }
         catch (Exception ex)
         {
@@ -1109,7 +1095,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
         try
         {
-            await _session.ConfigureShortcutsAsync(bindings, CancellationToken.None);
+            await _session.ConfigureShortcutsAsync(bindings, _stopping);
         }
         catch (Exception ex)
         {
@@ -1122,8 +1108,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         Busy = true;
         try
         {
-            await _session.RefreshProjectAsync(CancellationToken.None);
-            await _session.RefreshSelectionAsync(CancellationToken.None);
+            await _session.RefreshProjectAsync(_stopping);
+            await _session.RefreshSelectionAsync(_stopping);
         }
         catch (Exception ex)
         {
@@ -1146,8 +1132,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         try
         {
             string before = DescribeSelection();
-            await _session.UndoAsync(CancellationToken.None);
-            await _session.RefreshSelectionAsync(CancellationToken.None);
+            await _session.UndoAsync(_stopping);
+            await _session.RefreshSelectionAsync(_stopping);
             string after = DescribeSelection();
             Log.Append(before == after
                 ? "已请求 A+ 还原；选择集未变化（撤销栈可能为空，或还原的不是当前选中物件）。"
@@ -1170,8 +1156,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         try
         {
             string before = DescribeSelection();
-            await _session.RedoAsync(CancellationToken.None);
-            await _session.RefreshSelectionAsync(CancellationToken.None);
+            await _session.RedoAsync(_stopping);
+            await _session.RefreshSelectionAsync(_stopping);
             string after = DescribeSelection();
             Log.Append(before == after
                 ? "已请求 A+ 重做；选择集未变化（重做栈可能为空，或重做的不是当前选中物件）。"
@@ -1195,14 +1181,14 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         {
             if (UsesClipboardPaste)
             {
-                ClipboardResult result = await _session.CutSelectionAsync(CancellationToken.None);
+                ClipboardResult result = await _session.CutSelectionAsync(_stopping);
                 Log.Append(result.Count > 0
                     ? $"已剪切 {result.Count} 个物件。"
                     : "剪切：当前没有选中物件。");
             }
             else
             {
-                await _session.NativeCutAsync(CancellationToken.None);
+                await _session.NativeCutAsync(_stopping);
                 Log.Append("已请求 A+ 剪切：请在 A+ 中点击目标时间落点。");
             }
         }
@@ -1224,14 +1210,14 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         {
             if (UsesClipboardPaste)
             {
-                ClipboardResult result = await _session.CopySelectionAsync(CancellationToken.None);
+                ClipboardResult result = await _session.CopySelectionAsync(_stopping);
                 Log.Append(result.Count > 0
                     ? $"已拷贝 {result.Count} 个物件。"
                     : "拷贝：当前没有选中物件。");
             }
             else
             {
-                await _session.NativeCopyAsync(CancellationToken.None);
+                await _session.NativeCopyAsync(_stopping);
                 Log.Append("已请求 A+ 复制：请在 A+ 中点击目标时间落点。");
             }
         }
@@ -1257,7 +1243,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
         try
         {
-            ClipboardResult result = await _session.PasteSelectionAsync(CancellationToken.None);
+            ClipboardResult result = await _session.PasteSelectionAsync(_stopping);
             Log.Append(result.Count > 0
                 ? $"已在 {result.Timing} ms 粘贴 {result.Count} 个物件。"
                 : "粘贴：剪贴板为空。");
@@ -1309,11 +1295,11 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     }
 
     private void OnShortcutInvoked(object? sender, string action)
-        => Dispatcher.UIThread.Post(() => ExecuteEditShortcut(action));
+        => PostWhileRunning(() => ExecuteEditShortcut(action));
 
     private void ExecuteEditShortcut(string action)
     {
-        if (!_session.IsConnected || Busy) return;
+        if (_stopping.IsCancellationRequested || !_session.IsConnected || Busy) return;
 
         double step = _preferences.Editing.TranslateStep;
         switch (action)
@@ -1357,9 +1343,23 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         }
     }
 
+    private async Task<bool> TryEnterEditAsync()
+    {
+        if (_stopping.IsCancellationRequested) return false;
+        try
+        {
+            await _editGate.WaitAsync(_stopping);
+            return true;
+        }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
     private async Task TranslateStepAsync(double dx, double dy)
     {
-        await _editGate.WaitAsync();
+        if (!await TryEnterEditAsync()) return;
         try
         {
             if (Busy) return;
@@ -1371,7 +1371,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
             };
 
             EditOutcome outcome = await _editService.ApplyTransformAsync(
-                TransformEditKind.Translate, parameters, CancellationToken.None);
+                TransformEditKind.Translate, parameters, _stopping);
 
             // 没有选中 Arc 是快捷键的常态，静默忽略；其他失败记日志。
             if (!outcome.Success &&
@@ -1393,7 +1393,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
     private async Task QuickSplitAsync()
     {
-        await _editGate.WaitAsync();
+        if (!await TryEnterEditAsync()) return;
         try
         {
             if (Busy) return;
@@ -1401,7 +1401,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
             EditOutcome outcome = await _editService.ApplySplitAsync(
                 SplitEditKind.BeatSubdivision,
                 new Dictionary<string, double>(),
-                CancellationToken.None);
+                _stopping);
 
             Log.Append(outcome.Success
                 ? $"快速切分：处理 {outcome.Applied} 条原始 arc，生成 {outcome.Created} 条新 arc。"
@@ -1419,7 +1419,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
     private async Task<T> RunEditExclusiveAsync<T>(Func<Task<T>> action)
     {
-        await _editGate.WaitAsync();
+        await _editGate.WaitAsync(_stopping);
         try
         {
             return await action();
@@ -1436,7 +1436,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         try
         {
             EditOutcome outcome = await RunEditExclusiveAsync(() => _editService.ApplyTransformAsync(
-                editor.SelectedKind, editor.CollectParameters(), CancellationToken.None));
+                editor.SelectedKind, editor.CollectParameters(), _stopping));
 
             if (outcome.Success)
             {
@@ -1464,7 +1464,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         try
         {
             EditOutcome outcome = await RunEditExclusiveAsync(() => _editService.ApplySplitAsync(
-                editor.SelectedKind, editor.CollectParameters(), CancellationToken.None));
+                editor.SelectedKind, editor.CollectParameters(), _stopping));
             if (outcome.Success)
             {
                 Log.Append($"切分：处理 {outcome.Applied} 条原始 arc，生成 {outcome.Created} 条新 arc。");
@@ -1491,7 +1491,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         {
             DockRequest request = editor.CreateRequest();
             EditOutcome outcome = await RunEditExclusiveAsync(() =>
-                _editService.ApplyDockAsync(request, CancellationToken.None));
+                _editService.ApplyDockAsync(request, _stopping));
             if (outcome.Success)
             {
                 Log.Append($"停靠：修改 {outcome.Applied} 条 arc。");
@@ -1517,7 +1517,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         try
         {
             DockReferenceGroup group = await _editService.CreateReferenceGroupAsync(
-                DockEditor.NextReferenceName, CancellationToken.None);
+                DockEditor.NextReferenceName, _stopping);
             DockEditor.AddReference(new DockReferenceGroupViewModel(group));
             Log.Append($"已添加基准组“{group.Name}”：{group.Arcs.Count} 条 arc。");
         }
@@ -1536,8 +1536,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         try
         {
             IReadOnlyList<long> selected = await _editService.SelectReferenceAsync(
-                reference.Group, CancellationToken.None);
-            await _session.RefreshSelectionAsync(CancellationToken.None);
+                reference.Group, _stopping);
+            await _session.RefreshSelectionAsync(_stopping);
             Log.Append($"已在 A+ 中选中基准组“{reference.Name}”（{selected.Count} 个物件）。");
         }
         catch (Exception ex)
@@ -1603,7 +1603,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         string folder = Path.GetDirectoryName(fullPath)!;
         try
         {
-            OpenChartResult result = await _session.OpenChartAsync(folder, difficulty, CancellationToken.None);
+            OpenChartResult result = await _session.OpenChartAsync(folder, difficulty, _stopping);
             Log.Append($"已请求 Arcade-plus 打开 {result.AffPath ?? fullPath}。");
         }
         catch (BridgeException ex)
@@ -1659,14 +1659,6 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         }
 
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
-    }
-
-    private static void Exit()
-    {
-        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-        {
-            desktop.Shutdown();
-        }
     }
 
     // ------------------------------------------------------------ 状态同步

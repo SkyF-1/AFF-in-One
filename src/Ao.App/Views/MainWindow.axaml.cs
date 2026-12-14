@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 
 namespace Ao.App.Views;
 
@@ -15,13 +16,17 @@ namespace Ao.App.Views;
 /// </summary>
 public partial class MainWindow : Window
 {
-    private readonly Dictionary<PanelViewModel, FloatingPanelWindow> _floating = new();
+    private PanelWindowManager? _panelWindows;
     private MainWindowViewModel? _viewModel;
     private StatisticsWindow? _statisticsWindow;
+    private bool _opened;
+    private bool _closing;
+    private bool _readyToClose;
 
     private double _leftWidth = 300;
     private double _rightWidth = 320;
     private double _bottomHeight = 220;
+    private double _overviewWidth = 240;
 
     private ColumnDefinition LeftColumn => DockGrid.ColumnDefinitions[0];
     private ColumnDefinition LeftSplitterColumn => DockGrid.ColumnDefinitions[1];
@@ -35,6 +40,11 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
+        DockArea.SizeChanged += (_, _) => ConstrainDockSizes();
+        RightColumn.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == ColumnDefinition.WidthProperty) ConstrainDockSizes();
+        };
 
         // 在文本框/数值框之前拦截快捷键，保证 A+ 的撤销/重做始终可用
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
@@ -42,7 +52,7 @@ public partial class MainWindow : Window
 
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        WindowShortcuts.HandlePreviewKeyDown(e, DataContext as MainWindowViewModel);
+        WindowShortcuts.HandlePreviewKeyDown(e, _viewModel);
     }
 
     private async void OnSelectionMenuSubmenuOpened(object? sender, RoutedEventArgs e)
@@ -55,39 +65,58 @@ public partial class MainWindow : Window
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
-        if (_viewModel == null) return;
+        _opened = true;
+        OpenWorkspace();
+    }
 
+    private void OpenWorkspace()
+    {
+        if (_viewModel == null || _closing || _panelWindows != null) return;
         RestoreWindowBounds(_viewModel.Workspace);
-
-        foreach (PanelViewModel panel in _viewModel.Panels)
-        {
-            if (panel.IsOpen && panel.IsFloating) ShowFloating(panel);
-        }
-
+        _panelWindows = new PanelWindowManager(this, _viewModel);
         _ = _viewModel.StartupSequenceAsync();
     }
 
     /// <inheritdoc />
     protected override void OnClosing(WindowClosingEventArgs e)
     {
-        _statisticsWindow?.Close();
-
-        if (_viewModel != null)
+        // 异步清理后的第二次 Close 只是完成已获准的关闭，不再重复通知或保存。
+        if (_readyToClose) return;
+        if (_closing)
         {
-            CaptureDockMetrics();
-            PixelPoint position = Position;
-            _viewModel.SaveWorkspace(
-                _leftWidth,
-                _rightWidth,
-                _bottomHeight,
-                Width,
-                Height,
-                position.X,
-                position.Y,
-                WindowState == Avalonia.Controls.WindowState.Maximized);
+            e.Cancel = true;
+            return;
         }
 
         base.OnClosing(e);
+        if (e.Cancel) return;
+
+        _closing = true;
+        DataContextChanged -= OnDataContextChanged;
+        var model = _viewModel;
+        CaptureDockMetrics();
+        // 先让浮窗记录尺寸，退出过程中禁止把“正在浮动”改写为“已关闭”。
+        DetachWorkspace();
+        if (model == null) return;
+        model.SaveWorkspace(_leftWidth, _rightWidth, _bottomHeight, Width, Height, Position.X, Position.Y,
+            WindowState == WindowState.Maximized, _overviewWidth);
+
+        var cleanup = model.DisposeAsync();
+        if (cleanup.IsCompletedSuccessfully) return;
+        IsEnabled = false;
+        e.Cancel = true;
+        _ = FinishCloseAsync(cleanup);
+    }
+
+    private async Task FinishCloseAsync(ValueTask cleanup)
+    {
+        try { await cleanup; }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceError($"关闭 AO 会话失败：{ex}"); }
+        Dispatcher.UIThread.Post(() =>
+        {
+            _readyToClose = true;
+            if (PlatformImpl != null) Close();
+        });
     }
 
     private void RestoreWindowBounds(WorkspaceState workspace)
@@ -118,39 +147,63 @@ public partial class MainWindow : Window
         if (LeftColumn.Width.Value > 0) _leftWidth = LeftColumn.Width.Value;
         if (RightColumn.Width.Value > 0) _rightWidth = RightColumn.Width.Value;
         if (BottomRow.Height.Value > 0) _bottomHeight = BottomRow.Height.Value;
+        if (WorkspaceGrid.ColumnDefinitions[2].Width.Value > 0) _overviewWidth = WorkspaceGrid.ColumnDefinitions[2].Width.Value;
     }
 
     // ------------------------------------------------------------ 面板 / 浮动
 
-    private void OnDataContextChanged(object? sender, EventArgs e)
+    private void DetachWorkspace()
     {
+        _panelWindows?.Dispose();
+        _panelWindows = null;
+        _statisticsWindow?.Close();
         if (_viewModel != null)
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.LayoutApplied -= ApplyDockMetrics;
+            _viewModel.ExitRequested -= OnExitRequested;
             _viewModel.PreferencesRequested -= OnPreferencesRequested;
             _viewModel.ShortcutSettingsRequested -= OnShortcutSettingsRequested;
             _viewModel.StatisticsRequested -= OnStatisticsRequested;
             _viewModel.OpenChartFileRequested -= OnOpenChartFileRequested;
+            _viewModel.Overview.PropertyChanged -= OnOverviewPropertyChanged;
+            _viewModel = null;
         }
+    }
 
+    private void OnExitRequested(object? sender, EventArgs e) => Close();
+
+    private void OnDataContextChanged(object? sender, EventArgs e)
+    {
+        DetachWorkspace();
         _viewModel = DataContext as MainWindowViewModel;
         if (_viewModel == null) return;
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        _viewModel.LayoutApplied += ApplyDockMetrics;
+        _viewModel.ExitRequested += OnExitRequested;
         _viewModel.PreferencesRequested += OnPreferencesRequested;
         _viewModel.ShortcutSettingsRequested += OnShortcutSettingsRequested;
         _viewModel.StatisticsRequested += OnStatisticsRequested;
         _viewModel.OpenChartFileRequested += OnOpenChartFileRequested;
-        foreach (PanelViewModel panel in _viewModel.Panels)
-        {
-            panel.PropertyChanged += OnPanelPropertyChanged;
-        }
+        _viewModel.Overview.PropertyChanged += OnOverviewPropertyChanged;
 
-        _leftWidth = _viewModel.Workspace.LeftWidth;
-        _rightWidth = _viewModel.Workspace.RightWidth;
-        _bottomHeight = _viewModel.Workspace.BottomHeight;
-        UpdateDockMetrics();
+        ApplyDockMetrics(_viewModel.Workspace);
         PopulateWindowMenu();
+        if (_opened) OpenWorkspace();
+    }
+
+    private void ApplyDockMetrics(WorkspaceLayout layout)
+    {
+        _leftWidth = layout.LeftWidth;
+        _rightWidth = layout.RightWidth;
+        _bottomHeight = layout.BottomHeight;
+        _overviewWidth = layout.OverviewWidth;
+        LeftColumn.Width = new GridLength(_leftWidth);
+        RightColumn.Width = new GridLength(_rightWidth);
+        BottomRow.Height = new GridLength(_bottomHeight);
+        WorkspaceGrid.ColumnDefinitions[2].Width = new GridLength(_overviewWidth);
+        UpdateDockMetrics();
     }
 
     private async void OnPreferencesRequested(object? sender, EventArgs e)
@@ -212,55 +265,16 @@ public partial class MainWindow : Window
         if (e.PropertyName is nameof(MainWindowViewModel.HasLeftPanel)
             or nameof(MainWindowViewModel.HasCenterPanel)
             or nameof(MainWindowViewModel.HasRightPanel)
-            or nameof(MainWindowViewModel.HasBottomPanel))
+            or nameof(MainWindowViewModel.HasBottomPanel)
+            or nameof(MainWindowViewModel.HasFarRightPanel))
         {
             UpdateDockMetrics();
         }
     }
 
-    private void OnPanelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    private void OnOverviewPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (sender is not PanelViewModel panel) return;
-
-        if (e.PropertyName == nameof(PanelViewModel.IsFloating))
-        {
-            if (panel.IsFloating) ShowFloating(panel);
-            else HideFloating(panel);
-        }
-        else if (e.PropertyName == nameof(PanelViewModel.IsOpen) && !panel.IsOpen)
-        {
-            HideFloating(panel);
-        }
-    }
-
-    private void ShowFloating(PanelViewModel panel)
-    {
-        if (_floating.ContainsKey(panel)) return;
-
-        var window = new FloatingPanelWindow
-        {
-            DataContext = panel,
-            HostViewModel = _viewModel,
-            Title = panel.Title,
-            Topmost = panel.IsTopmost
-        };
-
-        _floating[panel] = window;
-        window.Closed += (_, _) =>
-        {
-            _floating.Remove(panel);
-            panel.IsFloating = false;
-        };
-
-        window.Show();
-    }
-
-    private void HideFloating(PanelViewModel panel)
-    {
-        if (!_floating.TryGetValue(panel, out FloatingPanelWindow? window)) return;
-
-        _floating.Remove(panel);
-        window.Close();
+        if (e.PropertyName == nameof(OverviewViewModel.ContentWidth)) UpdateDockMetrics();
     }
 
     // ------------------------------------------------------------ 停靠区尺寸
@@ -272,6 +286,26 @@ public partial class MainWindow : Window
         bool left = _viewModel.HasLeftPanel;
         bool right = _viewModel.HasRightPanel;
         bool bottom = _viewModel.HasBottomPanel;
+        ColumnDefinition overview = WorkspaceGrid.ColumnDefinitions[2];
+        bool fixedOverview = _viewModel.FarRightPanel?.Content is OverviewViewModel;
+        overview.MinWidth = 0; overview.MaxWidth = double.PositiveInfinity;
+        OverviewSplitter.IsEnabled = !fixedOverview;
+        if (_viewModel.HasFarRightPanel)
+        {
+            if (fixedOverview)
+            {
+                double width = _viewModel.Overview.PanelWidth + 8; // 面板边框 2 + 外边距 6。
+                overview.MinWidth = width; overview.MaxWidth = width;
+                overview.Width = new GridLength(width);
+            }
+            else if (overview.Width.Value <= 0) overview.Width = new GridLength(_overviewWidth);
+        }
+        else
+        {
+            if (overview.Width.Value > 0) _overviewWidth = overview.Width.Value;
+            overview.Width = new GridLength(0);
+        }
+        WorkspaceGrid.ColumnDefinitions[1].Width = new GridLength(_viewModel.HasFarRightPanel ? 6 : 0);
 
         // 记住用户拖动分隔条后的尺寸；只在显隐切换时改写行列宽高
         if (left)
@@ -307,6 +341,39 @@ public partial class MainWindow : Window
         LeftSplitterColumn.Width = new GridLength(left ? 6 : 0);
         RightSplitterColumn.Width = new GridLength(right ? 6 : 0);
         BottomSplitterRow.Height = new GridLength(bottom ? 6 : 0);
+        ConstrainDockSizes();
+    }
+
+    // 六轨总览、更窄的主窗口或大屏保存的布局都可能挤掉中央列。
+    // 只约束实际显示尺寸，空间恢复后继续使用原来的分隔条位置。
+    private void ConstrainDockSizes()
+    {
+        if (_viewModel is not { } model) return;
+        static double Minimum(PanelViewModel? panel) => panel?.Content switch
+        {
+            null => 0,
+            EditContentViewModel => 302,
+            OverviewViewModel overview => overview.PanelWidth + 2,
+            ProjectContentViewModel => 204,
+            _ => 166
+        };
+
+        var center = DockGrid.ColumnDefinitions[2];
+        LeftColumn.MinWidth = Minimum(model.LeftPanel);
+        RightColumn.MinWidth = Minimum(model.RightPanel);
+        center.MinWidth = Math.Max(166, Minimum(model.CenterPanel));
+        double middle = center.MinWidth + LeftSplitterColumn.Width.Value + RightSplitterColumn.Width.Value;
+        WorkspaceGrid.ColumnDefinitions[0].MinWidth = middle + LeftColumn.MinWidth + RightColumn.MinWidth + DockArea.Margin.Left + DockArea.Margin.Right;
+        if (model.FarRightPanel?.Content is not OverviewViewModel)
+            WorkspaceGrid.ColumnDefinitions[2].MinWidth = model.HasFarRightPanel ? Minimum(model.FarRightPanel) + 6 : 0;
+
+        if (DockArea.Bounds.Width <= 0) return;
+        double available = DockArea.Bounds.Width - middle;
+        RightColumn.MaxWidth = Math.Max(RightColumn.MinWidth, available - LeftColumn.MinWidth);
+        double right = Math.Clamp(RightColumn.Width.Value, RightColumn.MinWidth, RightColumn.MaxWidth);
+        LeftColumn.MaxWidth = Math.Max(LeftColumn.MinWidth, available - right);
+        BottomRow.MinHeight = model.BottomPanel?.Content switch { null => 0, EditContentViewModel => 220, _ => 90 };
+        BottomRow.MaxHeight = Math.Max(BottomRow.MinHeight, DockArea.Bounds.Height - 226);
     }
 
     // ------------------------------------------------------------ 拖拽停靠
@@ -316,7 +383,7 @@ public partial class MainWindow : Window
     /// <param name="panel">正在拖动的面板。</param>
     public void UpdateDropTarget(Point windowPoint, PanelViewModel panel)
     {
-        _viewModel?.SetDropTarget(ZoneAt(windowPoint));
+        _viewModel?.SetDropTarget(ShowDockGuide(windowPoint) ?? ZoneAt(windowPoint));
     }
 
     /// <summary>松开鼠标时提交停靠。</summary>
@@ -324,15 +391,69 @@ public partial class MainWindow : Window
     /// <param name="windowPoint">指针在窗口坐标系中的位置。</param>
     public void CommitDrop(PanelViewModel panel, Point windowPoint)
     {
-        DockPosition? zone = ZoneAt(windowPoint);
-        if (zone.HasValue && _viewModel != null) _viewModel.MovePanel(panel, zone.Value);
+        if (_viewModel == null) return;
+        DockPosition? zone = ShowDockGuide(windowPoint) ?? ZoneAt(windowPoint);
+        ClearDropTarget();
+        if (zone.HasValue) _viewModel.MovePanel(panel, zone.Value);
+        else if (!new Rect(ClientSize).Contains(windowPoint))
+        {
+            var pointer = this.PointToScreen(windowPoint);
+            _viewModel.ToggleFloat(panel);
+            _panelWindows?.PlaceAt(panel, pointer);
+        }
     }
 
     /// <summary>清除拖放高亮。</summary>
-    public void ClearDropTarget() => _viewModel?.SetDropTarget(null);
+    public void ClearDropTarget()
+    {
+        DockGuide.IsVisible = false;
+        _viewModel?.SetDropTarget(null);
+    }
+
+    internal bool PreviewFloatingDrop(PixelPoint pointer)
+    {
+        _viewModel?.SetDropTarget(FloatingDropAt(pointer));
+        return DockGuide.IsVisible;
+    }
+
+    internal DockPosition? FloatingDropAt(PixelPoint pointer)
+        => ShowDockGuide(this.PointToClient(pointer));
+
+    // 浮窗只有在明确的停靠目标上松开才回到主窗；其他位置允许自由摆放。
+    private DockPosition? ShowDockGuide(Point windowPoint)
+    {
+        var local = this.TranslatePoint(windowPoint, WorkspaceGrid);
+        var size = WorkspaceGrid.Bounds.Size;
+        DockGuide.IsVisible = IsVisible && WindowState != WindowState.Minimized &&
+                              local.HasValue && new Rect(size).Contains(local.Value);
+        if (!DockGuide.IsVisible || local is not { } point) return null;
+
+        DockPosition? hit = null;
+        foreach (var target in DockGuide.Children)
+        {
+            var zone = Enum.Parse<DockPosition>((string)target.Tag!);
+            var x = zone switch
+            {
+                DockPosition.Left => size.Width * 0.12,
+                DockPosition.Right => size.Width * 0.68,
+                DockPosition.FarRight => size.Width * 0.9,
+                _ => size.Width * 0.4
+            };
+            var y = size.Height * (zone == DockPosition.Bottom ? 0.84 : 0.42);
+            var bounds = new Rect(x - target.Width / 2, y - target.Height / 2, target.Width, target.Height);
+            Canvas.SetLeft(target, bounds.X);
+            Canvas.SetTop(target, bounds.Y);
+            if (bounds.Contains(point)) hit = zone;
+        }
+        return hit;
+    }
 
     private DockPosition? ZoneAt(Point windowPoint)
     {
+        Point? workspacePoint = this.TranslatePoint(windowPoint, WorkspaceGrid);
+        if (workspacePoint is { } wp && wp.Y >= 0 && wp.Y <= WorkspaceGrid.Bounds.Height &&
+            wp.X >= WorkspaceGrid.Bounds.Width - Math.Max(WorkspaceGrid.ColumnDefinitions[2].ActualWidth, 30) &&
+            wp.X <= WorkspaceGrid.Bounds.Width) return DockPosition.FarRight;
         Point? local = this.TranslatePoint(windowPoint, DockArea);
         if (local is not { } point) return null;
 
@@ -341,13 +462,13 @@ public partial class MainWindow : Window
         if (width <= 0 || height <= 0) return null;
         if (point.X < 0 || point.X > width || point.Y < 0 || point.Y > height) return null;
 
-        double bottomBand = Math.Max(BottomRow.Height.Value + BottomSplitterRow.Height.Value, height * 0.18);
+        double bottomBand = Math.Max(BottomRow.ActualHeight + BottomSplitterRow.ActualHeight, height * 0.18);
         if (point.Y >= height - bottomBand) return DockPosition.Bottom;
 
-        double leftBand = Math.Max(LeftColumn.Width.Value + LeftSplitterColumn.Width.Value, width * 0.18);
+        double leftBand = Math.Max(LeftColumn.ActualWidth + LeftSplitterColumn.ActualWidth, width * 0.18);
         if (point.X < leftBand) return DockPosition.Left;
 
-        double rightBand = Math.Max(RightColumn.Width.Value + RightSplitterColumn.Width.Value, width * 0.18);
+        double rightBand = Math.Max(RightColumn.ActualWidth + RightSplitterColumn.ActualWidth, width * 0.18);
         if (point.X > width - rightBand) return DockPosition.Right;
 
         return DockPosition.Center;
@@ -420,13 +541,26 @@ public partial class MainWindow : Window
         {
             WindowMenuItem.Items.Add(new MenuItem
             {
-                Header = $"{panel.CheckMark}  {panel.Title}",
+                Header = panel.IsFloating ? $"{panel.Title}（浮动）" : panel.Title,
+                ToggleType = MenuItemToggleType.CheckBox,
+                IsChecked = panel.IsOpen,
                 Command = _viewModel.TogglePanelCommand,
                 CommandParameter = panel
             });
         }
 
         WindowMenuItem.Items.Add(new Separator());
+        bool hasFloats = _viewModel.Panels.Any(p => p.IsFloating);
+        WindowMenuItem.Items.Add(new MenuItem
+        {
+            Header = "收回全部浮窗", IsEnabled = hasFloats,
+            Command = new RelayCommand(_viewModel.DockAll)
+        });
+        WindowMenuItem.Items.Add(new MenuItem
+        {
+            Header = "找回屏幕外窗口", IsEnabled = hasFloats,
+            Command = new RelayCommand(() => _panelWindows?.RecoverWindows())
+        });
         WindowMenuItem.Items.Add(new MenuItem
         {
             Header = "恢复默认布局(_R)",
@@ -442,7 +576,8 @@ public partial class MainWindow : Window
 
     private async Task OpenChartFileDialogAsync()
     {
-        if (_viewModel == null) return;
+        var model = _viewModel;
+        if (model == null) return;
 
         IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(
             new FilePickerOpenOptions
@@ -458,11 +593,11 @@ public partial class MainWindow : Window
                 }
             });
 
-        if (files.Count == 0) return;
+        if (files.Count == 0 || _viewModel != model) return;
 
         string? path = files[0].TryGetLocalPath();
         if (string.IsNullOrEmpty(path)) return;
 
-        await _viewModel.OpenChartAsync(path);
+        await model.OpenChartAsync(path);
     }
 }

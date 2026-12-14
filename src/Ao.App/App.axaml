@@ -116,6 +116,10 @@
       </Grid>
     </DataTemplate>
 
+    <DataTemplate DataType="vm:OverviewViewModel">
+      <views:OverviewView />
+    </DataTemplate>
+
     <!-- 编辑面板 -->
     <DataTemplate DataType="vm:EditContentViewModel">
       <views:EditPanelView />
