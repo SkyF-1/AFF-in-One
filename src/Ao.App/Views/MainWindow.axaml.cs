@@ -45,6 +45,12 @@ public partial class MainWindow : Window
         WindowShortcuts.HandlePreviewKeyDown(e, DataContext as MainWindowViewModel);
     }
 
+    private async void OnSelectionMenuSubmenuOpened(object? sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(e.Source, SelectionMenuItem) || _viewModel == null) return;
+        await _viewModel.SelectionFilter.RefreshAsync();
+    }
+
     /// <inheritdoc />
     protected override void OnOpened(EventArgs e)
     {

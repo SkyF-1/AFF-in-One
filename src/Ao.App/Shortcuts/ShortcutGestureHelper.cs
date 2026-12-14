@@ -20,6 +20,7 @@ public static class ShortcutGestureHelper
         new KeyGesture(Key.F5, KeyModifiers.None),
         new KeyGesture(Key.F, KeyModifiers.Alt),
         new KeyGesture(Key.E, KeyModifiers.Alt),
+        new KeyGesture(Key.S, KeyModifiers.Alt),
         new KeyGesture(Key.W, KeyModifiers.Alt),
         new KeyGesture(Key.X, KeyModifiers.Alt),
         new KeyGesture(Key.O, KeyModifiers.Alt)
@@ -36,6 +37,11 @@ public static class ShortcutGestureHelper
 
         try
         {
+            // Enum.Parse 会把末尾的数字当作 Key 枚举数值；Ctrl+1 应明确解析为主键盘 D1。
+            int separator = text.LastIndexOf('+');
+            string keyName = text[(separator + 1)..].Trim();
+            if (keyName.Length == 1 && keyName[0] is >= '0' and <= '9')
+                text = text[..(separator + 1)] + "D" + keyName;
             gesture = KeyGesture.Parse(text);
             return IsSupportedKey(gesture.Key) &&
                    gesture.KeyModifiers != KeyModifiers.None &&

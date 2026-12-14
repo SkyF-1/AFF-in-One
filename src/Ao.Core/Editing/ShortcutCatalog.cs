@@ -24,6 +24,21 @@ public static class EditShortcutCatalog
     /// <summary>快速切分。</summary>
     public const string QuickSplit = "quickSplit";
 
+    /// <summary>切换 Tap 筛选。</summary>
+    public const string FilterTap = "filterTap";
+
+    /// <summary>切换 Hold 筛选。</summary>
+    public const string FilterHold = "filterHold";
+
+    /// <summary>切换 Arc 筛选。</summary>
+    public const string FilterArc = "filterArc";
+
+    /// <summary>全选。</summary>
+    public const string SelectAll = "selectAll";
+
+    /// <summary>选中全谱同类型物件。</summary>
+    public const string SelectSameTypes = "selectSameTypes";
+
     /// <summary>全部可配置快捷键，顺序即界面顺序。</summary>
     public static IReadOnlyList<EditShortcutDefinition> All { get; } = new[]
     {
@@ -31,7 +46,12 @@ public static class EditShortcutCatalog
         new EditShortcutDefinition(TranslateRight, "平移：右", "Ctrl+Right"),
         new EditShortcutDefinition(TranslateUp, "平移：上", "Ctrl+Up"),
         new EditShortcutDefinition(TranslateDown, "平移：下", "Ctrl+Down"),
-        new EditShortcutDefinition(QuickSplit, "快速切分", "Ctrl+Shift+C")
+        new EditShortcutDefinition(QuickSplit, "快速切分", "Ctrl+Shift+C"),
+        new EditShortcutDefinition(FilterTap, "筛选：Tap", "Ctrl+1"),
+        new EditShortcutDefinition(FilterHold, "筛选：Hold", "Ctrl+2"),
+        new EditShortcutDefinition(FilterArc, "筛选：Arc", "Ctrl+3"),
+        new EditShortcutDefinition(SelectAll, "全选", "Ctrl+A"),
+        new EditShortcutDefinition(SelectSameTypes, "选中所有同类型物件", "Ctrl+Shift+A")
     };
 
     /// <summary>读取某个动作的默认快捷键。</summary>

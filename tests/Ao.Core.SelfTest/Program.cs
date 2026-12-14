@@ -97,6 +97,103 @@ var overlapping = new ArcObjectData(
 Check("基准组时间重叠时拒绝",
     EditService.ValidateReferenceGroup(new[] { referenceA, overlapping }) != null);
 
+// ------------------------------------------------------------ 选择筛选
+
+var filterState = new SelectionFilterState();
+var filterArc = new AffObjectDto { Id = 10, Kind = "arc", Timing = 100, EndTiming = 1000 };
+var filterTap = new AffObjectDto { Id = 11, Kind = "tap", Timing = 500 };
+filterState.Observe(true, "chart-a", new[] { filterArc, filterTap });
+Check("筛选：手动选择确定区间并识别类型",
+    filterState.TimingFrom == 100 && filterState.TimingTo == 1000 &&
+    filterState.Kinds.SetEquals(new[] { "tap", "arc" }));
+Check("筛选：闭区间包含两端的 Tap",
+    SelectionFilterState.IsContained(TapAt(100), 100, 1000) &&
+    SelectionFilterState.IsContained(TapAt(1000), 100, 1000));
+Check("筛选：完整包含的 Arc 纳入", SelectionFilterState.IsContained(filterArc, 100, 1000));
+Check("筛选：跨越任一边界的长条排除",
+    !SelectionFilterState.IsContained(new AffObjectDto { Kind = "hold", Timing = 99, EndTiming = 500 }, 100, 1000) &&
+    !SelectionFilterState.IsContained(new AffObjectDto { Kind = "arc", Timing = 500, EndTiming = 1001 }, 100, 1000));
+Check("筛选：ArcTap 不作为独立类型纳入",
+    !SelectionFilterState.IsContained(new AffObjectDto { Kind = "arctap", Timing = 500 }, 100, 1000));
+filterState.AcceptFilteredSelection(new[] { filterTap }, new[] { "tap" });
+filterState.Observe(true, "chart-a", new[] { filterTap });
+Check("筛选：自身筛选结果不缩小区间", filterState.TimingFrom == 100 && filterState.TimingTo == 1000);
+filterState.AcceptFilteredSelection(Array.Empty<AffObjectDto>(), Array.Empty<string>());
+filterState.Observe(true, "chart-a", Array.Empty<AffObjectDto>());
+Check("筛选：全部取消后仍保留区间", filterState.HasRange && filterState.Kinds.Count == 0);
+filterState.AcceptFilteredSelection(Array.Empty<AffObjectDto>(), new[] { "hold" });
+filterState.Observe(true, "chart-a", Array.Empty<AffObjectDto>());
+Check("筛选：无匹配音符仍保留用户勾选", filterState.Kinds.Contains("hold"));
+filterState.Observe(true, "chart-a", new[] { filterTap });
+Check("筛选：新的手动选择重建区间与勾选",
+    filterState.TimingFrom == 500 && filterState.TimingTo == 500 && filterState.Kinds.SetEquals(new[] { "tap" }));
+filterState.Observe(true, "chart-b", new[] { filterArc });
+Check("筛选：换谱后重新建立区间", filterState.ChartId == "chart-b" && filterState.TimingTo == 1000);
+filterState.Observe(false, "chart-b", new[] { filterArc });
+Check("筛选：断开连接清除状态", !filterState.HasRange && filterState.Kinds.Count == 0);
+
+AffObjectDto TapAt(int timing) => new() { Id = 11, Kind = "tap", Timing = timing };
+
+// ------------------------------------------------------------ 扩展与反选
+
+AffObjectDto SelectionNote(long id, string kind, int time, int? end = null, long? parent = null)
+    => new() { Id = id, Kind = kind, Timing = time, EndTiming = end, ParentId = parent };
+var selectionObjects = new[]
+{
+    SelectionNote(1, "tap", 0), SelectionNote(2, "tap", 100), SelectionNote(3, "hold", 100, 500),
+    SelectionNote(4, "hold", 0, 100), SelectionNote(5, "hold", 50, 150), SelectionNote(6, "tap", 500),
+    SelectionNote(7, "hold", 450, 550), SelectionNote(8, "hold", 500, 600),
+    SelectionNote(9, "arc", -200, 100), SelectionNote(10, "arctap", 50, parent: 9),
+    SelectionNote(11, "arc", 500, 800), SelectionNote(12, "arctap", 600, parent: 11),
+    SelectionNote(13, "arc", 50, 150), SelectionNote(14, "arctap", 100, parent: 13)
+};
+var selectionAnchors = selectionObjects.Where(n => n.Id is 2 or 3).ToList();
+var allSelectionKinds = new[] { "tap", "hold", "arc" };
+Check("向前选择保留原选择、包含边界并排除跨界长条",
+    SelectionOperations.Apply(SelectionOperation.Before, selectionObjects, selectionAnchors, allSelectionKinds)
+        .SetEquals(new long[] { 1, 2, 3, 4, 9, 10 }));
+Check("向后选择以最晚终点为界并连同 ArcTap 入选",
+    SelectionOperations.Apply(SelectionOperation.After, selectionObjects, selectionAnchors, allSelectionKinds)
+        .SetEquals(new long[] { 2, 3, 6, 8, 11, 12 }));
+Check("扩展仅补入勾选类型，保留原选择",
+    SelectionOperations.Apply(SelectionOperation.Before, selectionObjects, selectionAnchors, new[] { "tap" })
+        .SetEquals(new long[] { 1, 2, 3 }));
+var partialFamily = selectionObjects.Where(n => n.Id is 3 or 10).ToList();
+Check("反选将只选中子点的 Arc 组视为已选，并保留范围外类型",
+    SelectionOperations.Apply(SelectionOperation.Invert, selectionObjects, partialFamily, new[] { "arc" })
+        .SetEquals(new long[] { 3, 11, 12, 13, 14 }));
+Check("无选择时扩展不产生新选择",
+    SelectionOperations.Apply(SelectionOperation.Before, selectionObjects, Array.Empty<AffObjectDto>(), allSelectionKinds).Count == 0);
+var selectedTaps = selectionObjects.Where(n => n.Kind == "tap").ToList();
+Check("全选后反选得到空集",
+    SelectionOperations.Apply(SelectionOperation.Invert, selectionObjects, selectedTaps, new[] { "tap" }).Count == 0);
+Check("空集反选可恢复勾选类型的全谱全集",
+    SelectionOperations.Apply(SelectionOperation.Invert, selectionObjects, Array.Empty<AffObjectDto>(), new[] { "tap" })
+        .SetEquals(new long[] { 1, 2, 6 }));
+filterState.Observe(true, "chart-c", selectionAnchors);
+filterState.AcceptOperationSelection(selectedTaps, new[] { "tap" });
+filterState.Observe(true, "chart-c", selectedTaps);
+Check("扩展后筛选区间重建到新的选择范围", filterState.TimingFrom == 0 && filterState.TimingTo == 500);
+filterState.AcceptOperationSelection(Array.Empty<AffObjectDto>(), new[] { "tap" });
+filterState.Observe(true, "chart-c", Array.Empty<AffObjectDto>());
+Check("反选空结果保留类型以供再次反选", !filterState.HasRange && filterState.Kinds.Contains("tap"));
+Check("全选忽略当前类型并选中全部音符父子组",
+    SelectionOperations.Apply(SelectionOperation.All, selectionObjects, Array.Empty<AffObjectDto>(), new[] { "tap" })
+        .SetEquals(selectionObjects.Select(n => n.Id)));
+Check("同类型全选忽略当前时间范围并替换选择集",
+    SelectionOperations.Apply(SelectionOperation.SameTypes, selectionObjects, partialFamily, new[] { "tap" })
+        .SetEquals(new long[] { 1, 2, 6 }));
+Check("同类型全选 Arc 连同全部 ArcTap",
+    SelectionOperations.Apply(SelectionOperation.SameTypes, selectionObjects, selectionAnchors, new[] { "arc" })
+        .SetEquals(new long[] { 9, 10, 11, 12, 13, 14 }));
+Check("取消选择清空全部类型",
+    SelectionOperations.Apply(SelectionOperation.Clear, selectionObjects, selectionAnchors, allSelectionKinds).Count == 0);
+filterState.AcceptOperationSelection(selectionAnchors, new[] { "tap", "hold" });
+filterState.AcceptFilteredSelection(Array.Empty<AffObjectDto>(), new[] { "tap", "hold" });
+filterState.Observe(true, "chart-c", Array.Empty<AffObjectDto>());
+Check("取消选择保留区间和类型", filterState.TimingFrom == 100 && filterState.TimingTo == 500 &&
+    filterState.Kinds.SetEquals(new[] { "tap", "hold" }));
+
 // ------------------------------------------------------------ 谱面统计
 
 var statisticsObjects = new List<ChartObjectSnapshot>
@@ -239,10 +336,16 @@ try
     initial.Connection.ArcadePlusPath = @"C:\Games\Arcade-plus\Arcade-plus.exe";
     initial.Editing.TranslateX = 3.5;
     initial.Logs.MaxLines = 1200;
+    initial.Shortcuts.Edit[EditShortcutCatalog.FilterTap] = "Ctrl+Alt+1";
+    initial.Shortcuts.Edit[EditShortcutCatalog.FilterHold] = "";
     Check("首选项保存成功", store.Save(initial) == null);
     Check("保存后不残留临时文件", !File.Exists(preferencesPath + ".tmp"));
 
     AoPreferences loaded = store.Load(out string? loadWarning);
+    Check("筛选快捷键保存自定义值与清除状态",
+        loaded.Shortcuts.Edit[EditShortcutCatalog.FilterTap] == "Ctrl+Alt+1" &&
+        loaded.Shortcuts.Edit[EditShortcutCatalog.FilterHold] == "" &&
+        loaded.Shortcuts.Edit[EditShortcutCatalog.FilterArc] == "Ctrl+3");
     Check("首选项往返一致",
         loadWarning == null &&
         loaded.Appearance.Theme == ThemePreference.Dark &&
@@ -263,6 +366,13 @@ try
 
     File.WriteAllText(preferencesPath, "{ \"connection\": { \"port\": 1234 } }");
     AoPreferences partial = store.Load(out _);
+    Check("旧配置自动补齐三个筛选快捷键",
+        partial.Shortcuts.Edit[EditShortcutCatalog.FilterTap] == "Ctrl+1" &&
+        partial.Shortcuts.Edit[EditShortcutCatalog.FilterHold] == "Ctrl+2" &&
+        partial.Shortcuts.Edit[EditShortcutCatalog.FilterArc] == "Ctrl+3");
+    Check("旧配置自动补齐全选快捷键",
+        partial.Shortcuts.Edit[EditShortcutCatalog.SelectAll] == "Ctrl+A" &&
+        partial.Shortcuts.Edit[EditShortcutCatalog.SelectSameTypes] == "Ctrl+Shift+A");
     Check("缺字段时按默认值补齐",
         partial.Appearance.Theme == ThemePreference.System &&
         partial.Connection.Host == "127.0.0.1" &&

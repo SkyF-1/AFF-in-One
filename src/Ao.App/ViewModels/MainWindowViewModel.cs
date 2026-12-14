@@ -63,6 +63,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
         _session.ShortcutInvoked += OnShortcutInvoked;
         _editService = new EditService(_session);
         _statisticsService = new ChartStatisticsService(_session);
+        SelectionFilter = new SelectionFilterViewModel(_session, Log.Append);
 
         ConnectCommand = new AsyncRelayCommand(ConnectAsync);
         DisconnectCommand = new AsyncRelayCommand(DisconnectAsync, () => _session.IsConnected);
@@ -122,6 +123,28 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
     /// <summary>选择面板内容。</summary>
     public SelectionContentViewModel Selection { get; }
+
+    /// <summary>类型筛选菜单。</summary>
+    public SelectionFilterViewModel SelectionFilter { get; }
+
+    /// <summary>Tap 筛选当前快捷键的菜单提示。</summary>
+    public KeyGesture? FilterTapGesture => GetShortcutGesture(EditShortcutCatalog.FilterTap);
+
+    /// <summary>Hold 筛选当前快捷键的菜单提示。</summary>
+    public KeyGesture? FilterHoldGesture => GetShortcutGesture(EditShortcutCatalog.FilterHold);
+
+    /// <summary>Arc 筛选当前快捷键的菜单提示。</summary>
+    public KeyGesture? FilterArcGesture => GetShortcutGesture(EditShortcutCatalog.FilterArc);
+
+    /// <summary>全选的菜单快捷键提示。</summary>
+    public KeyGesture? SelectAllGesture => GetShortcutGesture(EditShortcutCatalog.SelectAll);
+
+    /// <summary>同类型全选的菜单快捷键提示。</summary>
+    public KeyGesture? SelectSameTypesGesture => GetShortcutGesture(EditShortcutCatalog.SelectSameTypes);
+
+    private KeyGesture? GetShortcutGesture(string action)
+        => _preferences.Shortcuts.Edit.TryGetValue(action, out string? text) &&
+            ShortcutGestureHelper.TryParse(text, out KeyGesture? gesture) ? gesture : null;
 
     /// <summary>编辑面板内容。</summary>
     public EditContentViewModel Edit { get; }
@@ -1180,6 +1203,11 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
                 _editShortcuts.Add((definition.Id, gesture));
             }
         }
+        OnPropertyChanged(nameof(FilterTapGesture));
+        OnPropertyChanged(nameof(FilterHoldGesture));
+        OnPropertyChanged(nameof(FilterArcGesture));
+        OnPropertyChanged(nameof(SelectAllGesture));
+        OnPropertyChanged(nameof(SelectSameTypesGesture));
     }
 
     /// <summary>按当前命令键匹配编辑快捷键；命中时执行并返回 <c>true</c>。</summary>
@@ -1187,6 +1215,8 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
     /// <param name="modifiers">修饰键，必须完全一致。</param>
     public bool TryHandleEditShortcut(Key key, KeyModifiers modifiers)
     {
+        // 新菜单的访问符优先于旧配置中可能存在的 Alt+S 编辑绑定。
+        if (key == Key.S && modifiers == KeyModifiers.Alt) return false;
         foreach ((string action, KeyGesture gesture) in _editShortcuts)
         {
             if (gesture.Key != key || gesture.KeyModifiers != modifiers) continue;
@@ -1221,6 +1251,21 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
                 break;
             case EditShortcutCatalog.QuickSplit:
                 _ = QuickSplitAsync();
+                break;
+            case EditShortcutCatalog.FilterTap:
+                if (SelectionFilter.ToggleTapCommand.CanExecute(null)) SelectionFilter.ToggleTapCommand.Execute(null);
+                break;
+            case EditShortcutCatalog.FilterHold:
+                if (SelectionFilter.ToggleHoldCommand.CanExecute(null)) SelectionFilter.ToggleHoldCommand.Execute(null);
+                break;
+            case EditShortcutCatalog.FilterArc:
+                if (SelectionFilter.ToggleArcCommand.CanExecute(null)) SelectionFilter.ToggleArcCommand.Execute(null);
+                break;
+            case EditShortcutCatalog.SelectAll:
+                if (SelectionFilter.SelectAllCommand.CanExecute(null)) SelectionFilter.SelectAllCommand.Execute(null);
+                break;
+            case EditShortcutCatalog.SelectSameTypes:
+                if (SelectionFilter.SelectSameTypesCommand.CanExecute(null)) SelectionFilter.SelectSameTypesCommand.Execute(null);
                 break;
         }
     }
@@ -1561,6 +1606,7 @@ public sealed class MainWindowViewModel : ObservableObject, IPanelHost, IDisposa
 
     private void RefreshCommands()
     {
+        SelectionFilter.Synchronize(Busy);
         ConnectCommand.RaiseCanExecuteChanged();
         DisconnectCommand.RaiseCanExecuteChanged();
         RefreshCommand.RaiseCanExecuteChanged();

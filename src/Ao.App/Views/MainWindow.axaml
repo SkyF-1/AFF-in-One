@@ -41,6 +41,33 @@
             <MenuItem Header="清空日志(_L)" Command="{Binding Log.ClearCommand}" />
           </MenuItem>
 
+          <MenuItem x:Name="SelectionMenuItem" Header="选择(_S)" SubmenuOpened="OnSelectionMenuSubmenuOpened">
+            <MenuItem x:Name="SelectAllMenuItem" Header="全选(_L)" InputGesture="{Binding SelectAllGesture}"
+                      Command="{Binding SelectionFilter.SelectAllCommand}" />
+            <MenuItem x:Name="SelectSameTypesMenuItem" Header="选中所有同类型物件(_T)" InputGesture="{Binding SelectSameTypesGesture}"
+                      Command="{Binding SelectionFilter.SelectSameTypesCommand}" />
+            <MenuItem x:Name="ClearSelectionMenuItem" Header="取消选择(_N)" Command="{Binding SelectionFilter.ClearSelectionCommand}" />
+            <Separator />
+            <MenuItem x:Name="SelectBeforeMenuItem" Header="向前选择(_B)" Command="{Binding SelectionFilter.SelectBeforeCommand}" />
+            <MenuItem x:Name="SelectAfterMenuItem" Header="向后选择(_A)" Command="{Binding SelectionFilter.SelectAfterCommand}" />
+            <MenuItem x:Name="InvertSelectionMenuItem" Header="反选(_I)" Command="{Binding SelectionFilter.InvertCommand}" />
+            <Separator />
+            <MenuItem Header="筛选(_F)">
+              <MenuItem x:Name="FilterTapMenuItem" Header="tap" ToggleType="CheckBox" StaysOpenOnClick="True"
+                        InputGesture="{Binding FilterTapGesture}"
+                        IsChecked="{Binding SelectionFilter.TapChecked, Mode=OneWay}"
+                        Command="{Binding SelectionFilter.ToggleTapCommand}" />
+              <MenuItem x:Name="FilterHoldMenuItem" Header="hold" ToggleType="CheckBox" StaysOpenOnClick="True"
+                        InputGesture="{Binding FilterHoldGesture}"
+                        IsChecked="{Binding SelectionFilter.HoldChecked, Mode=OneWay}"
+                        Command="{Binding SelectionFilter.ToggleHoldCommand}" />
+              <MenuItem x:Name="FilterArcMenuItem" Header="arc" ToggleType="CheckBox" StaysOpenOnClick="True"
+                        InputGesture="{Binding FilterArcGesture}"
+                        IsChecked="{Binding SelectionFilter.ArcChecked, Mode=OneWay}"
+                        Command="{Binding SelectionFilter.ToggleArcCommand}" />
+            </MenuItem>
+          </MenuItem>
+
           <MenuItem x:Name="AnalysisMenuItem" Header="分析(_A)">
             <MenuItem Header="统计信息(_S)…" Command="{Binding OpenStatisticsCommand}" />
           </MenuItem>

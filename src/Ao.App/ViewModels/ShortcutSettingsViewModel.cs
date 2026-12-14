@@ -185,7 +185,7 @@ public sealed class ShortcutSettingsViewModel : ObservableObject
             return true;
         }
 
-        KeyGesture gesture = KeyGesture.Parse(text);
+        if (!ShortcutGestureHelper.TryParse(text, out KeyGesture? gesture) || gesture == null) return true;
         if (IsReserved(gesture))
         {
             ErrorMessage = "该快捷键已被系统菜单占用。";

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Ao.Bridge.V5;
+using Ao.Core.Editing;
 using Ao.Core.Transforms;
 using BridgeClient = Ao.Bridge.BridgeClient;
 using BridgeException = Ao.Bridge.BridgeException;
@@ -268,6 +269,85 @@ public sealed class ArcadeSession : IAsyncDisposable
                 .ConfigureAwait(false);
             _revision = result.Revision;
             return result.SelectionIds;
+        }
+        finally
+        {
+            _op.Release();
+        }
+    }
+
+    /// <summary>在固定闭区间内筛选完整包含的音符，连同入选 Arc 的全部 ArcTap；分页读取期间避免轮询插入。</summary>
+    public Task<IReadOnlyList<AffObjectDto>> FilterSelectionAsync(
+        string chartId, int from, int to, IReadOnlyCollection<string> kinds,
+        IReadOnlyList<AffObjectDto> expectedSelection, CancellationToken ct)
+        => UpdateSelectionAsync(chartId, from, to, kinds, expectedSelection, null, ct);
+
+    /// <summary>执行全谱选择操作；内部补齐全选类型，清空时不查询谱面物件。</summary>
+    public Task<IReadOnlyList<AffObjectDto>> ChangeSelectionAsync(
+        string chartId, SelectionOperation operation, IReadOnlyCollection<string> kinds,
+        IReadOnlyList<AffObjectDto> expectedSelection, CancellationToken ct)
+        => UpdateSelectionAsync(chartId, null, null, operation switch
+        {
+            SelectionOperation.All => new[] { "tap", "hold", "arc" },
+            SelectionOperation.Clear => Array.Empty<string>(),
+            _ => kinds
+        }, expectedSelection, operation, ct);
+
+    private async Task<IReadOnlyList<AffObjectDto>> UpdateSelectionAsync(
+        string chartId, int? from, int? to, IReadOnlyCollection<string> kinds,
+        IReadOnlyList<AffObjectDto> expectedSelection, SelectionOperation? operation, CancellationToken ct)
+    {
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            BridgeClient client = _client ?? throw new BridgeException("尚未连接 Arcade-plus");
+            SelectionSnapshot before = await client.RequestAsync<SelectionSnapshot>("selection.get", null, ct)
+                .ConfigureAwait(false);
+            string expectedKey = SelectionFilterState.SelectionKey(expectedSelection);
+            if (before.ChartId != chartId || SelectionFilterState.SelectionKey(before.Objects) != expectedKey)
+                throw new BridgeException("选择已变化，请重新筛选。");
+
+            var objects = new List<AffObjectDto>();
+            var queryKinds = kinds.ToList();
+            if (kinds.Contains("arc")) queryKinds.Add("arctap");
+            QueryCursor? cursor = null;
+            if (kinds.Count > 0)
+            {
+                do
+                {
+                    QueryObjectsResult page = await client.RequestAsync<QueryObjectsResult>("objects.query",
+                        new QueryObjectsRequest
+                        {
+                            ChartId = chartId, Kinds = queryKinds, TimingFrom = from, TimingTo = to,
+                            Limit = 2000, After = cursor
+                        }, ct).ConfigureAwait(false);
+                    if (page.ChartId != chartId || page.Revision != before.Revision)
+                        throw new BridgeException("谱面已变化，请重新筛选。");
+                    objects.AddRange(page.Objects);
+                    cursor = page.Next;
+                } while (cursor != null);
+            }
+
+            // 读完全部分页后再关联父子物件；区间筛选依赖 A+ 的子点时间位于父弧内这一约束。
+            HashSet<long> ids = operation is SelectionOperation action
+                ? SelectionOperations.Apply(action, objects, before.Objects, kinds)
+                : SelectionOperations.Filter(objects, kinds, from!.Value, to!.Value);
+
+            SelectionSnapshot current = await client.RequestAsync<SelectionSnapshot>("selection.get", null, ct)
+                .ConfigureAwait(false);
+            if (current.ChartId != chartId || current.Revision != before.Revision ||
+                SelectionFilterState.SelectionKey(current.Objects) != expectedKey)
+                throw new BridgeException("谱面或选择已变化，请重新筛选。");
+
+            await client.RequestAsync<SelectionSetResult>("selection.set",
+                new SelectionSetRequest { ChartId = chartId, Ids = ids.OrderBy(id => id).ToList() }, ct)
+                .ConfigureAwait(false);
+            SelectionSnapshot result = await client.RequestAsync<SelectionSnapshot>("selection.get", null, ct)
+                .ConfigureAwait(false);
+            ApplySnapshot(result);
+            if (result.ChartId != chartId || !ids.SetEquals(result.Objects.Select(n => n.Id)))
+                throw new BridgeException("选择已变化，请重新筛选。");
+            return result.Objects;
         }
         finally
         {

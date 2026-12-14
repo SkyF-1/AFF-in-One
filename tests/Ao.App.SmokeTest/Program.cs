@@ -7,6 +7,8 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
 
 string smokeConfig = Path.Combine(Path.GetTempPath(), "ao-smoke-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(smokeConfig);
@@ -271,6 +273,10 @@ Check("默认快速切分快捷键",
 Check("默认快捷键文本可以解析",
     Ao.App.Shortcuts.ShortcutGestureHelper.TryParse("Ctrl+Shift+C", out _) &&
     Ao.App.Shortcuts.ShortcutGestureHelper.TryParse("Ctrl+Left", out _));
+foreach (var (text, key) in new[] { ("Ctrl+1", Key.D1), ("Ctrl+2", Key.D2), ("Ctrl+3", Key.D3) })
+    Check($"数字快捷键解析为主键盘数字 {text}",
+        Ao.App.Shortcuts.ShortcutGestureHelper.TryParse(text, out KeyGesture? numericGesture) &&
+        numericGesture?.Key == key && numericGesture.KeyModifiers == KeyModifiers.Control);
 
 foreach (Key key in new[] { Key.D1, Key.F5, Key.Space, Key.Enter })
 {
@@ -284,7 +290,22 @@ foreach (Key key in new[] { Key.D1, Key.F5, Key.Space, Key.Enter })
 var shortcutViewModel = new ShortcutSettingsViewModel(
     viewModel.Preferences.Shortcuts,
     _ => null);
-Check("快捷键设置包含 5 项", shortcutViewModel.Rows.Count == 5);
+Check("快捷键设置包含 10 项", shortcutViewModel.Rows.Count == 10);
+foreach (var (action, gesture) in new[]
+{
+    (Ao.Core.Editing.EditShortcutCatalog.FilterTap, "Ctrl+1"),
+    (Ao.Core.Editing.EditShortcutCatalog.FilterHold, "Ctrl+2"),
+    (Ao.Core.Editing.EditShortcutCatalog.FilterArc, "Ctrl+3"),
+    (Ao.Core.Editing.EditShortcutCatalog.SelectAll, "Ctrl+A"),
+    (Ao.Core.Editing.EditShortcutCatalog.SelectSameTypes, "Ctrl+Shift+A")
+})
+    Check($"筛选快捷键默认值 {action}", shortcutViewModel.Rows.Single(row => row.ActionId == action).Gesture == gesture);
+
+var filterTapRow = shortcutViewModel.Rows.Single(row => row.ActionId == Ao.Core.Editing.EditShortcutCatalog.FilterTap);
+filterTapRow.ChangeCommand.Execute(null);
+shortcutViewModel.HandleKey(Key.D2, KeyModifiers.Control);
+Check("筛选快捷键之间的冲突会被拒绝", shortcutViewModel.HasError && filterTapRow.Gesture == "Ctrl+1");
+shortcutViewModel.HandleKey(Key.Escape, KeyModifiers.None);
 
 var quickSplitRow = shortcutViewModel.Rows
     .First(row => row.ActionId == Ao.Core.Editing.EditShortcutCatalog.QuickSplit);
@@ -314,9 +335,9 @@ Check("Esc 取消捕获", !shortcutViewModel.IsCapturing);
 var shortcutWindow = new ShortcutSettingsWindow { DataContext = shortcutViewModel };
 shortcutWindow.Measure(new Size(500, 360));
 shortcutWindow.Arrange(new Rect(0, 0, 500, 360));
-Check("快捷键设置窗口包含 5 个更改按钮",
+Check("快捷键设置窗口包含 10 个更改按钮",
     shortcutWindow.GetVisualDescendants().OfType<Button>()
-        .Count(button => button.Content?.ToString() == "更改") == 5);
+        .Count(button => button.Content?.ToString() == "更改") == 10);
 
 var recentFolder = Path.Combine(smokeConfig, "chart-folder");
 Directory.CreateDirectory(recentFolder);
@@ -514,6 +535,224 @@ window.Measure(new Size(1180, 760));
 window.Arrange(new Rect(0, 0, 1180, 760));
 MenuItem? analysisMenu = window.FindControl<MenuItem>("AnalysisMenuItem");
 Check("主菜单包含分析", analysisMenu != null && analysisMenu.Header?.ToString() == "分析(_A)");
+MenuItem? selectionMenu = window.FindControl<MenuItem>("SelectionMenuItem");
+Check("选择菜单使用不冲突的 S 访问符", selectionMenu?.Header?.ToString() == "选择(_S)");
+foreach (string name in new[] { "FilterTapMenuItem", "FilterHoldMenuItem", "FilterArcMenuItem" })
+{
+    MenuItem? item = window.FindControl<MenuItem>(name);
+    Check($"筛选复选菜单 {name}", item != null && item.ToggleType == MenuItemToggleType.CheckBox &&
+        item.StaysOpenOnClick && !item.IsChecked && item.Command?.CanExecute(null) == false);
+}
+
+// 运行真实菜单绑定和点击路径；仅会连接测试桥接替身。
+void PumpUntil(Func<bool> ready)
+{
+    var deadline = DateTime.UtcNow.AddSeconds(8);
+    while (!ready() && DateTime.UtcNow < deadline)
+    {
+        Dispatcher.UIThread.RunJobs();
+        Thread.Sleep(10);
+    }
+    Dispatcher.UIThread.RunJobs();
+    if (!ready()) throw new TimeoutException("筛选菜单测试等待超时。");
+}
+
+using (var filterBridge = new SelectionFilterBridge())
+{
+    var sessionField = typeof(MainWindowViewModel).GetField("_session",
+        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+    var filterSession = (Ao.Core.Session.ArcadeSession)sessionField.GetValue(viewModel)!;
+    bool ArcFamilySelected() => filterSession.Selection.Select(n => n.Id).ToHashSet().SetEquals(new[] { 1L, 5L, 6L });
+    var connect = filterSession.ConnectAsync("127.0.0.1", filterBridge.Port, CancellationToken.None);
+    PumpUntil(() => connect.IsCompleted);
+    connect.GetAwaiter().GetResult();
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    var tapItem = window.FindControl<MenuItem>("FilterTapMenuItem")!;
+    var arcItem = window.FindControl<MenuItem>("FilterArcMenuItem")!;
+    var holdItem = window.FindControl<MenuItem>("FilterHoldMenuItem")!;
+    Check("手动混合选择同步勾选但不扩大选择",
+        tapItem.IsChecked && arcItem.IsChecked && !holdItem.IsChecked && filterSession.Selection.Count == 2);
+    arcItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("取消 arc 后即时选中区间内全部 tap",
+        !arcItem.IsChecked && tapItem.IsChecked && filterSession.Selection.Count == 2 &&
+        filterSession.Selection.All(n => n.Kind == "tap"));
+    tapItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("取消全部菜单勾选清空选择", !tapItem.IsChecked && !arcItem.IsChecked && filterSession.Selection.Count == 0);
+    arcItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("菜单勾选 Arc 连同其 ArcTap 入选并保留原区间", arcItem.IsChecked && ArcFamilySelected() && !tapItem.IsChecked);
+    filterBridge.SelectManually(3);
+    var refreshFilter = viewModel.SelectionFilter.RefreshAsync();
+    PumpUntil(() => refreshFilter.IsCompleted);
+    refreshFilter.GetAwaiter().GetResult();
+    Check("新的手动选择重新同步复选状态",
+        tapItem.IsChecked && !arcItem.IsChecked && filterSession.Selection.Single().Id == 3);
+    holdItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("未完整落入区间的 hold 不被选中", holdItem.IsChecked && filterSession.Selection.Single().Id == 3);
+
+    filterBridge.SelectManually(1, 2);
+    refreshFilter = viewModel.SelectionFilter.RefreshAsync();
+    PumpUntil(() => refreshFilter.IsCompleted);
+    refreshFilter.GetAwaiter().GetResult();
+    Check("筛选菜单显示三个默认快捷键",
+        tapItem.InputGesture?.Key == Key.D1 && holdItem.InputGesture?.Key == Key.D2 &&
+        arcItem.InputGesture?.Key == Key.D3 && arcItem.InputGesture.KeyModifiers == KeyModifiers.Control);
+
+    void PressKey(Control target, Key key, KeyModifiers modifiers = KeyModifiers.Control)
+        => target.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent,
+            Key = key, KeyModifiers = modifiers });
+
+    PressKey(window, Key.D3);
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("主窗口 Ctrl+3 切换 Arc 并立即筛选", !arcItem.IsChecked && tapItem.IsChecked &&
+        filterSession.Selection.Count == 2 && filterSession.Selection.All(n => n.Kind == "tap"));
+    PressKey(window, Key.D1);
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("主窗口 Ctrl+1 清空最后一种类型", !tapItem.IsChecked && filterSession.Selection.Count == 0);
+    PressKey(window, Key.D3);
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("Ctrl+3 从原区间恢复 Arc 及其 ArcTap", arcItem.IsChecked && ArcFamilySelected() && !tapItem.IsChecked);
+
+    var shortcutFloating = new FloatingPanelWindow { HostViewModel = viewModel };
+    PressKey(shortcutFloating, Key.D2);
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("浮动窗口 Ctrl+2 保留已选 Arc 及其 ArcTap", holdItem.IsChecked && ArcFamilySelected());
+    var shortcutTextBox = new TextBox();
+    shortcutFloating.Content = shortcutTextBox;
+    PressKey(shortcutTextBox, Key.D2);
+    Check("文本输入框内不触发筛选快捷键", holdItem.IsChecked && viewModel.SelectionFilter.CanFilter);
+
+    Check("筛选快捷键设置可保存", viewModel.CommitShortcutSettings(viewModel.Preferences.Shortcuts) == null);
+    PumpUntil(() => filterBridge.ShortcutBindings.Count == 10);
+    Check("三个快捷键推送 A+ 为 Digit1/2/3",
+        filterBridge.ShortcutBindings.Any(b => b.Action == Ao.Core.Editing.EditShortcutCatalog.FilterTap && b.Key == "Digit1" && b.Ctrl) &&
+        filterBridge.ShortcutBindings.Any(b => b.Action == Ao.Core.Editing.EditShortcutCatalog.FilterHold && b.Key == "Digit2" && b.Ctrl) &&
+        filterBridge.ShortcutBindings.Any(b => b.Action == Ao.Core.Editing.EditShortcutCatalog.FilterArc && b.Key == "Digit3" && b.Ctrl));
+    var invokeShortcut = filterBridge.InvokeShortcutAsync(Ao.Core.Editing.EditShortcutCatalog.FilterArc);
+    PumpUntil(() => invokeShortcut.IsCompleted && !viewModel.SelectionFilter.ArcChecked && viewModel.SelectionFilter.CanFilter);
+    invokeShortcut.GetAwaiter().GetResult();
+    Check("A+ 快捷键取消 Arc 时一并取消 ArcTap", !arcItem.IsChecked && filterSession.Selection.Count == 0);
+
+    var remappedShortcuts = new Ao.Core.Preferences.ShortcutPreferences
+    {
+        Edit = new Dictionary<string, string>(viewModel.Preferences.Shortcuts.Edit)
+    };
+    remappedShortcuts.Edit[Ao.Core.Editing.EditShortcutCatalog.FilterArc] = "Ctrl+Alt+3";
+    remappedShortcuts.Edit[Ao.Core.Editing.EditShortcutCatalog.FilterTap] = "";
+    Check("可自定义和清除筛选快捷键", viewModel.CommitShortcutSettings(remappedShortcuts) == null);
+    PumpUntil(() => filterBridge.ShortcutBindings.Count == 9);
+    Check("筛选菜单与 A+ 配置同步更新绑定",
+        tapItem.InputGesture == null && arcItem.InputGesture?.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Alt) &&
+        !filterBridge.ShortcutBindings.Any(b => b.Action == Ao.Core.Editing.EditShortcutCatalog.FilterTap));
+    Check("旧绑定立即失效", !viewModel.TryHandleEditShortcut(Key.D3, KeyModifiers.Control));
+    PressKey(window, Key.D3, KeyModifiers.Control | KeyModifiers.Alt);
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("自定义快捷键同样选中 Arc 及其 ArcTap", arcItem.IsChecked && ArcFamilySelected());
+    filterBridge.AddSelectionOperationNotes();
+    filterBridge.SelectManually(3);
+    refreshFilter = viewModel.SelectionFilter.RefreshAsync();
+    PumpUntil(() => refreshFilter.IsCompleted);
+    refreshFilter.GetAwaiter().GetResult();
+    var beforeItem = window.FindControl<MenuItem>("SelectBeforeMenuItem")!;
+    var afterItem = window.FindControl<MenuItem>("SelectAfterMenuItem")!;
+    var invertItem = window.FindControl<MenuItem>("InvertSelectionMenuItem")!;
+    beforeItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("向前选择菜单保留当前选择并补入较早 Tap",
+        filterSession.Selection.Select(n => n.Id).ToHashSet().SetEquals(new long[] { 2, 3, 9 }));
+    afterItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("向后选择菜单以当前最晚终点扩展",
+        filterSession.Selection.Select(n => n.Id).ToHashSet().SetEquals(new long[] { 2, 3, 9, 10 }));
+    invertItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.InvertCommand.CanExecute(null));
+    Check("反选空集时禁用向前向后，保留 Tap 条件",
+        filterSession.Selection.Count == 0 && tapItem.IsChecked &&
+        !beforeItem.Command!.CanExecute(null) && !afterItem.Command!.CanExecute(null));
+    invertItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("反选菜单可从空集恢复全谱 Tap", filterSession.Selection.Count == 4);
+    holdItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("扩展后类型筛选使用新的区间", filterSession.Selection.Count(n => n.Kind == "hold") == 3);
+    filterBridge.SelectManually(1, 7);
+    refreshFilter = viewModel.SelectionFilter.RefreshAsync();
+    PumpUntil(() => refreshFilter.IsCompleted);
+    refreshFilter.GetAwaiter().GetResult();
+    invertItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("反选菜单将部分选中的父子组整组取消",
+        filterSession.Selection.Select(n => n.Id).ToHashSet().SetEquals(new long[] { 13, 14, 15, 16 }));
+
+    var allItem = window.FindControl<MenuItem>("SelectAllMenuItem")!;
+    var sameTypesItem = window.FindControl<MenuItem>("SelectSameTypesMenuItem")!;
+    var clearItem = window.FindControl<MenuItem>("ClearSelectionMenuItem")!;
+    Check("全选菜单显示默认快捷键", allItem.InputGesture?.Key == Key.A &&
+        allItem.InputGesture.KeyModifiers == KeyModifiers.Control && sameTypesItem.InputGesture?.Key == Key.A &&
+        sameTypesItem.InputGesture.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift));
+    filterBridge.SelectManually(3);
+    refreshFilter = viewModel.SelectionFilter.RefreshAsync();
+    PumpUntil(() => refreshFilter.IsCompleted);
+    refreshFilter.GetAwaiter().GetResult();
+    PressKey(window, Key.A, KeyModifiers.Control | KeyModifiers.Shift);
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("Ctrl+Shift+A 按类型全谱选取，不受原区间限制",
+        filterSession.Selection.Select(n => n.Id).ToHashSet().SetEquals(new long[] { 2, 3, 9, 10 }));
+    clearItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("取消选择保留类型和区间，允许同类型全选",
+        filterSession.Selection.Count == 0 && tapItem.IsChecked && !arcItem.IsChecked &&
+        sameTypesItem.Command!.CanExecute(null));
+    holdItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("取消后修改筛选仍使用保留的区间", filterSession.Selection.Count(n => n.Kind == "hold") == 3);
+    PressKey(window, Key.A);
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("Ctrl+A 全选所有类型与 ArcTap，含原区间外的音符",
+        filterSession.Selection.Count == 16 && tapItem.IsChecked && holdItem.IsChecked && arcItem.IsChecked);
+    clearItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    PressKey(shortcutFloating, Key.A);
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("浮动窗口 Ctrl+A 在无当前选择时也能全选", filterSession.Selection.Count == 16);
+    clearItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    PressKey(shortcutTextBox, Key.A);
+    PressKey(shortcutTextBox, Key.A, KeyModifiers.Control | KeyModifiers.Shift);
+    Check("文本框内全选快捷键不改变谱面选择", filterSession.Selection.Count == 0);
+    sameTypesItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    PumpUntil(() => viewModel.SelectionFilter.CanFilter);
+    Check("同类型全选菜单可从取消状态恢复全谱选择", filterSession.Selection.Count == 16);
+    filterBridge.SelectManually(3);
+    refreshFilter = viewModel.SelectionFilter.RefreshAsync();
+    PumpUntil(() => refreshFilter.IsCompleted);
+    refreshFilter.GetAwaiter().GetResult();
+    invokeShortcut = filterBridge.InvokeShortcutAsync(Ao.Core.Editing.EditShortcutCatalog.SelectSameTypes);
+    PumpUntil(() => invokeShortcut.IsCompleted && filterSession.Selection.Count == 4 && viewModel.SelectionFilter.CanFilter);
+    invokeShortcut.GetAwaiter().GetResult();
+    Check("A+ 同类型全选事件使用当前勾选类型", filterSession.Selection.All(n => n.Kind == "tap"));
+    invokeShortcut = filterBridge.InvokeShortcutAsync(Ao.Core.Editing.EditShortcutCatalog.SelectAll);
+    PumpUntil(() => invokeShortcut.IsCompleted && filterSession.Selection.Count == 16 && viewModel.SelectionFilter.CanFilter);
+    invokeShortcut.GetAwaiter().GetResult();
+    Check("A+ 全选事件选中全部类型", filterSession.Selection.Count == 16);
+    var disconnect = filterSession.DisconnectAsync();
+    PumpUntil(() => disconnect.IsCompleted);
+    disconnect.GetAwaiter().GetResult();
+    Check("断开连接清除勾选并禁用筛选", !tapItem.IsChecked && !holdItem.IsChecked &&
+        !arcItem.IsChecked && tapItem.Command?.CanExecute(null) == false);
+    Check("断开连接禁用三项选择操作", !beforeItem.Command!.CanExecute(null) &&
+        !afterItem.Command!.CanExecute(null) && !invertItem.Command!.CanExecute(null));
+    Check("断开连接禁用全选和取消选择", !allItem.Command!.CanExecute(null) &&
+        !sameTypesItem.Command!.CanExecute(null) && !clearItem.Command!.CanExecute(null));
+}
+
+shortcutViewModel.Rows[0].ChangeCommand.Execute(null);
+shortcutViewModel.HandleKey(Key.S, KeyModifiers.Alt);
+Check("Alt+S 保留给选择菜单", shortcutViewModel.HasError && shortcutViewModel.IsCapturing);
+shortcutViewModel.HandleKey(Key.Escape, KeyModifiers.None);
 viewModel.Edit.SelectedCategory = viewModel.Edit.Categories[1];
 window.Measure(new Size(1180, 760));
 window.Arrange(new Rect(0, 0, 1180, 760));

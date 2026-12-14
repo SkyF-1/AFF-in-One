@@ -1,0 +1,148 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using Ao.Bridge;
+using Ao.Bridge.V5;
+
+/// <summary>菜单交互测试使用的本机桥接替身，不连接用户的 A+。</summary>
+internal sealed class SelectionFilterBridge : IDisposable
+{
+    private const string Chart = @"C:\Charts\Aurora\2.aff";
+    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly CancellationTokenSource _stop = new();
+    private readonly object _gate = new();
+    private readonly List<AffObjectDto> _notes = new()
+    {
+        Note(1, "arc", 100, 1000), Note(2, "tap", 100),
+        Note(3, "tap", 500), Note(4, "hold", 500, 1100),
+        Note(5, "arctap", 100, parent: 1), Note(6, "arctap", 1000, parent: 1),
+        Note(7, "arctap", 750, parent: 8), Note(8, "arc", 500, 1100)
+    };
+    private List<long> _selected = new() { 1, 2 };
+    private TcpClient? _client;
+    private StreamWriter? _writer;
+    private readonly SemaphoreSlim _writeGate = new(1, 1);
+    public List<ShortcutBindingDto> ShortcutBindings { get; private set; } = new();
+    private readonly Task _loop;
+
+    public SelectionFilterBridge()
+    {
+        _listener.Start();
+        _loop = Task.Run(RunAsync);
+    }
+
+    public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+    public bool HoldEdits { get; init; }
+    public bool RejectEdits { get; set; }
+    public TaskCompletionSource EditReceived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public bool Disconnected => _loop.IsCompleted;
+
+    public void SelectManually(params long[] ids)
+    {
+        lock (_gate) _selected = ids.ToList();
+    }
+
+    public void AddSelectionOperationNotes()
+    {
+        lock (_gate) _notes.AddRange(new[]
+        {
+            Note(9, "tap", -100), Note(10, "tap", 1200), Note(11, "hold", 50, 100),
+            Note(12, "hold", 490, 510), Note(13, "arc", -300, 100), Note(14, "arctap", -100, parent: 13),
+            Note(15, "arc", 1000, 1300), Note(16, "arctap", 1200, parent: 15)
+        });
+    }
+
+    public Task InvokeShortcutAsync(string action)
+        => SendAsync(new { Event = "shortcut.invoked", Data = new { Action = action } });
+
+    private async Task SendAsync(object message)
+    {
+        await _writeGate.WaitAsync();
+        try { await _writer!.WriteLineAsync(JsonSerializer.Serialize(message, Wire.Options)); }
+        finally { _writeGate.Release(); }
+    }
+
+    private static AffObjectDto Note(long id, string kind, int timing, int? end = null, long? parent = null)
+        => new() { Id = id, Kind = kind, Timing = timing, EndTiming = end, ParentId = parent,
+            Data = JsonSerializer.SerializeToElement(new { Track = 2, XStart = 0.25, XEnd = 0.75 }) };
+
+    private async Task RunAsync()
+    {
+        try
+        {
+            _client = await _listener.AcceptTcpClientAsync(_stop.Token);
+            using var reader = new StreamReader(_client.GetStream(), Encoding.UTF8);
+            using var writer = new StreamWriter(_client.GetStream(), new UTF8Encoding(false)) { AutoFlush = true };
+            _writer = writer;
+            while (!_stop.IsCancellationRequested)
+            {
+                string? line = await reader.ReadLineAsync(_stop.Token);
+                if (line == null) break;
+                using var document = JsonDocument.Parse(line);
+                var request = document.RootElement;
+                string method = request.GetProperty("Method").GetString()!;
+                if (HoldEdits && method == "edit.transaction")
+                {
+                    EditReceived.TrySetResult();
+                    continue;
+                }
+                if (RejectEdits && method == "edit.transaction")
+                {
+                    await SendAsync(new { Id = request.GetProperty("Id").GetInt64(), Ok = false, Error = "谱面已改变" });
+                    continue;
+                }
+                object result;
+                lock (_gate)
+                {
+                    switch (method)
+                    {
+                        case "chart.info":
+                            result = new AffChartInfo { ChartId = "filter-ui", Revision = 1, ChartLoaded = true,
+                                AffPath = Chart, Difficulty = 2 };
+                            break;
+                        case "selection.get":
+                            result = new SelectionSnapshot { ChartId = "filter-ui", Revision = 1, AffPath = Chart, Difficulty = 2,
+                                Ids = _selected.ToList(), Objects = _notes.Where(n => _selected.Contains(n.Id)).ToList() };
+                            break;
+                        case "objects.query":
+                            var kinds = request.GetProperty("Params").GetProperty("Kinds")
+                                .EnumerateArray().Select(k => k.GetString()).ToHashSet();
+                            result = new QueryObjectsResult { ChartId = "filter-ui", Revision = 1,
+                                Objects = _notes.Where(n => kinds.Contains(n.Kind)).ToList() };
+                            break;
+                        case "selection.set":
+                            _selected = request.GetProperty("Params").GetProperty("Ids")
+                                .EnumerateArray().Select(n => n.GetInt64()).ToList();
+                            result = new SelectionSetResult { ChartId = "filter-ui", Revision = 1, SelectionIds = _selected.ToList() };
+                            break;
+                        case "shortcuts.configure":
+                            ShortcutBindings = request.GetProperty("Params")
+                                .Deserialize<ConfigureShortcutsRequest>(Wire.Options)!.Bindings;
+                            result = new { };
+                            break;
+                        default:
+                            result = new { };
+                            break;
+                    }
+                }
+                await SendAsync(new { Id = request.GetProperty("Id").GetInt64(), Ok = true, Result = result });
+                if (method == "pointer.tool")
+                    await SendAsync(new { Event = "pointer.tool", Data = new {
+                        Splitting = request.GetProperty("Params").GetProperty("Splitting").GetBoolean() } });
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (IOException) when (_stop.IsCancellationRequested) { }
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _client?.Dispose();
+        _listener.Stop();
+        _loop.GetAwaiter().GetResult();
+        _writeGate.Dispose();
+        _stop.Dispose();
+    }
+}

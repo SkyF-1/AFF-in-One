@@ -223,6 +223,95 @@ bool scaleArctap = scaleRequest.Operations.Any(op =>
 Check("时间缩放同时更新 Arc 与 ArcTap", scale.Success && scaleArc && scaleArctap,
     scale.Error ?? "transaction mismatch");
 
+server.PrepareFilterScenario();
+await session.RefreshSelectionAsync(CancellationToken.None);
+var filterState = new SelectionFilterState();
+filterState.Observe(true, session.ChartId, session.Selection);
+var filtered = await session.FilterSelectionAsync(session.ChartId,
+    filterState.TimingFrom!.Value, filterState.TimingTo!.Value, new[] { "tap", "hold" },
+    session.Selection.ToList(), CancellationToken.None);
+Check("筛选读取全部分页并扩大到区间内未选中的同类音符",
+    filtered.Count == 2008 && server.FilterQueryCount == 2);
+Check("筛选保留边界音符并排除跨界长条、区间外音符和 ArcTap",
+    new[] { 2L, 3L, 4L }.All(id => filtered.Any(n => n.Id == id)) &&
+    filtered.All(n => n.Id is not (5 or 6 or 7 or 9 or 10)));
+filterState.AcceptFilteredSelection(filtered, new[] { "tap", "hold" });
+filterState.Observe(true, session.ChartId, session.Selection);
+var cleared = await session.FilterSelectionAsync(session.ChartId, 100, 1000,
+    Array.Empty<string>(), session.Selection.ToList(), CancellationToken.None);
+filterState.AcceptFilteredSelection(cleared, Array.Empty<string>());
+filterState.Observe(true, session.ChartId, session.Selection);
+Check("筛选全部取消后清空 A+ 选择并保留范围", cleared.Count == 0 && filterState.TimingTo == 1000);
+var restored = await session.FilterSelectionAsync(session.ChartId, 100, 1000,
+    new[] { "arc" }, session.Selection.ToList(), CancellationToken.None);
+var expectedArcFamily = new HashSet<long>(new[] { 1L, 8L, 9L, 11L, 12L });
+expectedArcFamily.UnionWith(Enumerable.Range(10000, 2005).Select(id => (long)id));
+Check("选中 Arc 时自动纳入全部子 ArcTap（含边界和分页）",
+    restored.Select(n => n.Id).ToHashSet().SetEquals(expectedArcFamily));
+Check("跨界父 Arc 及其区间内 ArcTap 不被纳入", restored.All(n => n.Id is not (6 or 13)));
+filterState.AcceptFilteredSelection(restored, new[] { "arc" });
+filterState.Observe(true, session.ChartId, session.Selection);
+Check("附带 ArcTap 不改变筛选区间或 Tap 勾选状态",
+    filterState.TimingFrom == 100 && filterState.TimingTo == 1000 && filterState.Kinds.SetEquals(new[] { "arc" }));
+var tapsOnly = await session.FilterSelectionAsync(session.ChartId, 100, 1000,
+    new[] { "tap" }, session.Selection.ToList(), CancellationToken.None);
+Check("取消 Arc 时其子 ArcTap 一并取消，Tap 筛选不含 ArcTap", tapsOnly.All(n => n.Kind == "tap"));
+
+var oldSelection = session.Selection.ToList();
+server.SetSelection(3L);
+bool manualChangeRejected = false;
+try
+{
+    await session.FilterSelectionAsync(session.ChartId, 100, 1000,
+        new[] { "arc" }, oldSelection, CancellationToken.None);
+}
+catch (BridgeException) { manualChangeRejected = true; }
+await session.RefreshSelectionAsync(CancellationToken.None);
+Check("筛选拒绝覆盖已变化的手动选择", manualChangeRejected && session.Selection.Single().Id == 3);
+
+server.ChangeSelectionOnQuery = true;
+bool concurrentSelectionRejected = false;
+try
+{
+    await session.FilterSelectionAsync(session.ChartId, 100, 1000,
+        new[] { "tap" }, session.Selection.ToList(), CancellationToken.None);
+}
+catch (BridgeException) { concurrentSelectionRejected = true; }
+await session.RefreshSelectionAsync(CancellationToken.None);
+Check("分页期间的手动选择变化不会被筛选覆盖",
+    concurrentSelectionRejected && session.Selection.Single().Id == 4);
+
+server.SetSelection(3L);
+await session.RefreshSelectionAsync(CancellationToken.None);
+var beforeSelection = await session.ChangeSelectionAsync(session.ChartId, SelectionOperation.Before,
+    new[] { "tap" }, session.Selection.ToList(), CancellationToken.None);
+Check("桥接向前选择保留原选择并补入较早音符", beforeSelection.Select(n => n.Id).ToHashSet().SetEquals(new[] { 3L, 10L }));
+var afterSelection = await session.ChangeSelectionAsync(session.ChartId, SelectionOperation.After,
+    new[] { "tap" }, session.Selection.ToList(), CancellationToken.None);
+Check("桥接向后选择读取全谱全部分页", afterSelection.Count == 2009 && afterSelection.Any(n => n.Id == 7));
+var invertedSelection = await session.ChangeSelectionAsync(session.ChartId, SelectionOperation.Invert,
+    new[] { "tap" }, session.Selection.ToList(), CancellationToken.None);
+Check("桥接反选全选得到空集", invertedSelection.Count == 0);
+var invertedAgain = await session.ChangeSelectionAsync(session.ChartId, SelectionOperation.Invert,
+    new[] { "tap" }, session.Selection.ToList(), CancellationToken.None);
+Check("桥接空集再次反选恢复全集", invertedAgain.Count == 2009);
+server.SetSelection(1L, 13L);
+await session.RefreshSelectionAsync(CancellationToken.None);
+var familyInverse = await session.ChangeSelectionAsync(session.ChartId, SelectionOperation.Invert,
+    new[] { "arc" }, session.Selection.ToList(), CancellationToken.None);
+Check("桥接反选将已选父弧或子点所在组整组取消", familyInverse.Count == 1 && familyInverse[0].Id == 8);
+var allSelected = await session.ChangeSelectionAsync(session.ChartId, SelectionOperation.All,
+    new[] { "tap" }, session.Selection.ToList(), CancellationToken.None);
+Check("桥接全选忽略类型和时间范围并读取全部分页", allSelected.Count == 4023 &&
+    allSelected.Any(n => n.Id == 13) && allSelected.Any(n => n.Kind == "hold"));
+int queriesBeforeClear = server.FilterQueryCount;
+var allCleared = await session.ChangeSelectionAsync(session.ChartId, SelectionOperation.Clear,
+    new[] { "tap", "hold", "arc" }, session.Selection.ToList(), CancellationToken.None);
+Check("桥接取消选择不查询物件", allCleared.Count == 0 && server.FilterQueryCount == queriesBeforeClear);
+var allSame = await session.ChangeSelectionAsync(session.ChartId, SelectionOperation.SameTypes,
+    new[] { "tap" }, session.Selection.ToList(), CancellationToken.None);
+Check("桥接同类型全选可从空集选中全谱对应类型", allSame.Count == 2009 && allSame.All(n => n.Kind == "tap"));
+
 Console.WriteLine();
 Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} TEST(S) FAILED");
 return failures == 0 ? 0 : 1;
@@ -253,6 +342,35 @@ internal sealed class FakeBridge : IAsyncDisposable
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
     public EditTransactionRequest? LastTransaction { get; private set; }
     public OpenChartRequest? LastOpenChart { get; private set; }
+    public int FilterQueryCount { get; private set; }
+    public bool ChangeSelectionOnQuery { get; set; }
+
+    public void PrepareFilterScenario()
+    {
+        _objects.Clear();
+        _objects[1] = Arc(1, 1, 100, 1000, 0, 0, 1, 1, null);
+        _objects[2] = new AffObjectDto { Id = 2, Kind = "hold", Timing = 100, EndTiming = 1000 };
+        _objects[3] = new AffObjectDto { Id = 3, Kind = "tap", Timing = 100 };
+        _objects[4] = new AffObjectDto { Id = 4, Kind = "tap", Timing = 1000 };
+        _objects[5] = new AffObjectDto { Id = 5, Kind = "hold", Timing = 99, EndTiming = 500 };
+        _objects[6] = Arc(6, 1, 500, 1001, 0, 0, 1, 1, null);
+        _objects[7] = new AffObjectDto { Id = 7, Kind = "tap", Timing = 1001 };
+        _objects[8] = Arc(8, 1, 1000, 1000, 0, 0, 1, 1, null);
+        _objects[9] = new AffObjectDto { Id = 9, Kind = "arctap", Timing = 500, ParentId = 1 };
+        _objects[10] = new AffObjectDto { Id = 10, Kind = "tap", Timing = 99 };
+        _objects[11] = new AffObjectDto { Id = 11, Kind = "arctap", Timing = 100, ParentId = 1 };
+        _objects[12] = new AffObjectDto { Id = 12, Kind = "arctap", Timing = 1000, ParentId = 1 };
+        _objects[13] = new AffObjectDto { Id = 13, Kind = "arctap", Timing = 750, ParentId = 6 };
+        for (int i = 0; i < 2005; i++)
+            _objects[10000 + i] = new AffObjectDto { Id = 10000 + i, Kind = "arctap", Timing = 500, ParentId = 1 };
+        for (int i = 0; i < 2005; i++)
+            _objects[100 + i] = new AffObjectDto { Id = 100 + i, Kind = "tap", Timing = 500 };
+        foreach (AffObjectDto obj in _objects.Values)
+            if (obj.Data.ValueKind == JsonValueKind.Undefined)
+                obj.Data = JsonSerializer.SerializeToElement(new { });
+        FilterQueryCount = 0;
+        SetSelection(1L, 2L, 3L);
+    }
 
     public Task StartAsync()
     {
@@ -406,11 +524,32 @@ internal sealed class FakeBridge : IAsyncDisposable
             .ThenBy(obj => obj.Id)
             .ToList();
 
+        int? from = parameters.TryGetProperty("TimingFrom", out var fromValue) ? fromValue.GetInt32() : null;
+        int? to = parameters.TryGetProperty("TimingTo", out var toValue) ? toValue.GetInt32() : null;
+        objects = objects.Where(obj => (!from.HasValue || obj.Timing >= from) &&
+            (!to.HasValue || obj.Timing <= to)).ToList();
+        if (parameters.TryGetProperty("After", out var after))
+        {
+            int timing = after.GetProperty("Timing").GetInt32();
+            long objectId = after.GetProperty("Id").GetInt64();
+            objects = objects.Where(obj => obj.Timing > timing || obj.Timing == timing && obj.Id > objectId).ToList();
+        }
+        int limit = parameters.TryGetProperty("Limit", out var limitValue) ? limitValue.GetInt32() : 2000;
+        bool hasMore = objects.Count > limit;
+        objects = objects.Take(limit).ToList();
+        FilterQueryCount++;
+        if (ChangeSelectionOnQuery)
+        {
+            ChangeSelectionOnQuery = false;
+            SetSelection(4L);
+        }
+
         Respond(id, new QueryObjectsResult
         {
             ChartId = ChartId,
             Revision = _revision,
-            Objects = objects
+            Objects = objects,
+            Next = hasMore ? new QueryCursor { Timing = objects[^1].Timing!.Value, Id = objects[^1].Id } : null
         });
     }
 
