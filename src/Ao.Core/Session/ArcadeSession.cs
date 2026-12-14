@@ -226,6 +226,22 @@ public sealed class ArcadeSession : IAsyncDisposable
         return client.RequestAsync<T>(method, args, ct);
     }
 
+    /// <summary>移动 A+ 时间轴，不修改谱面或撤销栈。ChartId 防止拖动跨谱生效。</summary>
+    public Task<NavigationState> SeekNavigationAsync(string chartId, int timing, CancellationToken ct)
+    {
+        BridgeClient? client = _client;
+        if (client == null || !IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+        return client.RequestAsync<NavigationState>("navigation.seek", new { ChartId = chartId, Timing = timing }, ct);
+    }
+
+    /// <summary>调整音符流速，不修改播放倍率、谱面版本或撤销记录。</summary>
+    public Task<NavigationState> SetNavigationVelocityAsync(string chartId, int velocity, CancellationToken ct)
+    {
+        BridgeClient? client = _client;
+        if (client == null || !IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+        return client.RequestAsync<NavigationState>("navigation.velocity", new { ChartId = chartId, NoteVelocity = velocity }, ct);
+    }
+
     /// <summary>按条件读取谱面对象。</summary>
     /// <param name="request">查询条件；ChartId 会在内部补全。</param>
     /// <param name="ct">取消标记。</param>

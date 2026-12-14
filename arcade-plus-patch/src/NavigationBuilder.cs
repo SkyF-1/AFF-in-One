@@ -49,6 +49,24 @@ namespace AFFinOne.AoBridge
             };
         }
 
+        public static JObject Seek(string chartId, JObject parameters)
+        {
+            if ((string)parameters["ChartId"] != chartId) throw new Exception("stale_chart");
+            ArcGameplayManager game = ArcGameplayManager.Instance;
+            int requested = parameters.Value<int>("Timing");
+            game.ChartTiming = Math.Max(-game.ChartAudioOffset, Math.Min(game.Length - game.ChartAudioOffset, requested));
+            game.ResetJudge();
+            return new JObject { ["ChartId"] = chartId, ["Timing"] = game.ChartTiming };
+        }
+
+        public static JObject SetVelocity(string chartId, JObject parameters)
+        {
+            if ((string)parameters["ChartId"] != chartId) throw new Exception("stale_chart");
+            int value = Math.Max(30, Math.Min(195, parameters.Value<int>("NoteVelocity")));
+            if (ArcTimingManager.Instance.SettingVelocity != value) ArcTimingManager.Instance.SettingVelocity = value;
+            return new JObject { ["ChartId"] = chartId, ["NoteVelocity"] = ArcTimingManager.Instance.SettingVelocity };
+        }
+
         public static JObject Snapshot(string chartId, long revision, ObjectIdentityMap ids)
         {
             ArcGameplayManager game = ArcGameplayManager.Instance;

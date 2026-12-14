@@ -389,6 +389,12 @@ namespace AFFinOne.AoBridge
 
                 case "navigation.state":
                     return NavigationBuilder.State(chartId, revision);
+                case "navigation.seek":
+                    RequireChart();
+                    return NavigationBuilder.Seek(chartId, parameters);
+                case "navigation.velocity":
+                    RequireChart();
+                    return NavigationBuilder.SetVelocity(chartId, parameters);
                 case "navigation.snapshot":
                     RequireChart();
                     return NavigationBuilder.Snapshot(chartId, revision, objectIds);
