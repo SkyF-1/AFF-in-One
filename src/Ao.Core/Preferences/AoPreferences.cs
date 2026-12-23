@@ -103,7 +103,10 @@ public sealed class AoPreferences
         {
             if (!Shortcuts.Edit.TryGetValue(definition.Id, out string? gesture) || gesture == null)
             {
-                Shortcuts.Edit[definition.Id] = definition.DefaultGesture;
+                // 升级时保留已占用新工具默认键的自定义绑定。
+                bool taken = definition.Id == EditShortcutCatalog.EndpointTool &&
+                    Shortcuts.Edit.Values.Any(key => string.Equals(key?.Trim(), definition.DefaultGesture, StringComparison.OrdinalIgnoreCase));
+                Shortcuts.Edit[definition.Id] = taken ? "" : definition.DefaultGesture;
             }
         }
 

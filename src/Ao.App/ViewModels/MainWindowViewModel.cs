@@ -83,8 +83,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         OpenPreferencesCommand = new RelayCommand(RequestPreferences);
         OpenShortcutSettingsCommand = new RelayCommand(RequestShortcutSettings);
         OpenStatisticsCommand = new RelayCommand(RequestStatistics);
-        SplitToolCommand = new AsyncRelayCommand(() => SetPointerToolAsync(true), SessionReady);
-        SelectToolCommand = new AsyncRelayCommand(() => SetPointerToolAsync(false), SessionReady);
+        SplitToolCommand = new AsyncRelayCommand(() => SetPointerToolAsync(PointerToolMode.Split), SessionReady);
+        SelectToolCommand = new AsyncRelayCommand(() => SetPointerToolAsync(PointerToolMode.Select), SessionReady);
+        EndpointToolCommand = new AsyncRelayCommand(() => SetPointerToolAsync(PointerToolMode.Endpoint), SessionReady);
 
         Project = new ProjectContentViewModel(
             ConnectCommand,
@@ -154,21 +155,34 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
 
     /// <summary>切分工具快捷键。</summary>
     public KeyGesture? SplitToolGesture => GetShortcutGesture(EditShortcutCatalog.SplitTool);
+    /// <summary>端点编辑快捷键。</summary>
+    public KeyGesture? EndpointToolGesture => GetShortcutGesture(EditShortcutCatalog.EndpointTool);
     /// <summary>普通选择快捷键。</summary>
     public KeyGesture? SelectToolGesture => GetShortcutGesture(EditShortcutCatalog.SelectTool);
     /// <summary>切换切分工具。</summary>
     public AsyncRelayCommand SplitToolCommand { get; }
     /// <summary>切换普通选择。</summary>
     public AsyncRelayCommand SelectToolCommand { get; }
-    private bool _isSplitTool;
-    /// <summary>A+ 当前使用切分工具。</summary>
-    public bool IsSplitTool
+    /// <summary>切换端点编辑。</summary>
+    public AsyncRelayCommand EndpointToolCommand { get; }
+    private PointerToolMode _tool;
+    private PointerToolMode Tool
     {
-        get => _isSplitTool;
-        private set { if (Set(ref _isSplitTool, value)) OnPropertyChanged(nameof(IsSelectTool)); }
+        get => _tool;
+        set
+        {
+            if (!Set(ref _tool, value)) return;
+            OnPropertyChanged(nameof(IsSplitTool));
+            OnPropertyChanged(nameof(IsSelectTool));
+            OnPropertyChanged(nameof(IsEndpointTool));
+        }
     }
+    /// <summary>A+ 当前使用切分工具。</summary>
+    public bool IsSplitTool => Tool == PointerToolMode.Split;
+    /// <summary>A+ 当前使用端点编辑。</summary>
+    public bool IsEndpointTool => Tool == PointerToolMode.Endpoint;
     /// <summary>A+ 当前使用普通操作。</summary>
-    public bool IsSelectTool => !IsSplitTool;
+    public bool IsSelectTool => Tool == PointerToolMode.Select;
 
     private void PostWhileRunning(Action action)
         => Dispatcher.UIThread.Post(() => { if (!_stopping.IsCancellationRequested) action(); });
@@ -176,14 +190,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
     private void OnSessionLog(string message) => PostWhileRunning(() => Log.Append(message));
 
     private void OnPointerToolChanged(object? sender, PointerToolState state)
-        => PostWhileRunning(() => IsSplitTool = state.Splitting);
+        => PostWhileRunning(() => Tool = _session.IsConnected ? state.Mode : PointerToolMode.Select);
 
     private void OnPointerSplitRequested(object? sender, PointerSplitRequest request)
         => PostWhileRunning(() => _ = ApplyPointerSplitAsync(request));
 
-    private async Task SetPointerToolAsync(bool splitting)
+    private async Task SetPointerToolAsync(PointerToolMode mode)
     {
-        try { await _session.SetPointerToolAsync(splitting, _stopping); }
+        try { await _session.SetPointerToolAsync(mode, _stopping); }
         catch (Exception ex) { Log.Append($"切换操作方式失败：{ex.Message}"); }
     }
 
@@ -226,7 +240,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
     /// <summary>切分编辑器。</summary>
     public SplitEditorViewModel SplitEditor { get; }
 
-    /// <summary>停靠编辑器。</summary>
+    /// <summary>批量吸附编辑器。</summary>
     public DockEditorViewModel DockEditor { get; }
 
     /// <summary>日志面板内容。</summary>
@@ -430,7 +444,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             _lifetime.Dispose();
             await _session.DisposeAsync();
             IsConnected = false;
-            IsSplitTool = false;
+            Tool = PointerToolMode.Select;
             StatusText = "未连接";
         }
     }
@@ -1277,6 +1291,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         OnPropertyChanged(nameof(SelectAllGesture));
         OnPropertyChanged(nameof(SelectSameTypesGesture));
         OnPropertyChanged(nameof(SplitToolGesture));
+        OnPropertyChanged(nameof(EndpointToolGesture));
         OnPropertyChanged(nameof(SelectToolGesture));
     }
 
@@ -1323,10 +1338,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
                 _ = QuickSplitAsync();
                 break;
             case EditShortcutCatalog.SplitTool:
-                _ = SetPointerToolAsync(true);
+                _ = SetPointerToolAsync(PointerToolMode.Split);
+                break;
+            case EditShortcutCatalog.EndpointTool:
+                _ = SetPointerToolAsync(PointerToolMode.Endpoint);
                 break;
             case EditShortcutCatalog.SelectTool:
-                _ = SetPointerToolAsync(false);
+                _ = SetPointerToolAsync(PointerToolMode.Select);
                 break;
             case EditShortcutCatalog.FilterTap:
                 if (SelectionFilter.ToggleTapCommand.CanExecute(null)) SelectionFilter.ToggleTapCommand.Execute(null);
@@ -1503,16 +1521,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
                 _editService.ApplyDockAsync(request, _stopping));
             if (outcome.Success)
             {
-                ReportEdit($"停靠：修改 {outcome.Applied} 条 arc。");
+                ReportEdit($"批量吸附：修改 {outcome.Applied} 条 arc。");
             }
             else
             {
-                ReportEdit($"停靠失败：{outcome.Error}", failed: true);
+                ReportEdit($"批量吸附失败：{outcome.Error}", failed: true);
             }
         }
         catch (Exception ex)
         {
-            ReportEdit($"停靠失败：{ex.Message}", failed: true);
+            ReportEdit($"批量吸附失败：{ex.Message}", failed: true);
         }
         finally
         {
@@ -1675,7 +1693,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
     private void OnSessionStateChanged(object? sender, EventArgs e)
     {
         IsConnected = _session.IsConnected;
-        if (!IsConnected) IsSplitTool = false;
+        if (!IsConnected) Tool = PointerToolMode.Select;
         StatusText = _session.Connection switch
         {
             ConnectionState.Connecting => "连接中…",
@@ -1701,6 +1719,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         DisconnectCommand.RaiseCanExecuteChanged();
         RefreshCommand.RaiseCanExecuteChanged();
         SplitToolCommand.RaiseCanExecuteChanged();
+        EndpointToolCommand.RaiseCanExecuteChanged();
         SelectToolCommand.RaiseCanExecuteChanged();
         UndoCommand.RaiseCanExecuteChanged();
         RedoCommand.RaiseCanExecuteChanged();

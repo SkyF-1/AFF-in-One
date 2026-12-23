@@ -79,8 +79,22 @@ public sealed class ArcadeSession : IAsyncDisposable
     public event EventHandler<PointerToolState>? PointerToolChanged;
 
     /// <summary>切换 A+ 的鼠标工具。</summary>
-    public Task SetPointerToolAsync(bool splitting, CancellationToken ct)
-        => SendPointerRequestAsync("pointer.tool", new { Splitting = splitting }, ct);
+    public async Task SetPointerToolAsync(PointerToolMode mode, CancellationToken ct)
+    {
+        if (mode != PointerToolMode.Endpoint)
+        {
+            await SendPointerRequestAsync("pointer.tool", new { Splitting = mode == PointerToolMode.Split }, ct)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        // 独立请求使旧补丁明确拒绝，避免它把缺少 Splitting 的请求解释为切回选择。
+        try { await SendPointerRequestAsync("pointer.endpoint", new { }, ct).ConfigureAwait(false); }
+        catch (BridgeException ex) when (ex.Message.Contains("unknown method", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new BridgeException("端点编辑需要 1.10.0 或更新的桥接补丁，请更新插件并重启 A+。");
+        }
+    }
 
     /// <summary>结束指定鼠标切分请求，并反馈失败原因。</summary>
     public Task CompletePointerSplitAsync(string requestId, string? error, CancellationToken ct)

@@ -27,6 +27,9 @@ public static class EditShortcutCatalog
     /// <summary>鼠标切分工具。</summary>
     public const string SplitTool = "splitTool";
 
+    /// <summary>Arc 端点编辑工具。</summary>
+    public const string EndpointTool = "endpointTool";
+
     /// <summary>普通选择工具。</summary>
     public const string SelectTool = "selectTool";
 
@@ -53,6 +56,7 @@ public static class EditShortcutCatalog
         new EditShortcutDefinition(TranslateUp, "平移：上", "Ctrl+Up"),
         new EditShortcutDefinition(TranslateDown, "平移：下", "Ctrl+Down"),
         new EditShortcutDefinition(SplitTool, "操作方式：切分", "C"),
+        new EditShortcutDefinition(EndpointTool, "操作方式：端点编辑", "D"),
         new EditShortcutDefinition(SelectTool, "操作方式：普通选择", "V"),
         new EditShortcutDefinition(QuickSplit, "按节拍细分", "Ctrl+Shift+C"),
         new EditShortcutDefinition(FilterTap, "筛选：Tap", "Ctrl+1"),

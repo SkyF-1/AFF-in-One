@@ -74,6 +74,17 @@ await session.ConnectAsync("127.0.0.1", server.Port, CancellationToken.None);
 
 Check("连接后取得 ChartId", session.ChartId == FakeBridge.ChartId, session.ChartId);
 Check("连接后取得选择集", session.Selection.Count == 1 && session.Selection[0].Id == 1);
+Check("旧版工具事件仍能识别切分", JsonSerializer.Deserialize<PointerToolState>(
+    "{\"Splitting\":true}", Wire.Options)?.Mode == PointerToolMode.Split);
+try
+{
+    await session.SetPointerToolAsync(PointerToolMode.Endpoint, CancellationToken.None);
+    Check("旧版补丁明确拒绝端点编辑", false);
+}
+catch (BridgeException ex)
+{
+    Check("旧版补丁提示更新且保持连接", ex.Message.Contains("1.10.0") && session.IsConnected, ex.Message);
+}
 Check("选择集使用稳定 ID", session.Selection[0].AsArc() is { } arc && arc.Id == 1);
 
 GetObjectsResult byId = await session.GetObjectsAsync(new[] { 1L, 999L }, CancellationToken.None);
@@ -205,7 +216,7 @@ EditOutcome dock = await editService.ApplyDockAsync(new DockRequest(
     ArcEndpoint.Both,
     DockCycleMode.PingPong,
     new[] { reference }), CancellationToken.None);
-Check("单基准停靠成功", dock.Success, dock.Error);
+Check("单基准吸附成功", dock.Success, dock.Error);
 
 server.PrepareDualDockScenario();
 server.SetSelection(10L);

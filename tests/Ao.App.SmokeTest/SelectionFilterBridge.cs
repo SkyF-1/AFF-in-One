@@ -151,9 +151,10 @@ internal sealed class SelectionFilterBridge : IDisposable
                     }
                 }
                 await SendAsync(new { Id = request.GetProperty("Id").GetInt64(), Ok = true, Result = result });
-                if (method == "pointer.tool")
+                if (method is "pointer.tool" or "pointer.endpoint")
                     await SendAsync(new { Event = "pointer.tool", Data = new {
-                        Splitting = request.GetProperty("Params").GetProperty("Splitting").GetBoolean() } });
+                        EditingEndpoints = method == "pointer.endpoint",
+                        Splitting = method == "pointer.tool" && request.GetProperty("Params").GetProperty("Splitting").GetBoolean() } });
             }
         }
         catch (OperationCanceledException) { }

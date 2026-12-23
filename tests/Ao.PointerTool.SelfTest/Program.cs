@@ -1,10 +1,13 @@
 using AFFinOne.AoBridge;
 using Arcade.Compose;
+using Arcade.Compose.Command;
 using Arcade.Compose.Operation;
+using Arcade.Gameplay;
 using Arcade.Gameplay.Chart;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UI;
 
 int failures = 0;
 void Check(string name, bool ok)
@@ -100,6 +103,139 @@ AdeClickToCreate.Instance.Mode = ClickToCreateMode.Arc; Frame();
 Check("切换原生绘制方式退出切分", !Frame(click: true));
 Frame(c: true); Frame(); connected = false; Frame(); connected = true; Frame();
 Check("断连退出切分且重连不恢复危险工具", !Frame(click: true));
+
+var group = ArcArcManager.Instance.Arcs;
+var previous = new ArcArc { Timing=0, EndTiming=500, EndPosition=500, XStart=.75f, XEnd=.5f };
+var next = new ArcArc { Timing=500, EndTiming=1000, Position=500, EndPosition=1000, XStart=.5f, XEnd=.25f };
+previous.ArcGroup = next.ArcGroup = new List<ArcArc> { previous, next };
+group.AddRange(previous.ArcGroup);
+var mouse = Mouse.current;
+var keyboard = Keyboard.current;
+var commands = AdeCommandManager.Instance;
+var history = commands.History;
+bool Point(float x, float y=300, bool down=false, bool alt=false, bool shift=false, bool esc=false, bool d=false, bool v=false)
+{
+    mouse.position.Value = new Vector2(x,y);
+    bool press = down && !mouse.leftButton.isPressed;
+    mouse.leftButton.wasReleasedThisFrame = !down && mouse.leftButton.isPressed;
+    mouse.leftButton.isPressed = down;
+    keyboard.altKey.isPressed = alt;
+    keyboard.shiftKey.isPressed = shift;
+    AoShortcuts.Endpoint.wasPressedThisFrame = d;
+    return Frame(v:v, click:press, esc:esc);
+}
+bool Original() => previous.XEnd == .5f && next.XStart == .5f && previous.YEnd == 0 && next.YStart == 0;
+bool Same(float a, float b) => Math.Abs(a-b) < .00001f;
+void RenderFrames(int count)
+{
+    var render = typeof(AoPointerTool).GetMethod("LateUpdate", System.Reflection.BindingFlags.NonPublic |
+        System.Reflection.BindingFlags.Instance);
+    for (int i=0; i<count; ++i) render.Invoke(tool, null);
+}
+AoShortcuts.TextFocused = true; Point(400,d:true);
+Check("文本输入期间 D 不切换工具", !(bool)tool.State["EditingEndpoints"]);
+AoShortcuts.TextFocused = false;
+Point(400,d:true); Point(400); RenderFrames(1);
+Check("D 进入端点模式，不依赖预选对象", (bool)tool.State["EditingEndpoints"] && !(bool)tool.State["Splitting"]);
+Check("端点工具隐藏会误导时间位置的轨道准线", !AdeCursorManager.Instance.VisibleWhenIdle);
+var tailLayer = RawImage.Layers["Tail"];
+var headLayer = RawImage.Layers["Head"];
+var bloom = RawImage.Layers["Bloom"];
+float full = tailLayer.rectTransform.sizeDelta.x;
+float Gap() => (tailLayer.rectTransform.anchoredPosition - headLayer.rectTransform.anchoredPosition).magnitude;
+Check("合拢绘制完整单芯和连续光晕，所有图层均不拦截指针", tailLayer.enabled && !headLayer.enabled && bloom.enabled &&
+    RawImage.Layers.Values.All(layer=>!layer.raycastTarget) &&
+    Enumerable.Range(43,10).All(i=>tailLayer.texture.Pixels[48*96+i].a>.99f));
+Point(400,alt:true); RenderFrames(1);
+Check("Alt 首帧缓动，未瞬间展开", Gap() > 0 && Gap() < full*.1f);
+RenderFrames(32);
+Check("两个完整亮芯共用底光，间距为原宽一半", headLayer.enabled && tailLayer.texture == headLayer.texture &&
+    bloom.enabled && Math.Abs(Gap()-full*.5f)<.001f && Original());
+Point(394,alt:true); RenderFrames(25);
+Check("悬停仅放大前段尾，间距不变", tailLayer.rectTransform.sizeDelta.x > headLayer.rectTransform.sizeDelta.x &&
+    Math.Abs(Gap()-full*.5f)<.001f);
+Point(406,alt:true); RenderFrames(25);
+Check("换侧悬停仅放大后段头", tailLayer.rectTransform.sizeDelta.x < headLayer.rectTransform.sizeDelta.x);
+Point(400); RenderFrames(35);
+Check("松开 Alt 自动合拢，无谱面变化", !headLayer.enabled && Same(full,tailLayer.rectTransform.sizeDelta.x) && Original());
+
+Check("工具消费空白处点击，避免误选或创建", Point(80,down:true) && !tool.DraggingEndpoint);
+Point(80);
+Point(200,down:true); Point(217,down:true); Point(217);
+Check("独立弧头在命中边缘也能起拖，保留抓取偏移", Same(previous.XStart,.73f) && Original() && history.Count==1);
+history.Pop().Undo();
+Point(400,down:true); Point(400);
+Check("点击不移动没有撤销记录", history.Count==0 && commands.Pending==null);
+Point(400,down:true); Point(445,330,down:true); Point(450,345,down:true);
+Check("普通拖动两段实时联动且时间不变", previous.XEnd==next.XStart && Same(previous.YEnd,.1f) &&
+    previous.YEnd==next.YStart && previous.EndTiming==500 && next.Timing==500 && history.Count==0);
+Point(450,345);
+Check("公共端点仅提交一个批命令", history.Count==1 && history.Peek() is BatchCommand && commands.Pending==null);
+var paired = history.Pop(); paired.Undo();
+Check("一次撤销恢复两端", Original());
+paired.Do();
+Check("重做使用最后一次拖动的位置", Same(previous.YEnd,.1f) && Same(next.YStart,.1f));
+paired.Undo();
+
+foreach (int sign in new[] {-1,1})
+{
+    Point(400+sign*6,down:true,alt:true);
+    Point(400+sign*11,down:true);
+    float expected = ArcAlgorithm.WorldXToArc(sign*.05f);
+    Check("Alt 锁定单端，忽略微光偏移和原连接 " + sign,
+        sign<0 ? Same(previous.XEnd,expected) && next.XStart==.5f : Same(next.XStart,expected) && previous.XEnd==.5f);
+    Point(400+sign*44,down:true); Point(400+sign*44);
+    Check("单端使用 A+ 原生命令 " + sign, history.Count==1 && history.Peek() is EditArcEventCommand);
+    history.Pop().Undo();
+}
+Point(394,down:true,alt:true); Point(340,down:true); Point(390,down:true);
+Check("离开后允许重新吸附到原公共端点", Original());
+Point(390);
+Check("拖回原点不提交", history.Count==0);
+
+var target = new ArcArc { Timing=250,EndTiming=1250,XStart=.4f,XEnd=.2f,YStart=.1f,YEnd=.5f,CurveType=1 };
+var hidden = new ArcArc { Timing=500,EndTiming=900,XStart=.36f,YStart=.2f,Hidden=true };
+var future = new ArcArc { Timing=501,EndTiming=900,XStart=.36f,YStart=.2f };
+var otherPlane = new ArcArc { Timing=500,EndTiming=900,XStart=.36f,YStart=.2f,TimingGroup=2f };
+group.AddRange(new[] { hidden, future, otherPlane, target });
+float sampledX = ArcAlgorithm.X(.4f,.2f,.25f,1);
+Point(400,down:true); Point(519,390,down:true);
+Check("按固定时间调用曲线采样，忽略隐藏、异平面和未覆盖该时刻的弧",
+    previous.XEnd==sampledX && next.XStart==sampledX && Same(next.YStart,.2f));
+Point(519,390,down:true,shift:true);
+Check("按下 Shift 即时解除吸附", Same(previous.XEnd,.36f));
+Point(519,390,down:true);
+Check("松开 Shift 恢复精确坐标", previous.XEnd==sampledX);
+Point(528,390,down:true);
+Check("已吸附时越过捕获半径仍稳定", previous.XEnd==sampledX);
+Point(535,390,down:true);
+Check("超出释放半径恢复自由拖动", previous.XEnd!=sampledX);
+Point(535,390,down:true,esc:true); Point(535,390);
+Check("Esc 取消且保留工具", Original() && (bool)tool.State["EditingEndpoints"] && history.Count==0 && commands.Pending==null);
+group.RemoveRange(2,4);
+
+foreach (string reason in new[] {"失焦","断连","换谱","版本变化","退出工具","切换绘制方式","移出谱面"})
+{
+    Point(400,d:true); Point(400,down:true); Point(450,320,down:true);
+    switch(reason)
+    {
+        case "失焦": Application.isFocused=false; break;
+        case "断连": connected=false; break;
+        case "换谱": chart+="2"; break;
+        case "版本变化": revision++; break;
+        case "切换绘制方式": AdeClickToCreate.Instance.Mode=ClickToCreateMode.Arc; break;
+        case "移出谱面": AdeGameplayContentInputHandler.InputActive=false; break;
+    }
+    Point(450,320,v:reason=="退出工具");
+    Check(reason+"时回滚拖动", Original() && !tool.DraggingEndpoint && history.Count==0 && commands.Pending==null);
+    Application.isFocused=connected=AdeGameplayContentInputHandler.InputActive=true;
+}
+Point(400,d:true); Point(400,v:true);
+Check("V 返回选择，恢复 A+ 点击", !Point(400,down:true) && !(bool)tool.State["EditingEndpoints"]);
+Check("返回普通选择恢复 A+ 原有轨道准线", AdeCursorManager.Instance.VisibleWhenIdle);
+AdeCursorManager.Instance.VisibleWhenIdle = false;
+Point(400,d:true); Point(400,v:true);
+Check("原本关闭的轨道准线保持关闭", !AdeCursorManager.Instance.VisibleWhenIdle);
 
 Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"FAILED: {failures}");
 return failures == 0 ? 0 : 1;

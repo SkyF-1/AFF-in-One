@@ -27,7 +27,7 @@ public sealed class EditCategoryViewModel : ObservableObject
 }
 
 /// <summary>
-/// “编辑”面板：变换、切分、停靠共用同一套标签框架。
+/// “编辑”面板：变换、批量细分、批量吸附共用同一套标签框架。
 /// </summary>
 public sealed class EditContentViewModel : ObservableObject
 {
@@ -40,7 +40,7 @@ public sealed class EditContentViewModel : ObservableObject
     /// <summary>创建编辑面板。</summary>
     /// <param name="transform">变换编辑器。</param>
     /// <param name="split">切分编辑器。</param>
-    /// <param name="dock">停靠编辑器。</param>
+    /// <param name="dock">批量吸附编辑器。</param>
     /// <param name="connect">独立浮窗也可以连接 A+。</param>
     public EditContentViewModel(
         TransformEditorViewModel transform,
@@ -56,7 +56,7 @@ public sealed class EditContentViewModel : ObservableObject
         {
             new("变换", transform),
             new("批量细分", split),
-            new("停靠", dock)
+            new("批量吸附", dock)
         };
         SelectedCategory = Categories[0];
         foreach (var editor in new ObservableObject[] { Transform, Split, Dock })
@@ -76,7 +76,7 @@ public sealed class EditContentViewModel : ObservableObject
     /// <summary>切分编辑器。</summary>
     public SplitEditorViewModel Split { get; }
 
-    /// <summary>停靠编辑器。</summary>
+    /// <summary>批量吸附编辑器。</summary>
     public DockEditorViewModel Dock { get; }
 
     /// <summary>当前标签。</summary>
@@ -107,7 +107,7 @@ public sealed class EditContentViewModel : ObservableObject
         {
             if (_busy) return "处理中…";
             var verb = CurrentContent == Transform ? $"应用{Transform.SelectedOperation?.DisplayName}" :
-                CurrentContent == Split ? "执行细分" : "应用停靠";
+                CurrentContent == Split ? "执行细分" : "执行吸附";
             return _arcCount == 0 ? verb : $"{verb}（{_arcCount}）";
         }
     }
@@ -125,7 +125,7 @@ public sealed class EditContentViewModel : ObservableObject
                 if (Dock.ReferenceA == null) return "请添加或选择第一基准";
                 if (Dock.IsDual && Dock.ReferenceB == null) return "请选择第二基准";
                 if (!Dock.IsDual && Dock.Parameters.Any(p => p.Key == "endpoints" && p.ToDouble() == 0))
-                    return "请选择停靠端点";
+                    return "请选择要吸附的端点";
             }
             return _feedback;
         }
@@ -423,7 +423,7 @@ public sealed class DockReferenceGroupViewModel : ObservableObject
     public IReadOnlyList<ArcObjectData> Arcs => Group.Arcs;
 }
 
-/// <summary>停靠编辑器。</summary>
+/// <summary>批量吸附编辑器。</summary>
 public sealed class DockEditorViewModel : ObservableObject
 {
     private readonly Func<DockEditorViewModel, Task> _apply;
@@ -437,7 +437,7 @@ public sealed class DockEditorViewModel : ObservableObject
     private bool _hasArc;
     private int _nextReferenceNumber = 1;
 
-    /// <summary>创建停靠编辑器。</summary>
+    /// <summary>创建批量吸附编辑器。</summary>
     /// <param name="apply">应用动作。</param>
     /// <param name="addReference">把当前选择加入基准列表。</param>
     /// <param name="selectReference">在 A+ 中选中基准组。</param>
@@ -453,13 +453,13 @@ public sealed class DockEditorViewModel : ObservableObject
         {
             new(
                 "单基准",
-                "在每个待停靠端点的时间戳上，从同一基准路径采样坐标并停靠该端点；时间落在基准间隙时取最近端点。",
+                "按端点时间从基准路径采样，落在间隙时吸附到最近端点。",
                 DockEditKind.Single,
                 new[]
                 {
                     new TransformParameter(
                         "endpoints",
-                        "停靠端点",
+                        "吸附端点",
                         (double)ArcEndpoint.Both,
                         0,
                         3,
@@ -467,8 +467,8 @@ public sealed class DockEditorViewModel : ObservableObject
                         TransformParameterKind.Flags,
                         new[]
                         {
-                            new TransformChoice("起点端", (double)ArcEndpoint.Start, "停靠 Arc 的起始坐标"),
-                            new TransformChoice("终点端", (double)ArcEndpoint.End, "停靠 Arc 的结束坐标")
+                            new TransformChoice("起点", (double)ArcEndpoint.Start, "吸附 Arc 的起始坐标"),
+                            new TransformChoice("终点", (double)ArcEndpoint.End, "吸附 Arc 的结束坐标")
                         })
                 }),
             new(
@@ -501,7 +501,7 @@ public sealed class DockEditorViewModel : ObservableObject
         SelectedOperation = Operations[0];
     }
 
-    /// <summary>可选停靠方式。</summary>
+    /// <summary>可选吸附方式。</summary>
     public ObservableCollection<EditOperationOption> Operations { get; }
 
     /// <summary>当前参数。</summary>
@@ -510,7 +510,7 @@ public sealed class DockEditorViewModel : ObservableObject
     /// <summary>基准组列表。</summary>
     public ObservableCollection<DockReferenceGroupViewModel> ReferenceGroups { get; }
 
-    /// <summary>当前停靠方式。</summary>
+    /// <summary>当前吸附方式。</summary>
     public EditOperationOption? SelectedOperation
     {
         get => _selectedOperation;
@@ -610,7 +610,7 @@ public sealed class DockEditorViewModel : ObservableObject
         RefreshAvailability();
     }
 
-    /// <summary>构造停靠请求。</summary>
+    /// <summary>构造批量吸附请求。</summary>
     public DockRequest CreateRequest()
     {
         if (ReferenceA == null) throw new InvalidOperationException("请先选择第一基准。");

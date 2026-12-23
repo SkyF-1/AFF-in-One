@@ -373,6 +373,13 @@ try
 
     File.WriteAllText(preferencesPath, "{ \"connection\": { \"port\": 1234 } }");
     AoPreferences partial = store.Load(out _);
+    Check("旧配置自动补齐端点工具", partial.Shortcuts.Edit[EditShortcutCatalog.EndpointTool] == "D");
+    var occupied = partial.Clone();
+    occupied.Shortcuts.Edit.Remove(EditShortcutCatalog.EndpointTool);
+    occupied.Shortcuts.Edit[EditShortcutCatalog.SplitTool] = "D";
+    occupied.Normalize();
+    Check("升级不抢占用户已配置的 D 键", occupied.Shortcuts.Edit[EditShortcutCatalog.SplitTool] == "D" &&
+        occupied.Shortcuts.Edit[EditShortcutCatalog.EndpointTool] == "");
     Check("旧配置自动补齐导航默认绑定", partial.Shortcuts.Navigation[NavigationShortcutCatalog.PanView] == "Middle" &&
         partial.Shortcuts.Navigation[NavigationShortcutCatalog.DragTrack] == "Left" && partial.Shortcuts.Navigation[NavigationShortcutCatalog.ScrollTime] == "Shift+Wheel");
     Check("轨道和滑块共用左键不冲突", NavigationShortcutCatalog.FindConflict(partial.Shortcuts.Navigation) == null);

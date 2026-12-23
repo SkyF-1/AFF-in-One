@@ -11,9 +11,28 @@ public sealed class PointerSplitRequest
     public List<int> Timings { get; set; } = new();
 }
 
+/// <summary>同一时间只启用一种鼠标工具。</summary>
+public enum PointerToolMode
+{
+    /// <summary>普通选择。</summary>
+    Select,
+    /// <summary>鼠标切分。</summary>
+    Split,
+    /// <summary>拖动 Arc 端点。</summary>
+    Endpoint
+}
+
 /// <summary>A+ 当前鼠标工具状态。</summary>
 public sealed class PointerToolState
 {
     /// <summary>是否正在使用切分工具。</summary>
     public bool Splitting { get; set; }
+
+    /// <summary>是否正在编辑端点，旧补丁不发送此字段。</summary>
+    public bool EditingEndpoints { get; set; }
+
+    /// <summary>当前工具。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public PointerToolMode Mode => EditingEndpoints ? PointerToolMode.Endpoint :
+        Splitting ? PointerToolMode.Split : PointerToolMode.Select;
 }

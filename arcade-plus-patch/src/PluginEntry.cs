@@ -24,7 +24,7 @@ namespace AFFinOne.AoBridge
 		public const string PluginName = "AFF in One — AO Bridge";
 
 		/// <summary>插件版本。</summary>
-		public const string PluginVersion = "1.9.0";
+		public const string PluginVersion = "1.10.0";
 
 		private BridgeCore core;
 

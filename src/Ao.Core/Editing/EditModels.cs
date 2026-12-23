@@ -25,13 +25,13 @@ public enum SplitEditKind
     ByParts
 }
 
-/// <summary>“停靠”的基准数量。</summary>
+/// <summary>“批量吸附”的基准数量。</summary>
 public enum DockEditKind
 {
     /// <summary>一组基准，按时间采样基准路径。</summary>
     Single,
 
-    /// <summary>两组基准，起点和终点分别停靠。</summary>
+    /// <summary>两组基准，起点和终点分别吸附。</summary>
     Dual
 }
 
@@ -103,9 +103,9 @@ public sealed record DockReferenceGroup(
     }
 }
 
-/// <summary>一次停靠操作的输入。</summary>
+/// <summary>一次批量吸附操作的输入。</summary>
 /// <param name="Kind">单基准或双基准。</param>
-/// <param name="Endpoints">单基准时停靠哪些端点。</param>
+/// <param name="Endpoints">单基准时吸附哪些端点。</param>
 /// <param name="CycleMode">双基准时两组基准的角色如何轮换。</param>
 /// <param name="References">基准组；双基准时至少需要两组。</param>
 public sealed record DockRequest(

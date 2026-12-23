@@ -91,7 +91,7 @@ internal static class ControlStyleSmoke
         Layout(window);
         check("切换标签退出鼠标录入", !vm.IsCapturing && vm.CanSave);
         var scroll = tabs.GetVisualDescendants().OfType<ScrollViewer>().Single(s => s.Content is ItemsControl);
-        check("默认窗口完整显示 12 行编辑快捷键", scroll.Extent.Height <= scroll.Viewport.Height + 1);
+        check("默认窗口完整显示 13 行编辑快捷键", scroll.Extent.Height <= scroll.Viewport.Height + 1);
         WindowLifecycleSmoke.Preview(window, "edit-shortcuts");
         Change(vm.Rows[0]);
         tabs.SelectedIndex = 1;

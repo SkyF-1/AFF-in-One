@@ -4,7 +4,7 @@ using Ao.App.ViewModels;
 
 namespace Ao.App.Views;
 
-/// <summary>停靠操作控制面板。</summary>
+/// <summary>批量吸附操作控制面板。</summary>
 public partial class DockEditorView : UserControl
 {
     /// <summary>创建控件。</summary>

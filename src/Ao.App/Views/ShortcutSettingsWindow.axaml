@@ -7,7 +7,7 @@
         Title="快捷键设置"
         ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="PreferSystemChrome"
         ExtendClientAreaTitleBarHeightHint="34"
-        Width="560" Height="558"
+        Width="560" Height="590"
         CanResize="False" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource PanelBackground}">

@@ -80,7 +80,7 @@ namespace AFFinOne.AoBridge
 
 			foreach (Binding binding in bindings)
 			{
-				if (binding.Action == "splitTool" || binding.Action == "selectTool") continue;
+				if (binding.Action == "splitTool" || binding.Action == "selectTool" || binding.Action == "endpointTool") continue;
 				if (ctrl != binding.Ctrl || shift != binding.Shift || alt != binding.Alt) continue;
 
 				KeyControl control = keyboard[binding.Key];

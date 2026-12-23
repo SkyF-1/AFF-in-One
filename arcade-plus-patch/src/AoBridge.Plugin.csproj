@@ -37,6 +37,8 @@
     <Compile Include="AoClipboard.cs" />
     <Compile Include="AoShortcuts.cs" />
     <Compile Include="AoPointerTool.cs" />
+    <Compile Include="AoEndpointTool.cs" />
+    <Compile Include="EndpointGlow.cs" />
     <Compile Include="ObjectIdentityMap.cs" />
     <Compile Include="AffObjectCodec.cs" />
     <Compile Include="ChartStatisticsBuilder.cs" />

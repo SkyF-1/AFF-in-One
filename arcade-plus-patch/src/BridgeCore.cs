@@ -184,11 +184,14 @@ namespace AFFinOne.AoBridge
 			tickCount++;
 			AoPointerTool.Ensure(() => HasClients, SelectionSnapshot, () => revision, () => chartId, Broadcast);
 			if (AoPointerTool.Instance != null) AoPointerTool.Instance.Poll();
-			AoClipboard.Tick();
-			AoShortcuts.Tick(HasClients, action => Broadcast("shortcut.invoked", new JObject
+			if (AoPointerTool.Instance == null || !AoPointerTool.Instance.DraggingEndpoint)
 			{
-				["Action"] = action
-			}));
+				AoClipboard.Tick();
+				AoShortcuts.Tick(HasClients, action => Broadcast("shortcut.invoked", new JObject
+				{
+					["Action"] = action
+				}));
+			}
 			EnsureSubscribed();
 			EnsureCommandSubscription();
 
@@ -249,7 +252,7 @@ namespace AFFinOne.AoBridge
 		private void BeginChartSession()
 		{
 			if (AoPointerTool.Instance != null) AoPointerTool.Instance.Shutdown();
-			Broadcast("pointer.tool", new JObject { ["Splitting"] = false });
+			Broadcast("pointer.tool", new JObject { ["Splitting"] = false, ["EditingEndpoints"] = false });
 			chartId = Guid.NewGuid().ToString("N");
 			revision++;
 			lastPublishedRevision = revision;
@@ -350,6 +353,13 @@ namespace AFFinOne.AoBridge
 
 		private JObject Dispatch(string method, JObject parameters)
 		{
+			// 拖动期间 A+ 正在预备同一条撤销命令，不让其他写入读到中间坐标再提交。
+			if (AoPointerTool.Instance != null && AoPointerTool.Instance.DraggingEndpoint &&
+				(method == "edit.transaction" || method == "chart.open" || method == "undo" || method == "redo" ||
+				 method == "clipboard.cut" || method == "clipboard.paste" || method == "clipboard.nativeCut" ||
+				 method == "clipboard.nativeCopy"))
+				throw new Exception("请先完成或取消端点拖动");
+
 			switch (method)
 			{
 				case "ping":
@@ -426,10 +436,12 @@ namespace AFFinOne.AoBridge
 				case "shortcuts.configure":
 					return ConfigureShortcuts(parameters);
 				case "pointer.tool":
+				case "pointer.endpoint":
 					RequireChart();
 					if (AoPointerTool.Instance == null) throw new Exception("鼠标工具尚未就绪");
 					if (AdeOperationManager.Instance.HasOngoingOperation) throw new Exception("请先结束当前操作");
-					AoPointerTool.Instance.SetTool(parameters.Value<bool>("Splitting"));
+					AoPointerTool.Instance.SetTool(method == "pointer.endpoint" ? MouseTool.Endpoint :
+						parameters.Value<bool>("Splitting") ? MouseTool.Split : MouseTool.Select);
 					return new JObject { ["Ok"] = true };
 				case "pointer.complete":
 					if (AoPointerTool.Instance != null)
@@ -1144,7 +1156,8 @@ namespace AFFinOne.AoBridge
 		private JObject ConfigureShortcuts(JObject parameters)
 		{
 			AoShortcuts.Configure(parameters["Bindings"] as JArray);
-			Broadcast("pointer.tool", new JObject { ["Splitting"] = AoPointerTool.Instance != null && AoPointerTool.Instance.Splitting });
+			Broadcast("pointer.tool", AoPointerTool.Instance != null ? AoPointerTool.Instance.State :
+				new JObject { ["Splitting"] = false, ["EditingEndpoints"] = false });
 			return new JObject { ["Ok"] = true };
 		}
 

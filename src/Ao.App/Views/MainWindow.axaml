@@ -96,6 +96,9 @@
               <MenuItem Header="切分" InputGesture="{Binding SplitToolGesture}"
                         ToggleType="Radio" IsChecked="{Binding IsSplitTool, Mode=OneWay}"
                         Command="{Binding SplitToolCommand}" />
+              <MenuItem Header="端点编辑" InputGesture="{Binding EndpointToolGesture}"
+                        ToggleType="Radio" IsChecked="{Binding IsEndpointTool, Mode=OneWay}"
+                        Command="{Binding EndpointToolCommand}" />
             </MenuItem>
             <MenuItem Header="刷新选择(_S)" InputGesture="Ctrl+R" Command="{Binding RefreshCommand}" />
             <MenuItem Header="清空日志(_L)" Command="{Binding Log.ClearCommand}" />
@@ -201,6 +204,15 @@
               <Path Data="M 1,4 H 5 V 12 H 1 Z M 11,4 H 15 V 12 H 11 Z M 8,1 V 15" />
               <TextBlock Text="切分" />
               <TextBlock Opacity="0.68" Text="{Binding SplitToolGesture}" />
+            </StackPanel>
+          </Button>
+          <Button Classes="tool" Classes.selected="{Binding IsEndpointTool}" Command="{Binding EndpointToolCommand}"
+                  x:Name="EndpointToolButton" AutomationProperties.Name="端点编辑"
+                  ToolTip.Tip="拖动 Arc 端点自动吸附。按住 Alt 选一端，Shift 暂停吸附，Esc 取消拖动。">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Path Data="M 1,14 Q 2,6 8,6 M 11,1 Q 11,5 15,6 Q 11,7 11,11 Q 10,7 7,6 Q 10,5 11,1 Z" />
+              <TextBlock Text="端点" />
+              <TextBlock Opacity="0.68" Text="{Binding EndpointToolGesture}" />
             </StackPanel>
           </Button>
           <Border Classes="divider" />

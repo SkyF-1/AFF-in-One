@@ -327,7 +327,7 @@ public sealed class EditService
         return new EditOutcome(true, snapshot.Objects.Count, applied, created, null);
     }
 
-    /// <summary>把选中 Arc 的端点停靠到基准组。</summary>
+    /// <summary>把选中 Arc 的端点吸附到基准组。</summary>
     public async Task<EditOutcome> ApplyDockAsync(DockRequest request, CancellationToken ct)
     {
         IReadOnlyList<AffObjectDto> selection = await _session.RefreshSelectionAsync(ct).ConfigureAwait(false);
@@ -336,7 +336,7 @@ public sealed class EditService
             .Where(arc => arc != null)
             .Select(arc => arc!)
             .ToList();
-        if (arcs.Count == 0) return EditOutcome.Fail("当前选中里没有可停靠的 Arc。");
+        if (arcs.Count == 0) return EditOutcome.Fail("当前选中里没有可吸附的 Arc。");
 
         if (request.References.Count == 0) return EditOutcome.Fail("请先添加基准物件。");
         if (request.Kind == DockEditKind.Dual && request.References.Count < 2)
@@ -401,7 +401,7 @@ public sealed class EditService
             }
         }
 
-        TransformOutcome result = await _session.ApplyArcValuesAsync(outputs, "停靠", ct)
+        TransformOutcome result = await _session.ApplyArcValuesAsync(outputs, "批量吸附", ct)
             .ConfigureAwait(false);
         return new EditOutcome(result.Success, result.Requested, result.Applied, 0, result.Error);
     }

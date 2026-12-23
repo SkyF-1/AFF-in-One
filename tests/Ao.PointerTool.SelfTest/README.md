@@ -1,7 +1,7 @@
-# 鼠标切分输入回归
+# 鼠标切分与端点编辑回归
 
-直接链接插件生产源码 `AoPointerTool.cs`，用输入帧和 A+ 调度桩验证收集、提交、取消、失焦、版本变化与操作优先级。
-这些检查不执行 Unity 原生渲染；光标和标记的实际外观仍需在 A+ 中验收。
+直接链接插件的鼠标调度、端点工具和微光源码。用输入帧、正交投影与 A+ 命令桩验证切分、联动、Alt 单端拖动、Shift 吸附切换、撤销和中断回滚。
+检查微光的像素、分离间距与图层状态。Unity 实际渲染的外观仍需在 A+ 中验收。
 
 ```powershell
 dotnet run --project tests/Ao.PointerTool.SelfTest -c Release

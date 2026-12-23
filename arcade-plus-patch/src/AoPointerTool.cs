@@ -14,7 +14,9 @@ using UnityEngine.UI;
 
 namespace AFFinOne.AoBridge
 {
-    /// <summary>优先于 A+ 普通选择及创建执行的鼠标切分工具。</summary>
+    internal enum MouseTool { Select, Split, Endpoint }
+
+    /// <summary>在 A+ 普通选择及创建之前处理鼠标切分和端点编辑。</summary>
     internal sealed class AoPointerTool : AdeOperation
     {
         internal static AoPointerTool Instance;
@@ -29,7 +31,10 @@ namespace AFFinOne.AoBridge
         private KeyControl collectingKey;
         private string pending;
         private float pendingSince;
-        private bool active, cursorOwned;
+        private MouseTool mode;
+        private readonly AoEndpointTool endpoint = new AoEndpointTool();
+        private AdeCursorManager hiddenTrack;
+        private bool cursorOwned;
         private int lastFrame = -1, consumedFrame = -1;
         private Texture2D blade, blocked;
         private GameObject overlay;
@@ -54,19 +59,38 @@ namespace AFFinOne.AoBridge
         }
 
         internal bool IsPending(string id) { return pending != null && pending == id; }
-        internal bool Splitting { get { return active; } }
+        private bool Splitting => mode == MouseTool.Split;
+        internal bool DraggingEndpoint => endpoint.Dragging;
+        internal JObject State => new JObject
+        {
+            ["Splitting"] = Splitting, ["EditingEndpoints"] = mode == MouseTool.Endpoint
+        };
 
-        internal void SetTool(bool splitting)
+        internal void SetTool(MouseTool tool)
         {
             Cancel();
-            active = splitting;
+            RestoreTrack();
+            mode = tool;
             if (AdeClickToCreate.Instance != null && ArcGameplayManager.Instance != null && ArcGameplayManager.Instance.IsLoaded)
             {
                 AdeClickToCreate.Instance.Enable = true;
                 AdeClickToCreate.Instance.Mode = ClickToCreateMode.Idle;
             }
+            // 轨道十字线指示鼠标所在时间，拖端点时的时间却是固定的。
+            if (tool == MouseTool.Endpoint && AdeCursorManager.Instance != null && AdeCursorManager.Instance.VisibleWhenIdle)
+            {
+                hiddenTrack = AdeCursorManager.Instance;
+                hiddenTrack.VisibleWhenIdle = false;
+            }
             RestoreCursor();
-            publish("pointer.tool", new JObject { ["Splitting"] = active });
+            publish("pointer.tool", State);
+        }
+
+        private void RestoreTrack()
+        {
+            if (hiddenTrack != null && AdeClickToCreate.Instance != null && AdeClickToCreate.Instance.Enable)
+                hiddenTrack.VisibleWhenIdle = true;
+            hiddenTrack = null;
         }
 
         internal void Complete(string id, string error)
@@ -78,13 +102,14 @@ namespace AFFinOne.AoBridge
 
         private void Cancel()
         {
+            endpoint.Cancel();
             cuts.Clear(); frozen = null; collectingKey = null; pending = null;
             foreach (LineRenderer marker in markers) if (marker != null) marker.enabled = false;
         }
 
         internal void Shutdown()
         {
-            Cancel(); active = false; RestoreCursor();
+            Cancel(); mode = MouseTool.Select; RestoreTrack(); RestoreCursor();
             if (overlay != null) overlay.SetActive(false);
         }
 
@@ -104,29 +129,33 @@ namespace AFFinOne.AoBridge
             if (!Ready())
             {
                 // 失焦或进入文本输入时取消待提交点，松开按键不会在后台提交。
-                if (active && (connected == null || !connected() || ArcGameplayManager.Instance == null ||
+                if (mode != MouseTool.Select && (connected == null || !connected() || ArcGameplayManager.Instance == null ||
                     !ArcGameplayManager.Instance.IsLoaded)) SetInactive();
                 else { if (pending == null) Cancel(); RestoreCursor(); }
                 return;
             }
-            if (active && (!AdeClickToCreate.Instance.Enable || AdeClickToCreate.Instance.Mode != ClickToCreateMode.Idle))
+            if (mode != MouseTool.Select && (AdeClickToCreate.Instance == null || !AdeClickToCreate.Instance.Enable ||
+                AdeClickToCreate.Instance.Mode != ClickToCreateMode.Idle))
                 SetInactive();
 
             KeyControl select = AoShortcuts.ToolKey("selectTool", true);
             KeyControl split = AoShortcuts.ToolKey("splitTool", true);
-            if (select != null) { SetTool(false); consumedFrame = Time.frameCount; return; }
+            KeyControl edit = AoShortcuts.ToolKey("endpointTool", true);
+            if (select != null) { SetTool(MouseTool.Select); consumedFrame = Time.frameCount; return; }
+            if (edit != null) { SetTool(MouseTool.Endpoint); consumedFrame = Time.frameCount; return; }
             if (split != null)
             {
-                if (!active) SetTool(true);
+                if (!Splitting) SetTool(MouseTool.Split);
                 collectingKey = split;
                 consumedFrame = Time.frameCount;
             }
-            if (!active) return;
+            if (mode == MouseTool.Select) return;
             if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
             {
                 KeyControl held = collectingKey;
                 Cancel(); collectingKey = held; consumedFrame = Time.frameCount; return;
             }
+            if (!Splitting) return;
             if (frozen != null && ((string)frozen["ChartId"] != chartId() || (long)frozen["Revision"] != revision()))
             {
                 Cancel();
@@ -147,15 +176,15 @@ namespace AFFinOne.AoBridge
         private void SetInactive()
         {
             Shutdown();
-            if (publish != null) publish("pointer.tool", new JObject { ["Splitting"] = false });
+            if (publish != null) publish("pointer.tool", State);
         }
 
         public override AdeOperationResult TryExecuteOperation()
         {
             Poll();
             bool consumed = consumedFrame == Time.frameCount;
-            if (consumed && !active) return true;
-            if (!active || !Ready()) return false;
+            if (mode == MouseTool.Select || !Ready()) return consumed;
+            if (mode == MouseTool.Endpoint) return consumed || endpoint.HandleInput(revision(), chartId());
             if (Mouse.current == null || !Mouse.current.leftButton.wasPressedThisFrame ||
                 !AdeGameplayContentInputHandler.InputActive) return consumed;
             // 即使没有可切分目标也消费点击，禁止后续选择/创建处理同一按键。
@@ -215,7 +244,8 @@ namespace AFFinOne.AoBridge
 
         private void LateUpdate()
         {
-            bool visible = active && Ready() && AdeGameplayContentInputHandler.InputActive;
+            if (mode == MouseTool.Endpoint && Ready()) endpoint.Render();
+            bool visible = Splitting && Ready() && AdeGameplayContentInputHandler.InputActive;
             int timing = 0;
             bool hit = visible && TryTiming(out timing);
             if (!hit) RestoreCursor();
@@ -232,7 +262,7 @@ namespace AFFinOne.AoBridge
             }
             if (overlay != null) overlay.SetActive(hit);
             int index = 0;
-            if (active && Ready())
+            if (Splitting && Ready())
                 foreach (int cut in cuts) DrawMarker(index++, cut, new Color(1f, .65f, .15f));
             if (hit && pending == null) DrawMarker(index++, timing, new Color(.25f, .85f, 1f));
             for (; index < markers.Count; index++) markers[index].enabled = false;
@@ -301,6 +331,7 @@ namespace AFFinOne.AoBridge
         private void OnDestroy()
         {
             Shutdown();
+            endpoint.Dispose();
             foreach (LineRenderer marker in markers) if (marker != null) Destroy(marker.gameObject);
             if (overlay != null) Destroy(overlay);
             if (blade != null) Destroy(blade);
