@@ -1,0 +1,343 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:Ao.App.Views"
+        x:Class="Ao.App.Views.LibraryWindow"
+        Title="谱面库" Width="1120" Height="720" MinWidth="790" MinHeight="500"
+        ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="PreferSystemChrome"
+        ExtendClientAreaTitleBarHeightHint="34" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource PanelBackground}">
+  <Window.Styles>
+    <Style Selector="TextBlock.secondary">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Foreground" Value="{DynamicResource SubtleForeground}" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+    <Style Selector="Button.flat">
+      <Setter Property="Padding" Value="8,6" />
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBox">
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+    </Style>
+    <Style Selector="ListBoxItem">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="ListBoxItem:selected Path.glyph">
+      <Setter Property="Stroke" Value="{DynamicResource ToolActiveForeground}" />
+    </Style>
+    <Style Selector="ListBox#Songs ListBoxItem">
+      <Setter Property="CornerRadius" Value="0" />
+    </Style>
+    <Style Selector="ListBox#Songs.compact ListBoxItem">
+      <Setter Property="Height" Value="34" />
+    </Style>
+    <Style Selector="ListBox#Songs.detailed ListBoxItem">
+      <Setter Property="Height" Value="62" />
+    </Style>
+    <Style Selector="ListBox#Songs.compact Border.cover, ListBox#Songs.compact TextBlock.subtitle">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="ListBox#Songs Grid.coverItem"><Setter Property="Width" Value="166"/></Style>
+    <Style Selector="ListBox#Songs Border.art"><Setter Property="Width" Value="166"/><Setter Property="Height" Value="166"/></Style>
+    <Style Selector="ListBox#Songs.medium Grid.coverItem"><Setter Property="Width" Value="110"/></Style>
+    <Style Selector="ListBox#Songs.medium Border.art">
+      <Setter Property="Width" Value="110" />
+      <Setter Property="Height" Value="110" />
+    </Style>
+    <Style Selector="TabStrip.viewModes TabStripItem">
+      <Setter Property="Padding" Value="10,5" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="MinHeight" Value="30" />
+    </Style>
+    <Style Selector="TextBlock.value">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="HorizontalAlignment" Value="Right" />
+      <Setter Property="TextAlignment" Value="Right" />
+    </Style>
+    <Style Selector="ListBox#Songs ListBoxItem:selected Border.marker">
+      <Setter Property="Background" Value="{DynamicResource FocusBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem.dropTarget /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ToolActiveBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource FocusBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border#DropArea">
+      <Setter Property="BorderBrush" Value="{DynamicResource PanelBorderBrush}" />
+    </Style>
+    <Style Selector="Border#DropArea.selected">
+      <Setter Property="BorderBrush" Value="{DynamicResource FocusBrush}" />
+    </Style>
+  </Window.Styles>
+  <Window.Resources>
+    <DataTemplate x:Key="TileView">
+      <Grid ColumnDefinitions="4,68,*,34" Width="224" Height="88" Background="Transparent" ToolTip.Tip="{Binding Folder}">
+        <Border Classes="marker" Width="3" Margin="0,10"/>
+        <Border Grid.Column="1" Width="62" Height="62" Background="{DynamicResource FieldBackground}" ClipToBounds="True" CornerRadius="4">
+          <Panel>
+            <Path Classes="glyph" Data="{StaticResource OverviewIcon}" HorizontalAlignment="Center"/>
+            <views:LibraryCover CoverPath="{Binding Song.Cover}" Stretch="UniformToFill"/>
+          </Panel>
+        </Border>
+        <StackPanel Grid.Column="2" Spacing="2" Margin="6,0,0,0" VerticalAlignment="Center">
+          <TextBlock Text="{Binding Song.Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Song.Title}"/>
+          <TextBlock Classes="secondary" Text="{Binding Subtitle}" IsVisible="{Binding HasSubtitle}"/>
+          <TextBlock Classes="secondary" Text="{Binding Song.Summary}" ToolTip.Tip="{Binding Song.Summary}" Foreground="{DynamicResource ToolActiveForeground}"/>
+          <TextBlock Classes="secondary" IsVisible="{Binding Active}" Text="A+ 编辑中"/>
+          <TextBlock Classes="secondary" IsVisible="{Binding Song.Missing}" Text="文件缺失" Foreground="{DynamicResource ErrorForeground}"/>
+        </StackPanel>
+        <Button Grid.Column="3" Classes="flat" Click="OnFavorite" ToolTip.Tip="切换收藏" VerticalAlignment="Top">
+          <Panel>
+            <Path Classes="glyph" Data="{StaticResource LibraryFavoriteIcon}" IsVisible="{Binding !Favorite}"/>
+            <Path Classes="glyph" Data="{StaticResource LibraryFavoriteIcon}" IsVisible="{Binding Favorite}" Fill="#D59322" Stroke="#D59322"/>
+          </Panel>
+        </Button>
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="CoverView">
+      <Grid Classes="coverItem" RowDefinitions="Auto,Auto,Auto,Auto" Margin="9" Background="Transparent" ToolTip.Tip="{Binding Folder}">
+        <Border Classes="art" Background="{DynamicResource FieldBackground}" ClipToBounds="True" CornerRadius="5">
+          <Panel>
+            <Path Classes="glyph" Data="{StaticResource OverviewIcon}" HorizontalAlignment="Center"/>
+            <views:LibraryCover CoverPath="{Binding Song.Cover}" Stretch="UniformToFill"/>
+            <Button HorizontalAlignment="Right" VerticalAlignment="Top" Padding="5" Margin="4" Click="OnFavorite"
+                    Background="{DynamicResource MenuBackground}" ToolTip.Tip="切换收藏">
+              <Panel>
+                <Path Classes="glyph" Data="{StaticResource LibraryFavoriteIcon}" IsVisible="{Binding !Favorite}"/>
+                <Path Classes="glyph" Data="{StaticResource LibraryFavoriteIcon}" IsVisible="{Binding Favorite}" Fill="#D59322" Stroke="#D59322"/>
+              </Panel>
+            </Button>
+            <Border IsVisible="{Binding Active}" HorizontalAlignment="Left" VerticalAlignment="Bottom" CornerRadius="3" Padding="5,2" Margin="4" Background="{DynamicResource MenuBackground}">
+              <TextBlock Text="A+ 编辑中" Classes="secondary"/>
+            </Border>
+          </Panel>
+        </Border>
+        <TextBlock Grid.Row="1" Text="{Binding Song.Title}" Margin="0,5,0,0" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Song.Title}"/>
+        <TextBlock Grid.Row="2" Text="{Binding Subtitle}" Classes="secondary" MinHeight="17"/>
+        <TextBlock Grid.Row="3" Text="{Binding Song.Summary}" Classes="secondary" ToolTip.Tip="{Binding Song.Summary}" Foreground="{DynamicResource ToolActiveForeground}"/>
+        <TextBlock Grid.Row="3" Classes="secondary" IsVisible="{Binding Song.Missing}" Text="文件缺失" Foreground="{DynamicResource ErrorForeground}"/>
+        <Border Classes="marker" Grid.RowSpan="4" Width="3" HorizontalAlignment="Left" Margin="-7,2,0,2"/>
+      </Grid>
+    </DataTemplate>
+  </Window.Resources>
+  <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" Margin="{Binding $parent[Window].OffScreenMargin}">
+    <views:WindowHeading Glyph="{StaticResource LibraryIcon}" />
+    <Grid x:Name="Commands" Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" Margin="14,10" ColumnSpacing="9">
+      <TextBox x:Name="Search" Watermark="搜索曲名、曲师、谱师或 ID"
+               HorizontalAlignment="Stretch" MaxLength="200" VerticalContentAlignment="Center"
+               TextChanged="OnSearch">
+        <TextBox.InnerLeftContent>
+          <Path Classes="glyph" Margin="10,0,0,0" Data="{StaticResource LibrarySearchIcon}" />
+        </TextBox.InnerLeftContent>
+      </TextBox>
+      <Button Grid.Column="1" Classes="flat" Click="OnRefresh" ToolTip.Tip="刷新 (F5)" AutomationProperties.Name="刷新">
+        <Path Classes="glyph" Data="{StaticResource RefreshIcon}" />
+      </Button>
+      <ToggleButton Grid.Column="2" Name="DetailsButton" Content="详情栏" Click="OnToggleDetails" ToolTip.Tip="显示或隐藏详情栏 (Alt+P)"/>
+      <Button Grid.Column="3" Name="SlstButton" Content="编辑 SLST" Click="OnSlst" />
+      <Button Grid.Column="4" Name="ExportButton" Click="OnExport" ToolTip.Tip="按住 Ctrl 或 Shift 多选曲目批量导出">
+        <StackPanel Orientation="Horizontal" Spacing="7">
+          <TextBlock Name="ExportText" Text="导出" />
+          <Path Classes="glyph" Data="{StaticResource ExpandIcon}" />
+        </StackPanel>
+      </Button>
+      <Button Grid.Column="5" x:Name="AddButton" Classes="accent" Click="OnAdd" ToolTip.Tip="也可以拖入谱面文件夹">
+        <StackPanel Orientation="Horizontal" Spacing="7">
+          <Path Classes="glyph" Data="M2,8 H14 M8,2 V14" Stroke="White" />
+          <TextBlock Text="添加谱面" />
+        </StackPanel>
+      </Button>
+    </Grid>
+
+    <Border Grid.Row="2" x:Name="DropArea" BorderThickness="1"
+            Background="Transparent">
+      <Grid ColumnDefinitions="196,*,0" RowDefinitions="*,Auto" x:Name="BrowserArea">
+        <Border Grid.RowSpan="2" Background="{DynamicResource MenuBackground}" BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="0,0,1,0">
+          <Grid RowDefinitions="*,Auto">
+            <ListBox Name="Locations" Margin="6,8,4,0" SelectionChanged="OnScopeChanged">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <Border BorderThickness="1" BorderBrush="Transparent" CornerRadius="4" Background="Transparent"
+                          ToolTip.Tip="{Binding Tooltip}">
+                    <Grid RowDefinitions="Auto,36">
+                      <TextBlock Classes="secondary" IsVisible="{Binding IsRoot}" Margin="10,14,0,4" Text="存放位置" />
+                      <Grid Grid.Row="1" Margin="{Binding Indent}" ColumnDefinitions="Auto,16,*,Auto">
+                        <Button Name="ExpandFolder" Classes="flat" Padding="4" Width="22" Height="32" IsVisible="{Binding Branch}" Click="OnExpandFolder" AutomationProperties.Name="展开或收起文件夹">
+                          <Panel>
+                            <Path Classes="glyph" Data="{StaticResource ExpandIcon}" IsVisible="{Binding Expanded}"/>
+                            <Path Classes="glyph" Data="M 5,3 L 10,8 L 5,13" IsVisible="{Binding !Expanded}"/>
+                          </Panel>
+                        </Button>
+                        <Panel Grid.Column="1">
+                        <Path Classes="glyph" IsVisible="{Binding IsAll}" Data="{StaticResource LibraryIcon}" />
+                        <Path Classes="glyph" IsVisible="{Binding IsFavorites}" Data="{StaticResource LibraryFavoriteIcon}" />
+                        <Path Classes="glyph" IsVisible="{Binding IsFolder}" Data="{StaticResource ProjectIcon}" />
+                        <Path Classes="glyph" IsVisible="{Binding IsExternal}" Data="{StaticResource LibraryLinkIcon}" />
+                        </Panel>
+                        <TextBlock Grid.Column="2" Margin="7,0" Text="{Binding Label}" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="3" Classes="secondary" Text="{Binding Count}" Margin="0,0,9,0" />
+                      </Grid>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <Button Grid.Row="1" Classes="flat" Margin="8" HorizontalAlignment="Stretch" Click="OnNewFolder">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Path Classes="glyph" Data="M2,8 H14 M8,2 V14" />
+                <TextBlock Text="新建文件夹" />
+              </StackPanel>
+            </Button>
+          </Grid>
+        </Border>
+        <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*">
+          <DockPanel Margin="12,4,7,4">
+            <TabStrip Name="ViewMode" Classes="viewModes" DockPanel.Dock="Right" ToolTip.Tip="Ctrl + 滚轮切换视图">
+              <TabStripItem Content="紧凑"/><TabStripItem Content="详细信息"/><TabStripItem Content="平铺"/>
+              <TabStripItem Content="中图"/><TabStripItem Content="大图"/>
+            </TabStrip>
+            <TextBlock Text="{Binding #Locations.SelectedItem.Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+          </DockPanel>
+          <Border Name="ListHeader" Grid.Row="1" BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="0,1,0,1" Height="32">
+            <Grid ColumnDefinitions="*,106,105,40" Margin="16,0,12,0">
+              <TextBlock Classes="secondary" Text="曲名 / 曲师" />
+              <TextBlock Classes="secondary" Grid.Column="1" Text="难度" />
+              <TextBlock Classes="secondary" Grid.Column="2" Text="位置" />
+            </Grid>
+          </Border>
+          <TextBlock Grid.Row="2" Name="Empty" Classes="secondary" HorizontalAlignment="Center" IsHitTestVisible="False" />
+          <ListBox Grid.Row="2" Name="Songs" SelectionMode="Multiple" SelectionChanged="OnSelectionChanged" DoubleTapped="OnSongDoubleTapped"
+                   KeyDown="OnSongKeyDown">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Border BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="0,0,0,1" Background="Transparent">
+                  <Grid ColumnDefinitions="16,Auto,*,106,105,40" Margin="0,0,12,0">
+                    <Border Classes="marker" Width="3" VerticalAlignment="Stretch" HorizontalAlignment="Left" Margin="0,10" CornerRadius="0,2,2,0" />
+                    <Border Grid.Column="1" Classes="cover" Width="44" Height="44" CornerRadius="4" ClipToBounds="True" Background="{DynamicResource FieldBackground}">
+                      <Panel>
+                        <Path Classes="glyph" Data="{StaticResource OverviewIcon}" HorizontalAlignment="Center"/>
+                        <views:LibraryCover CoverPath="{Binding Song.Cover}" Stretch="UniformToFill" />
+                      </Panel>
+                    </Border>
+                    <StackPanel Grid.Column="2" Margin="10,0,12,0" Spacing="2" VerticalAlignment="Center">
+                      <DockPanel>
+                        <Border IsVisible="{Binding Active}" DockPanel.Dock="Right" BorderThickness="1" CornerRadius="4"
+                                Margin="4,0,0,0" BorderBrush="{DynamicResource ConnectedBrush}" Padding="5,1">
+                          <TextBlock Text="A+ 编辑中" FontSize="11" Foreground="{DynamicResource ToolActiveForeground}" />
+                        </Border>
+                        <TextBlock FontSize="14" FontWeight="SemiBold" Text="{Binding Song.Title}" TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding Song.Title}" VerticalAlignment="Center" />
+                      </DockPanel>
+                      <TextBlock Classes="secondary subtitle" Text="{Binding Subtitle}" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="3" Classes="secondary" FontWeight="Medium" Margin="0,0,8,0"
+                               Text="{Binding Song.Summary}" ToolTip.Tip="{Binding Song.Summary}" />
+                    <TextBlock Grid.Column="3" Classes="secondary" IsVisible="{Binding Song.Missing}" Text="文件缺失"
+                               Foreground="{DynamicResource ErrorForeground}" />
+                    <Grid Grid.Column="4" ColumnDefinitions="16,*" ColumnSpacing="6" Margin="0,0,8,0" ToolTip.Tip="{Binding Folder}">
+                      <Path Classes="glyph" IsVisible="{Binding !External}" Data="{StaticResource ProjectIcon}" />
+                      <Path Classes="glyph" IsVisible="{Binding External}" Stroke="{DynamicResource ToolActiveForeground}" Data="{StaticResource LibraryLinkIcon}" />
+                      <TextBlock Classes="secondary" Grid.Column="1" Text="{Binding Location}" IsVisible="{Binding !External}" />
+                      <TextBlock Classes="secondary" Grid.Column="1" Text="外部引用" IsVisible="{Binding External}" Foreground="{DynamicResource ToolActiveForeground}" />
+                    </Grid>
+                    <Button Grid.Column="5" Name="FavoriteButton" Classes="flat" Click="OnFavorite" HorizontalAlignment="Center"
+                            ToolTip.Tip="切换收藏" AutomationProperties.Name="切换收藏">
+                      <Panel>
+                        <Path Classes="glyph" Data="{StaticResource LibraryFavoriteIcon}" IsVisible="{Binding !Favorite}" />
+                        <Path Classes="glyph" Data="{StaticResource LibraryFavoriteIcon}" IsVisible="{Binding Favorite}"
+                              Fill="#D59322" Stroke="#D59322" />
+                      </Panel>
+                    </Button>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+        <Border Grid.Column="1" Grid.ColumnSpan="2" Grid.Row="1" BorderBrush="{DynamicResource PanelBorderBrush}" Background="{DynamicResource MenuBackground}"
+                  BorderThickness="0,1,0,0" x:Name="Details" MinHeight="77" Padding="14,10" IsVisible="False">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+              <StackPanel VerticalAlignment="Center" Spacing="4">
+                <TextBlock Name="SelectedName" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                <TextBlock Name="SelectedPath" Classes="secondary" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+              <Button Grid.Column="1" Name="MoveButton" Click="OnMove" Content="移入谱面目录…" />
+              <ComboBox Grid.Column="2" Name="LevelPicker" Width="111" VerticalAlignment="Center" />
+              <Button Grid.Column="3" Name="OpenButton" Content="在 A+ 打开" Click="OnOpen" />
+              <Button Grid.Column="4" Name="MoreButton" Classes="flat" Click="OnMore"
+                      AutomationProperties.Name="更多操作" Content="•••" />
+            </Grid>
+          </Border>
+        <Border Grid.Column="2" Name="SidePane" BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="1,0,0,0"
+                Background="{DynamicResource MenuBackground}" HorizontalAlignment="Right">
+          <Grid ColumnDefinitions="6,*">
+            <Thumb Name="ResizePane" Cursor="SizeWestEast" Background="Transparent" DragDelta="OnResizePane"/>
+            <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="9,15,15,16" Spacing="13">
+                <TextBlock Name="MultiInfo" TextWrapping="Wrap"/>
+                <StackPanel Name="SingleInfo" Spacing="13">
+                  <Grid ColumnDefinitions="74,*" ColumnSpacing="10">
+                    <Border Width="74" Height="74" CornerRadius="5" ClipToBounds="True" Background="{DynamicResource FieldBackground}">
+                      <Panel>
+                        <Path Classes="glyph" Data="{StaticResource OverviewIcon}" HorizontalAlignment="Center"/>
+                        <views:LibraryCover Name="DetailCover" Stretch="UniformToFill"/>
+                      </Panel>
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                      <TextBlock Name="DetailTitle" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Name="DetailArtist" Classes="secondary"/>
+                      <TextBlock Name="ActiveInfo" Text="A+ 编辑中" Foreground="{DynamicResource ToolActiveForeground}" FontSize="12"/>
+                    </StackPanel>
+                  </Grid>
+                  <WrapPanel Name="LevelTabs"/>
+                  <Button Name="UseSlstBpm" Click="OnOpenWithBpm" IsVisible="False" HorizontalAlignment="Stretch"/>
+                  <Border Height="1" Background="{DynamicResource PanelBorderBrush}"/>
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" RowSpacing="9" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+                    <TextBlock Classes="secondary" Text="谱师"/><TextBlock Name="Designer" Grid.Column="1" Classes="value"/>
+                    <TextBlock Grid.Row="1" Classes="secondary" Text="曲绘作者"/><TextBlock Grid.Row="1" Name="Illustrator" Grid.Column="1" Classes="value"/>
+                    <TextBlock Grid.Row="2" Classes="secondary" Text="谱面文件"/><TextBlock Grid.Row="2" Name="DetailFile" Grid.Column="1" Classes="value"/>
+                    <TextBlock Grid.Row="3" Classes="secondary" Text="最后修改"/><TextBlock Grid.Row="3" Name="Modified" Grid.Column="1" Classes="value"/>
+                    <TextBlock Grid.Row="4" Classes="secondary" Text="基准 BPM"/><TextBlock Grid.Row="4" Name="DetailBpm" Grid.Column="1" Classes="value"/>
+                    <TextBlock Grid.Row="5" Classes="secondary" Text="位置"/><TextBlock Grid.Row="5" Name="DetailLocation" Grid.Column="1" Classes="value"/>
+                    <TextBlock Grid.Row="6" Classes="secondary" Text="曲包"/><TextBlock Grid.Row="6" Name="DetailPack" Grid.Column="1" Classes="value"/>
+                    <TextBlock Grid.Row="7" Classes="secondary" Text="背景"/><TextBlock Grid.Row="7" Name="DetailBg" Grid.Column="1" Classes="value"/>
+                  </Grid>
+                  <Border Height="1" Background="{DynamicResource PanelBorderBrush}"/>
+                  <DockPanel>
+                    <TextBlock Name="Duration" DockPanel.Dock="Right" Classes="secondary"/>
+                    <TextBlock Text="试听" FontWeight="SemiBold"/>
+                  </DockPanel>
+                  <Button Name="PreviewRange" Click="OnPreviewRange" HorizontalAlignment="Stretch"/>
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </Grid>
+        </Border>
+      </Grid>
+    </Border>
+    <Border Grid.Row="3" Name="Notice" IsVisible="False" Background="{DynamicResource PanelBackground}" Padding="14,6">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock x:Name="Status" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" MaxLines="3" TextTrimming="CharacterEllipsis" />
+        <Button Grid.Column="1" Classes="flat" Click="DismissNotice" Content="×" AutomationProperties.Name="关闭提示" />
+      </Grid>
+    </Border>
+    <Border Grid.Row="4" Background="{DynamicResource PanelHeaderBackground}" Padding="14,6">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
+        <TextBlock Classes="secondary" Text="谱面目录" />
+        <TextBlock Name="RootPath" Grid.Column="1" Classes="secondary" Foreground="{DynamicResource StrongForeground}" />
+        <Button Grid.Column="2" Classes="flat" Name="RootButton" Click="OnChangeRoot" Content="更改…" Foreground="{DynamicResource ToolActiveForeground}" />
+        <Button Grid.Column="3" Classes="flat" Name="MigrateButton" Click="OnMigrate" Content="迁移已有谱面…" />
+        <TextBlock Grid.Column="4" Name="Total" Classes="secondary" Margin="12,0,2,0" />
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

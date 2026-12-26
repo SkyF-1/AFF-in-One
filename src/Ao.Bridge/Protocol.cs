@@ -34,13 +34,26 @@ public static class Wire
 }
 
 /// <summary>服务器返回 <c>Ok = false</c> 时抛出的异常，消息内容即服务器给出的原因。</summary>
-public sealed class BridgeException : Exception
+public class BridgeException : Exception
 {
     /// <summary>用服务器返回的错误文本构造异常。</summary>
     /// <param name="message">错误说明。</param>
     public BridgeException(string message) : base(message)
     {
     }
+
+    /// <summary>保留底层异常，方便判断网络请求的失败阶段。</summary>
+    protected BridgeException(string message, Exception cause) : base(message, cause) { }
+}
+
+/// <summary>网络错误。写入开始后，只有宿主回执才能说明命令是否执行。</summary>
+public sealed class BridgeTransportException(string message, bool sent, Exception cause)
+    : BridgeException(message, cause)
+{
+    /// <summary>发送已开始，无法排除宿主已经收到请求。</summary>
+    public bool MayHaveBeenSent { get; } = sent;
+    /// <summary>请求达到内部等待时限。</summary>
+    public bool TimedOut => InnerException is TimeoutException;
 }
 
 /// <summary>

@@ -1,0 +1,44 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:Ao.App.Views" x:Class="Ao.App.Views.ShellChoiceWindow"
+        Width="694" Height="522" MinWidth="462" MinHeight="350" WindowStartupLocation="CenterOwner"
+        ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="PreferSystemChrome"
+        ExtendClientAreaTitleBarHeightHint="34" Background="{DynamicResource PanelBackground}" ShowInTaskbar="False">
+  <Window.Resources>
+    <DataTemplate x:Key="Picture">
+      <StackPanel Width="139" Margin="1,5" Spacing="4" ToolTip.Tip="{Binding Id}">
+        <Border Height="84" CornerRadius="4" ClipToBounds="True" Background="{DynamicResource FieldBackground}">
+          <views:LibraryCover CoverPath="{Binding Image}" Stretch="UniformToFill"/>
+        </Border>
+        <TextBlock Text="{Binding Id}" TextTrimming="CharacterEllipsis" FontSize="12"/>
+        <TextBlock IsVisible="{Binding Used}" Text="总表使用中" FontSize="11" Foreground="{DynamicResource ToolActiveForeground}"/>
+        <TextBlock IsVisible="{Binding !Used}" Text="其他图片" FontSize="11" Foreground="{DynamicResource SubtleForeground}"/>
+      </StackPanel>
+    </DataTemplate>
+  </Window.Resources>
+  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="{Binding $parent[Window].OffScreenMargin}">
+    <views:WindowHeading Glyph="{StaticResource LibraryIcon}"/>
+    <Grid Grid.Row="1" Margin="16,12" ColumnDefinitions="*,Auto" ColumnSpacing="14">
+      <TextBox Name="Filter" Watermark="搜索名称或 ID" TextChanged="OnFilter"/>
+      <CheckBox Grid.Column="1" Name="ShowAll" Content="包含其他图片" Click="OnFilter"/>
+    </Grid>
+    <ListBox Name="Choices" Grid.Row="2" Margin="12,0,12,10" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+             BorderThickness="0" DoubleTapped="OnDoubleTap">
+      <ListBox.ItemTemplate>
+        <DataTemplate>
+          <Grid ColumnDefinitions="*,*" Margin="4" ColumnSpacing="12">
+            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock Grid.Column="1" Text="{Binding Id}" Foreground="{DynamicResource SubtleForeground}" TextTrimming="CharacterEllipsis"/>
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+    <TextBlock Grid.Row="2" Name="NoResults" HorizontalAlignment="Center" VerticalAlignment="Center" Text="没有匹配的资源" IsHitTestVisible="False"/>
+    <Border Grid.Row="3" Classes="footer">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+        <TextBlock Name="Current" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        <Button Grid.Column="1" IsCancel="True" Click="OnCancel" Content="取消"/>
+        <Button Grid.Column="2" Name="Confirm" IsDefault="True" Classes="accent" Click="OnConfirm" Content="选择"/>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

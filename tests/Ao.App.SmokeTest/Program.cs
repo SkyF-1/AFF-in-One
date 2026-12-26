@@ -44,7 +44,7 @@ Check("标准编辑布局折叠工程和日志",
     viewModel.RightPanel?.Id == "edit" &&
     !viewModel.HasBottomPanel);
 
-Check("谱面总览默认独立停靠在更右侧", viewModel.FarRightPanel?.Id == "overview");
+Check("谱面导览默认独立停靠在更右侧", viewModel.FarRightPanel is { Id: "overview", Title: "谱面导览" });
 PanelViewModel overviewPanel = viewModel.Panels.Single(p => p.Id == "overview");
 overviewPanel.ToggleFloatCommand.Execute(null);
 Check("浮动导航保留原编辑区域", !viewModel.HasFarRightPanel && viewModel.RightPanel?.Id == "edit");
@@ -373,7 +373,7 @@ Check("快捷键设置窗口包含 13 个更改按钮",
         .Count(button => button.Content?.ToString() == "更改") == 13);
 
 var navRows = shortcutViewModel.NavigationRows;
-Check("快捷键设置包含七项导航操作", navRows.Count == 7 && shortcutViewModel.CanSave);
+Check("快捷键设置包含十项导览操作", navRows.Count == 10 && shortcutViewModel.CanSave);
 var navPan = navRows.Single(r => r.Definition.Id == Ao.Core.Navigation.NavigationShortcutCatalog.PanView);
 navPan.ChangeCommand.Execute(null);
 shortcutViewModel.HandleNavigation(navPan, NavigationInput.Left, KeyModifiers.None);
@@ -384,12 +384,13 @@ shortcutViewModel.ResetDefaultsCommand.Execute(null);
 Check("恢复默认同时还原导航绑定", navPan.Gesture == "Middle" && shortcutViewModel.CanSave);
 var shortcutTabs = shortcutWindow.FindControl<TabControl>("ShortcutTabs")!;
 shortcutTabs.SelectedIndex = 1;
+Check("快捷键页与面板统一使用谱面导览", shortcutTabs.SelectedItem is TabItem { Header: "谱面导览" });
 Dispatcher.UIThread.RunJobs();
 shortcutWindow.UpdateLayout();
-Check("导航页的七组更改和清除按钮复用键盘布局",
+Check("导航页的更改和清除按钮复用键盘布局",
     !shortcutWindow.GetVisualDescendants().OfType<ComboBox>().Any() &&
-    shortcutWindow.GetVisualDescendants().OfType<Button>().Count(b => b.Content?.ToString() == "更改") == 7 &&
-    shortcutWindow.GetVisualDescendants().OfType<Button>().Count(b => b.Content?.ToString() == "清除") == 7);
+    shortcutWindow.GetVisualDescendants().OfType<Button>().Count(b => b.Content?.ToString() == "更改") == navRows.Count &&
+    shortcutWindow.GetVisualDescendants().OfType<Button>().Count(b => b.Content?.ToString() == "清除") == navRows.Count);
 Check("导航页加载保留全部默认绑定", navRows.All(row => row.Gesture == row.Definition.DefaultGesture));
 WindowLifecycleSmoke.Preview(shortcutWindow, "navigation-shortcuts");
 ControlStyleSmoke.CheckNavigation(shortcutWindow, Check);
@@ -401,7 +402,7 @@ navSettings.HandleNavigation(livePan, NavigationInput.Right, KeyModifiers.Alt);
 Check("修改对话框不提前改变运行绑定", viewModel.Overview.MatchesNavigation(Ao.Core.Navigation.NavigationShortcutCatalog.PanView,
     Ao.Core.Navigation.NavigationInput.Middle, Ao.Core.Navigation.NavigationModifiers.None));
 navSettings.OkCommand.Execute(null);
-Check("保存导航绑定立即应用于运行中的总览", viewModel.Preferences.Shortcuts.Navigation[Ao.Core.Navigation.NavigationShortcutCatalog.PanView] == "Alt+Right" &&
+Check("保存导航绑定立即应用于运行中的导览", viewModel.Preferences.Shortcuts.Navigation[Ao.Core.Navigation.NavigationShortcutCatalog.PanView] == "Alt+Right" &&
     viewModel.Overview.MatchesNavigation(Ao.Core.Navigation.NavigationShortcutCatalog.PanView, Ao.Core.Navigation.NavigationInput.Right, Ao.Core.Navigation.NavigationModifiers.Alt));
 Check("恢复原快捷键设置", viewModel.CommitShortcutSettings(originalShortcuts) == null);
 shortcutTabs.SelectedIndex = 0;
@@ -528,6 +529,17 @@ var statisticsReport = new ChartStatisticsReport(
             "音轨",
             new[] { new StatisticsDistributionItem("轨道 0", 1, 0) })
     });
+
+var lateReport = new TaskCompletionSource<ChartStatisticsReport>();
+var changingStatistics = new StatisticsViewModel(_ => lateReport.Task);
+var firstRead = changingStatistics.RefreshAsync();
+changingStatistics.ResetChart(false);
+lateReport.SetResult(statisticsReport);
+await firstRead;
+Check("换谱后迟到的统计结果不会还原旧谱面", !changingStatistics.HasData &&
+    changingStatistics.Overview.Count == 0 && changingStatistics.Tree.Rows.Count == 0 && !changingStatistics.IsBusy);
+changingStatistics.ResetChart(true);
+Check("新谱面就绪后重新读取统计", changingStatistics.HasData);
 
 var statisticsViewModel = new StatisticsViewModel(_ => Task.FromResult(statisticsReport));
 await statisticsViewModel.RefreshAsync();
@@ -722,8 +734,71 @@ using (var filterBridge = new SelectionFilterBridge())
         => target.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent,
             Key = key, KeyModifiers = modifiers });
 
+    void ReleaseKey(Control target, Key key)
+        => target.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyUpEvent, Key = key });
+    var native = filterBridge.NativeEvents;
+    PressKey(window, Key.Space, KeyModifiers.None);
+    PressKey(window, Key.Space, KeyModifiers.None);
+    ReleaseKey(window, Key.Space);
+    PressKey(window, Key.Space, KeyModifiers.Shift);
+    ReleaseKey(window, Key.Space);
+    PumpUntil(() => native.Count >= 4);
+    Check("AO 主窗按住空格不会重复触发，松键保留起始组合",
+        native.SequenceEqual(new[] { "down/Play When Holding", "up/Play When Holding", "down/Preview When Holding", "up/Preview When Holding" }));
+    native.Clear();
+    var previousPasteMode = viewModel.Preferences.Clipboard.PasteMode;
+    viewModel.Preferences.Clipboard.PasteMode = Ao.Core.Preferences.PastePreference.Clipboard;
+    foreach (int count in new[] { 1, 0 })
+    {
+        filterBridge.PausePaste = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        PressKey(window, Key.V);
+        ReleaseKey(window, Key.V);
+        PressKey(window, Key.M);
+        ReleaseKey(window, Key.M);
+        PressKey(window, Key.Space, KeyModifiers.None);
+        ReleaseKey(window, Key.Space);
+        PumpUntil(() => filterBridge.PausePaste.Task.IsCompleted && native.Count >= 2);
+        Check("等待粘贴时镜像暂缓，播放和松键立即转发",
+            native.SequenceEqual(new[] { "down/Play When Holding", "up/Play When Holding" }));
+        native.Clear();
+        var reply = filterBridge.FinishPasteAsync(count);
+        PumpUntil(() => reply.IsCompleted && viewModel.PasteCommand.CanExecute(null));
+        PressKey(window, Key.S);
+        ReleaseKey(window, Key.S);
+        PumpUntil(() => native.Contains("up/Save"));
+        Check(count == 1 ? "粘贴完成后补发镜像的按下与释放" : "未粘贴任何物件时不镜像原选择",
+            native.SequenceEqual(count == 1 ? new[] { "down/Mirror", "up/Mirror", "down/Save", "up/Save" }
+                : new[] { "down/Save", "up/Save" }));
+        native.Clear();
+    }
+    filterBridge.PausePaste = null;
+    viewModel.Preferences.Clipboard.PasteMode = previousPasteMode;
+    var inputField = new TextBox();
+    var ordinaryFloat = new FloatingPanelWindow { HostViewModel = viewModel, Content = inputField,
+        Opacity = 0, ShowInTaskbar = false, ShowActivated = false };
+    ordinaryFloat.Show();
+    PressKey(inputField, Key.Space, KeyModifiers.None);
+    ReleaseKey(inputField, Key.Space);
+    PressKey(inputField, Key.S);
+    ReleaseKey(inputField, Key.S);
+    PressKey(window, Key.Enter, KeyModifiers.None);
+    ReleaseKey(window, Key.Enter);
+    PressKey(ordinaryFloat, Key.F8, KeyModifiers.None);
+    ReleaseKey(ordinaryFloat, Key.F8);
+    PressKey(ordinaryFloat, Key.S);
+    ReleaseKey(ordinaryFloat, Key.S);
+    PumpUntil(() => native.Count >= 4);
+    Check("浮窗采用 A+ 重绑键，跳过未绑定键及文本输入",
+        native.SequenceEqual(new[] { "down/Play Or Pause", "up/Play Or Pause", "down/Save", "up/Save" }));
+    native.Clear();
+    PressKey(ordinaryFloat, Key.Space, KeyModifiers.None);
+    ordinaryFloat.Close();
+    PumpUntil(() => native.Count >= 2);
+    Check("关闭普通浮窗主动释放尚未松开的键", native.SequenceEqual(new[] { "down/Play When Holding", "reset/" }));
+    native.Clear();
     PressKey(window, Key.C, KeyModifiers.None);
     PumpUntil(() => viewModel.IsSplitTool);
+    Check("AO 的工具快捷键优先于 A+ 同键绑定", native.IsEmpty);
     Check("C 通过桥接切换切分工具并同步菜单和工具栏", viewModel.IsSplitTool && !viewModel.IsSelectTool &&
         window.FindControl<Button>("SplitToolButton")!.Classes.Contains("selected") &&
         !window.FindControl<Button>("SelectToolButton")!.Classes.Contains("selected"));
@@ -871,12 +946,32 @@ using (var filterBridge = new SelectionFilterBridge())
     PumpUntil(() => invokeShortcut.IsCompleted && filterSession.Selection.Count == 16 && viewModel.SelectionFilter.CanFilter);
     invokeShortcut.GetAwaiter().GetResult();
     Check("A+ 全选事件选中全部类型", filterSession.Selection.Count == 16);
+    filterBridge.SelectManually(1);
+    var buildReference = viewModel.SelectionFilter.RefreshAsync();
+    PumpUntil(() => buildReference.IsCompleted && viewModel.DockEditor.AddReferenceCommand.CanExecute(null));
+    viewModel.DockEditor.AddReferenceCommand.Execute(null);
+    PumpUntil(() => !viewModel.Busy && viewModel.DockEditor.ReferenceGroups.Count == 1);
+    var firstChart = filterSession.CurrentChart;
+    var firstRow = viewModel.Selection.Rows.Single();
+    var originalLayout = viewModel.Panels.Select(panel => panel.Id).ToArray();
+    var originalCategory = viewModel.Edit.SelectedCategory;
+    var savedRefresh = filterSession.RefreshSelectionAsync(default);
+    PumpUntil(() => savedRefresh.IsCompleted);
+    Check("相同谱面刷新保留吸附基准", viewModel.DockEditor.ReferenceA != null && firstChart == filterSession.CurrentChart);
+    filterBridge.Reload();
+    var reload = filterSession.RefreshSelectionAsync(default);
+    PumpUntil(() => reload.IsCompleted && viewModel.DisplayedChart != firstChart);
+    Check("重载清空基准组与引用并重建同号物件行", viewModel.DockEditor.ReferenceGroups.Count == 0 &&
+        viewModel.DockEditor.ReferenceA == null && viewModel.DockEditor.ReferenceB == null &&
+        viewModel.DockEditor.SelectedReference == null && viewModel.Selection.Rows.Single() != firstRow);
+    Check("换谱保留工作区和当前工具参数面板", viewModel.Panels.Select(panel => panel.Id).SequenceEqual(originalLayout) &&
+        viewModel.Edit.SelectedCategory == originalCategory);
     var disconnect = filterSession.DisconnectAsync();
     PumpUntil(() => disconnect.IsCompleted);
     disconnect.GetAwaiter().GetResult();
     Check("断开连接清除勾选并禁用筛选", !tapItem.IsChecked && !holdItem.IsChecked &&
         !arcItem.IsChecked && tapItem.Command?.CanExecute(null) == false);
-    Check("断开后清空工具栏旧工程、选中物件和编辑反馈", viewModel.Project.DisplayName == "工程" &&
+    Check("断开后清空工具栏旧工程、选中物件和编辑反馈", viewModel.Project.DisplayName == "谱面库" &&
         !viewModel.Selection.Rows.Any() && !viewModel.Edit.CanEdit && !apply.IsVisible && viewModel.Edit.Hint == "");
     Check("断开连接禁用三项选择操作", !beforeItem.Command!.CanExecute(null) &&
         !afterItem.Command!.CanExecute(null) && !invertItem.Command!.CanExecute(null));

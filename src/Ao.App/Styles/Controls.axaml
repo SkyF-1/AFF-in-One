@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
   <Style Selector="Window">
+    <Setter Property="Icon" Value="/Assets/AO.ico" />
     <Setter Property="Foreground" Value="{DynamicResource StrongForeground}" />
   </Style>
   <Style Selector="Path.glyph">
@@ -13,6 +14,11 @@
     <Setter Property="StrokeLineCap" Value="Round" />
     <Setter Property="StrokeJoin" Value="Round" />
     <Setter Property="IsHitTestVisible" Value="False" />
+  </Style>
+  <Style Selector="Path.glyph.appLogo, .appLogo Path.glyph">
+    <Setter Property="Stroke" Value="{x:Null}" />
+    <Setter Property="Fill" Value="#9976AF" />
+    <Setter Property="Stretch" Value="Uniform" />
   </Style>
   <Style Selector="TextBlock.caption">
     <Setter Property="FontSize" Value="12" />

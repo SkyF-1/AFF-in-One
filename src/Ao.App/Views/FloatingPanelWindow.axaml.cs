@@ -28,7 +28,7 @@ public partial class FloatingPanelWindow : Window
     public FloatingPanelWindow()
     {
         InitializeComponent();
-        AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
+        WindowShortcuts.Attach(this, () => HostViewModel);
         DataContextChanged += (_, _) => BindOverview();
         Closed += (_, _) =>
         {
@@ -181,6 +181,4 @@ public partial class FloatingPanelWindow : Window
         BeginResizeDrag(edge, e);
     }
 
-    private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
-        => WindowShortcuts.HandlePreviewKeyDown(e, HostViewModel);
 }

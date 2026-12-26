@@ -37,6 +37,7 @@ bool Frame(bool c = false, bool v = false, bool click = false, int timing = 500,
     Keyboard.current.escapeKey.wasPressedThisFrame = esc;
     Mouse.current.leftButton.wasPressedThisFrame = click;
     MeshCollider.Timing = timing;
+    AdeGridManager.Instance.Update();
     return tool.TryExecuteOperation().operationExecuted;
 }
 void Ack()
@@ -113,7 +114,8 @@ var mouse = Mouse.current;
 var keyboard = Keyboard.current;
 var commands = AdeCommandManager.Instance;
 var history = commands.History;
-bool Point(float x, float y=300, bool down=false, bool alt=false, bool shift=false, bool esc=false, bool d=false, bool v=false)
+bool Point(float x, float y=300, bool down=false, bool alt=false, bool shift=false, bool ctrl=false,
+    bool esc=false, bool d=false, bool v=false)
 {
     mouse.position.Value = new Vector2(x,y);
     bool press = down && !mouse.leftButton.isPressed;
@@ -121,6 +123,7 @@ bool Point(float x, float y=300, bool down=false, bool alt=false, bool shift=fal
     mouse.leftButton.isPressed = down;
     keyboard.altKey.isPressed = alt;
     keyboard.shiftKey.isPressed = shift;
+    keyboard.ctrlKey.isPressed = ctrl;
     AoShortcuts.Endpoint.wasPressedThisFrame = d;
     return Frame(v:v, click:press, esc:esc);
 }
@@ -199,13 +202,36 @@ var future = new ArcArc { Timing=501,EndTiming=900,XStart=.36f,YStart=.2f };
 var otherPlane = new ArcArc { Timing=500,EndTiming=900,XStart=.36f,YStart=.2f,TimingGroup=2f };
 group.AddRange(new[] { hidden, future, otherPlane, target });
 float sampledX = ArcAlgorithm.X(.4f,.2f,.25f,1);
+var grid = AdeGridManager.Instance;
+grid.EnableBeatline = true;
+grid.VerticalPanel.localPosition = new Vector3(0,0,7);
+bool GridRestored() => !grid.LinesVisible && !grid.EnableVertical && grid.EnableBeatline &&
+    !AdeCursorManager.Instance.WallPanelEnabled && grid.VerticalPanel.localPosition.z==7;
+Point(400,shift:true);
+Check("悬停时按 Shift 不显示网格", GridRestored());
+Point(400,down:true,shift:true);
+Check("先按 Shift 再起拖，第一帧显示端点所在平面的网格", grid.LinesVisible &&
+    Same(grid.VerticalPanel.localPosition.z,-.5f) && Original() && commands.Pending==null);
+Point(400,shift:true);
+Check("Shift 单击不移动也不留网格或撤销记录", GridRestored() && Original() && history.Count==0);
 Point(400,down:true); Point(519,390,down:true);
 Check("按固定时间调用曲线采样，忽略隐藏、异平面和未覆盖该时刻的弧",
     previous.XEnd==sampledX && next.XStart==sampledX && Same(next.YStart,.2f));
 Point(519,390,down:true,shift:true);
-Check("按下 Shift 即时解除吸附", Same(previous.XEnd,.36f));
+Check("Shift 立即用自定义网格替代 Arc 吸附，公共端点一起移动", grid.LinesVisible &&
+    previous.XEnd==grid.X && previous.YEnd==grid.Y && next.XStart==grid.X && next.YStart==grid.Y &&
+    previous.EndTiming==500 && next.Timing==500);
+Check("显示格线不修改 A+ 开关", !grid.EnableVertical && grid.EnableBeatline && !AdeCursorManager.Instance.WallPanelEnabled);
+Point(519,390,down:true,shift:true,ctrl:true);
+Check("Ctrl 优先于 Shift，立即隐藏网格并自由拖动", GridRestored() && Same(previous.XEnd,.36f) && Same(previous.YEnd,.2f));
+Point(519,390,down:true,shift:true);
+Check("按住 Shift 松开 Ctrl 恢复网格", grid.LinesVisible && next.XStart==grid.X && next.YStart==grid.Y);
 Point(519,390,down:true);
-Check("松开 Shift 恢复精确坐标", previous.XEnd==sampledX);
+Check("松开 Shift 原地恢复 Arc 精确坐标", GridRestored() && previous.XEnd==sampledX);
+Point(519,390,down:true,ctrl:true);
+Check("单独按住 Ctrl 禁用全部吸附", GridRestored() && Same(previous.XEnd,.36f));
+Point(519,390,down:true);
+Check("松开 Ctrl 恢复 Arc 吸附", previous.XEnd==sampledX);
 Point(528,390,down:true);
 Check("已吸附时越过捕获半径仍稳定", previous.XEnd==sampledX);
 Point(535,390,down:true);
@@ -214,9 +240,41 @@ Point(535,390,down:true,esc:true); Point(535,390);
 Check("Esc 取消且保留工具", Original() && (bool)tool.State["EditingEndpoints"] && history.Count==0 && commands.Pending==null);
 group.RemoveRange(2,4);
 
+grid.EnableVertical=true; grid.EnableBeatline=false;
+foreach (int sign in new[] {-1,1})
+{
+    Point(400+sign*6,down:true,alt:true,shift:true);
+    Point(500,375,down:true,shift:true);
+    Check("Alt + Shift 锁定单端，松开 Alt 保留网格 " + sign, grid.LinesVisible &&
+        (sign<0 ? previous.XEnd==grid.X && previous.YEnd==grid.Y && next.XStart==.5f :
+                  next.XStart==grid.X && next.YStart==grid.Y && previous.XEnd==.5f));
+    grid.VerticalPanel.localPosition = new Vector3(0,0,3);
+    Point(520,395,down:true,shift:true);
+    Point(520,395,shift:true);
+    Check("松开鼠标保留最后格点，恢复原开关与最新面板位置 " + sign, !grid.LinesVisible &&
+        grid.EnableVertical && !grid.EnableBeatline && grid.VerticalPanel.localPosition.z==3 &&
+        history.Count==1 && (sign<0 ? previous.XEnd : next.XStart)==grid.X);
+    history.Pop().Undo();
+}
+grid.EnableVertical=false; grid.EnableBeatline=true;
+grid.VerticalPanel.localPosition = new Vector3(0,0,7);
+Point(400,down:true); Point(519,390,down:true,shift:true); Point(519,390,down:true,ctrl:true);
+Point(519,390,down:true,shift:true); Point(519,390,shift:true);
+Check("一次拖动切换多种吸附方式，联动仅产生一次撤销", GridRestored() && history.Count==1 &&
+    history.Peek() is BatchCommand && next.XStart==grid.X && previous.YEnd==grid.Y);
+var gridEdit = history.Pop(); gridEdit.Undo();
+Check("网格拖动可撤销", Original());
+gridEdit.Do();
+Check("重做回到最后一个格点", next.XStart==grid.X && previous.YEnd==grid.Y);
+gridEdit.Undo();
+Point(400,down:true); Point(519,390,down:true,shift:true); Point(519,390,down:true,shift:true,esc:true);
+Point(519,390);
+Check("Esc 清理网格并恢复联动端点", GridRestored() && Original() && commands.Pending==null && history.Count==0);
+
 foreach (string reason in new[] {"失焦","断连","换谱","版本变化","退出工具","切换绘制方式","移出谱面"})
 {
-    Point(400,d:true); Point(400,down:true); Point(450,320,down:true);
+    Point(400,d:true); Point(400,down:true); Point(450,320,down:true,shift:true);
+    bool gridShown=grid.LinesVisible;
     switch(reason)
     {
         case "失焦": Application.isFocused=false; break;
@@ -227,7 +285,8 @@ foreach (string reason in new[] {"失焦","断连","换谱","版本变化","退�
         case "移出谱面": AdeGameplayContentInputHandler.InputActive=false; break;
     }
     Point(450,320,v:reason=="退出工具");
-    Check(reason+"时回滚拖动", Original() && !tool.DraggingEndpoint && history.Count==0 && commands.Pending==null);
+    Check(reason+"时回滚拖动并清理网格", gridShown && GridRestored() && Original() &&
+        !tool.DraggingEndpoint && history.Count==0 && commands.Pending==null);
     Application.isFocused=connected=AdeGameplayContentInputHandler.InputActive=true;
 }
 Point(400,d:true); Point(400,v:true);

@@ -17,7 +17,8 @@ public sealed class BridgeClient : IAsyncDisposable
 {
     private readonly TcpClient _tcp;
     private readonly StreamReader _reader;
-    private readonly StreamWriter _writer;
+    private readonly NetworkStream _stream;
+    private const int RequestTimeoutMs = 5000;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement>> _pending = new();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -30,7 +31,7 @@ public sealed class BridgeClient : IAsyncDisposable
         _tcp = tcp;
         NetworkStream stream = tcp.GetStream();
         _reader = new StreamReader(stream, new UTF8Encoding(false));
-        _writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = false, NewLine = "\n" };
+        _stream = stream;
     }
 
     /// <summary>收到服务器主动推送的事件时触发。</summary>
@@ -74,13 +75,20 @@ public sealed class BridgeClient : IAsyncDisposable
     /// <param name="ct">取消标记；内部另有 5 秒超时。</param>
     /// <returns>服务器返回的结果。</returns>
     /// <exception cref="BridgeException">服务器返回 <c>Ok = false</c> 或连接已断开。</exception>
-    /// <exception cref="OperationCanceledException">超时或被取消。</exception>
+    /// <exception cref="OperationCanceledException">调用方取消。</exception>
+    /// <exception cref="BridgeTransportException">请求超时、断线或回包不完整。</exception>
     public async Task<T> RequestAsync<T>(string method, object? args, CancellationToken ct)
     {
         JsonElement element = await RequestRawAsync(method, args, ct).ConfigureAwait(false);
-        T? value = element.Deserialize<T>(Wire.Options);
-        if (value is null) throw new BridgeException($"{method} 返回空结果");
-        return value;
+        try
+        {
+            if (element.ValueKind == JsonValueKind.Undefined) throw new JsonException();
+            return element.Deserialize<T>(Wire.Options) ?? throw new JsonException();
+        }
+        catch (JsonException ex)
+        {
+            throw new BridgeTransportException($"{method} 返回的数据不完整", true, ex);
+        }
     }
 
     /// <summary>发送不关心返回值的请求。</summary>
@@ -95,42 +103,55 @@ public sealed class BridgeClient : IAsyncDisposable
 
     private async Task<JsonElement> RequestRawAsync(string method, object? args, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (!IsConnected) throw new BridgeException("未连接到 Arcade-plus");
-
         long id = Interlocked.Increment(ref _nextId);
         var tcs = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pending[id] = tcs;
-
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(5));
-
+        timeout.CancelAfter(RequestTimeoutMs);
+        bool started = false;
         try
         {
-            var envelope = new Dictionary<string, object?> { ["Id"] = id, ["Method"] = method };
+            var envelope = new Dictionary<string, object?>
+            {
+                ["Id"] = id, ["Method"] = method,
+                ["DeadlineUtcMs"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + RequestTimeoutMs
+            };
             if (args != null) envelope["Params"] = args;
-
-            string json = JsonSerializer.Serialize(envelope, Wire.Options);
-
+            byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(envelope, Wire.Options) + "\n");
             await _writeLock.WaitAsync(timeout.Token).ConfigureAwait(false);
             try
             {
-                await _writer.WriteAsync(json.AsMemory(), timeout.Token).ConfigureAwait(false);
-                await _writer.WriteAsync("\n".AsMemory(), timeout.Token).ConfigureAwait(false);
-                await _writer.FlushAsync(timeout.Token).ConfigureAwait(false);
+                timeout.Token.ThrowIfCancellationRequested();
+                _pending[id] = tcs;
+                if (!IsConnected) throw new IOException("连接已断开");
+                started = true;
+                try { await _stream.WriteAsync(bytes, timeout.Token).ConfigureAwait(false); }
+                catch
+                {
+                    // 行可能只发出一部分，绝不能在这条流上继续拼接请求。
+                    _tcp.Close();
+                    throw;
+                }
             }
-            finally
-            {
-                _writeLock.Release();
-            }
+            finally { _writeLock.Release(); }
 
-            using CancellationTokenRegistration reg = timeout.Token.Register(() => tcs.TrySetCanceled(timeout.Token));
-            return await tcs.Task.ConfigureAwait(false);
+            return await tcs.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
-        catch
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            _pending.TryRemove(id, out _);
-            throw;
+            throw new BridgeTransportException($"{method} 请求超时", started, new TimeoutException(method, ex));
         }
+        catch (OperationCanceledException ex) when (started &&
+            method is "edit.transaction" or "clipboard.cut" or "clipboard.paste" or "undo" or "redo")
+        {
+            throw new BridgeTransportException($"{method} 已发送，等待响应时被取消", true, ex);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+        {
+            throw new BridgeTransportException($"{method} 连接已断开", started, ex);
+        }
+        finally { _pending.TryRemove(id, out _); }
     }
 
     private async Task ReadLoopAsync()
@@ -208,12 +229,7 @@ public sealed class BridgeClient : IAsyncDisposable
         {
             if (Interlocked.Exchange(ref _closed, 1) == 0)
             {
-                foreach (var kv in _pending)
-                {
-                    kv.Value.TrySetException(new BridgeException("连接已断开"));
-                }
-
-                _pending.Clear();
+                FailPending();
                 try
                 {
                     Closed?.Invoke();
@@ -223,6 +239,12 @@ public sealed class BridgeClient : IAsyncDisposable
                 }
             }
         }
+    }
+
+    private void FailPending()
+    {
+        foreach (long id in _pending.Keys)
+            if (_pending.TryRemove(id, out var pending)) pending.TrySetException(new IOException("连接已断开"));
     }
 
     /// <summary>关闭连接、取消挂起请求，并等待读循环退出。</summary>
@@ -247,12 +269,7 @@ public sealed class BridgeClient : IAsyncDisposable
             {
             }
 
-            foreach (var kv in _pending)
-            {
-                kv.Value.TrySetCanceled();
-            }
-
-            _pending.Clear();
+            FailPending();
         }
 
         if (_loop != null)
@@ -267,9 +284,8 @@ public sealed class BridgeClient : IAsyncDisposable
         }
 
         _reader.Dispose();
-        _writer.Dispose();
+        // 连接关闭期间可能仍有发送者在 finally 中释放信号量。
         _tcp.Dispose();
-        _writeLock.Dispose();
         _cts.Dispose();
     }
 }

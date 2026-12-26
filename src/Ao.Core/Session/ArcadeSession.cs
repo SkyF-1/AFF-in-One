@@ -14,19 +14,23 @@ namespace Ao.Core.Session;
 /// <remarks>
 /// <para>
 /// AO 不读写 aff 文件：所有物件编辑都通过协议交给 A+ 执行，文件由 A+ 自己保存。
-/// 因此这里没有“文本副本”“需要重新同步”之类的状态。
+/// 断线恢复只读取宿主当前快照与回执。
 /// </para>
 /// <para>
-/// 所有桥接请求都在这里串行化（内部信号量），状态变化通过构造时传入的 <c>post</c>
+/// 编辑和选择快照通过信号量串行化，状态变化通过构造时传入的 <c>post</c>
 /// 回调派发（通常是 UI 线程调度器）。
 /// </para>
 /// </remarks>
-public sealed class ArcadeSession : IAsyncDisposable
+public sealed partial class ArcadeSession : IAsyncDisposable
 {
     private readonly Action<Action> _post;
     private readonly SemaphoreSlim _op = new(1, 1);
 
-    private BridgeClient? _client;
+    private readonly SemaphoreSlim _lifecycle = new(1, 1);
+    private volatile BridgeClient? _client;
+    private BridgeClient? _queuedRefresh;
+    private volatile ChartSession? _chart;
+    private bool _supportsIsolation;
     private CancellationTokenSource? _pollCts;
     private Task? _pollTask;
     private Task? _disposeTask;
@@ -56,7 +60,45 @@ public sealed class ArcadeSession : IAsyncDisposable
     public string ChartId => _chartId;
 
     /// <summary>最近一次读取到的谱面修改版本。</summary>
-    public long Revision => _revision;
+    public long Revision => Interlocked.Read(ref _revision);
+
+    /// <summary>当前可读取的谱面。断开或切换期间为空。</summary>
+    public ChartSession? CurrentChart => _chart;
+
+    /// <summary>等待宿主完成加载。</summary>
+    public bool IsLoading { get; private set; }
+
+    /// <summary>旧补丁仍可浏览，写入必须由支持隔离的宿主执行。</summary>
+    public bool CanEdit => IsConnected && _supportsIsolation && !IsLoading && !IsSynchronizing && _chart != null;
+
+    /// <summary>当前插件是否能在宿主端校验所有写入的来源。</summary>
+    public bool SupportsSessionIsolation => _supportsIsolation;
+
+    /// <summary>A+ 当前生效的原生键盘动作。旧插件不提供此功能。</summary>
+    public IReadOnlyList<ShortcutBindingDto>? NativeShortcuts { get; private set; }
+
+    internal ChartSession RequireEditable()
+    {
+        if (!IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+        if (!_supportsIsolation) throw new BridgeException("编辑需要 1.11.0 或更新的桥接补丁，请更新插件并重启 A+。");
+        if (IsSynchronizing) throw new BridgeException("正在重新同步谱面，请稍后再试。");
+        if (IsLoading) throw new BridgeException("正在加载谱面，请稍后再试。");
+        return _chart ?? throw new BridgeException("A+ 尚未加载谱面。");
+    }
+
+    private static BridgeException Changed() => new("谱面已变化，请重新操作。");
+
+    private BridgeClient RequireCurrent(ChartSession chart)
+    {
+        if (chart != RequireEditable() || chart.Ended.IsCancellationRequested) throw Changed();
+        return _client!;
+    }
+
+    private void RequireSnapshot(EditSnapshot snapshot)
+    {
+        RequireCurrent(snapshot.Session);
+        if (snapshot.Revision != Revision) throw Changed();
+    }
 
     /// <summary>当前连接是否可用。</summary>
     public bool IsConnected => Connection == ConnectionState.Connected && _client?.IsConnected == true;
@@ -83,13 +125,13 @@ public sealed class ArcadeSession : IAsyncDisposable
     {
         if (mode != PointerToolMode.Endpoint)
         {
-            await SendPointerRequestAsync("pointer.tool", new { Splitting = mode == PointerToolMode.Split }, ct)
+            await SendChartRequestAsync("pointer.tool", id => new { ChartId = id, Splitting = mode == PointerToolMode.Split }, ct)
                 .ConfigureAwait(false);
             return;
         }
 
         // 独立请求使旧补丁明确拒绝，避免它把缺少 Splitting 的请求解释为切回选择。
-        try { await SendPointerRequestAsync("pointer.endpoint", new { }, ct).ConfigureAwait(false); }
+        try { await SendSimpleAsync("pointer.endpoint", ct).ConfigureAwait(false); }
         catch (BridgeException ex) when (ex.Message.Contains("unknown method", StringComparison.OrdinalIgnoreCase))
         {
             throw new BridgeException("端点编辑需要 1.10.0 或更新的桥接补丁，请更新插件并重启 A+。");
@@ -98,16 +140,13 @@ public sealed class ArcadeSession : IAsyncDisposable
 
     /// <summary>结束指定鼠标切分请求，并反馈失败原因。</summary>
     public Task CompletePointerSplitAsync(string requestId, string? error, CancellationToken ct)
-        => SendPointerRequestAsync("pointer.complete", new { RequestId = requestId, Error = error }, ct);
+        => SendChartRequestAsync("pointer.complete", id => new { ChartId = id, RequestId = requestId, Error = error }, ct);
 
-    private async Task SendPointerRequestAsync(string method, object data, CancellationToken ct)
+    private async Task SendChartRequestAsync(string method, Func<string, object> parameters, CancellationToken ct)
     {
+        ChartSession chart = RequireEditable();
         await _op.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
-            await _client.RequestAsync(method, data, ct).ConfigureAwait(false);
-        }
+        try { await RequireCurrent(chart).RequestAsync(method, parameters(chart.ChartId), ct).ConfigureAwait(false); }
         finally { _op.Release(); }
     }
 
@@ -118,89 +157,99 @@ public sealed class ArcadeSession : IAsyncDisposable
     /// <exception cref="BridgeException">无法连接或 A+ 返回错误。</exception>
     public async Task ConnectAsync(string host, int port, CancellationToken ct)
     {
-        await DisconnectAsync().ConfigureAwait(false);
-
-        Connection = ConnectionState.Connecting;
-        LastError = null;
-        RaiseState();
-
+        await _lifecycle.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposeTask != null, this);
+            CancelRecovery();
+            await DisconnectCoreAsync().ConfigureAwait(false);
+            await ConnectCoreAsync(host, port, false, ct).ConfigureAwait(false);
+        }
+        finally { _lifecycle.Release(); }
+    }
+
+    private async Task ConnectCoreAsync(string host, int port, bool retry, CancellationToken ct)
+    {
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            Connection = retry ? ConnectionState.Reconnecting : ConnectionState.Connecting;
+            LastError = null;
+            RaiseState();
             BridgeClient client = await BridgeClient.ConnectAsync(host, port, ct).ConfigureAwait(false);
-            client.EventReceived += OnBridgeEvent;
-            client.Closed += OnBridgeClosed;
             _client = client;
-
+            client.EventReceived += (name, data) => OnBridgeEvent(client, name, data);
+            client.Closed += () => _ = OnBridgeClosedAsync(client);
             AffChartInfo info = await client.RequestAsync<AffChartInfo>("chart.info", null, ct).ConfigureAwait(false);
-            _chartId = info.ChartId;
-            _revision = info.Revision;
-            ApplyPaths(info.AffPath, info.Difficulty);
-
+            _supportsIsolation = info.SessionIsolation;
+            _supportsReceipts = info.TransactionReceipts;
+            SupportsBatchChildren = info.BatchChildren;
+            NativeShortcuts = info.NativeShortcuts;
             SelectionSnapshot snapshot = await client.RequestAsync<SelectionSnapshot>("selection.get", null, ct).ConfigureAwait(false);
-            ApplySnapshot(snapshot);
-
+            if (!client.IsConnected) throw new BridgeException("连接已断开。");
+            _host = host;
+            _port = port;
+            await CheckOutstandingAsync(client, snapshot.ChartId, ct).ConfigureAwait(false);
             Connection = ConnectionState.Connected;
+            ApplySnapshot(snapshot);
             StartPolling();
             Log?.Invoke($"已连接 {host}:{port}（协议 {Wire.Version}）");
-            RaiseState();
+            if (!_supportsIsolation) Log?.Invoke("当前桥接补丁仅可浏览，请安装 1.11.0 或更新的补丁后重启 A+。");
         }
         catch (Exception ex)
         {
             BridgeClient? client = _client;
             _client = null;
-            if (client != null)
-            {
-                client.EventReceived -= OnBridgeEvent;
-                client.Closed -= OnBridgeClosed;
-                try
-                {
-                    await client.DisposeAsync().ConfigureAwait(false);
-                }
-                catch
-                {
-                    // 清理失败不应覆盖原始连接错误。
-                }
-            }
-
             LastError = ex.Message;
-            Connection = ConnectionState.Disconnected;
-            RaiseState();
+            ResetConnection(retry);
+            if (client != null) await client.DisposeAsync().ConfigureAwait(false);
             throw;
         }
+        finally { _op.Release(); }
     }
 
     /// <summary>断开连接并停止轮询；可重复调用。</summary>
     public async Task DisconnectAsync()
     {
+        await _lifecycle.WaitAsync().ConfigureAwait(false);
+        try { CancelRecovery(); await DisconnectCoreAsync().ConfigureAwait(false); }
+        finally { _lifecycle.Release(); }
+    }
+
+    private async Task DisconnectCoreAsync()
+    {
         Task? polling = _pollTask;
         StopPolling();
-
         BridgeClient? client = _client;
-        _client = null;
-        if (client != null)
+        if (client != null) await client.DisposeAsync().ConfigureAwait(false);
+        await _op.WaitAsync().ConfigureAwait(false);
+        try
         {
-            client.EventReceived -= OnBridgeEvent;
-            client.Closed -= OnBridgeClosed;
-            try
-            {
-                await client.DisposeAsync().ConfigureAwait(false);
-            }
-            catch
-            {
-            }
+            _client = null;
+            if (Connection != ConnectionState.Disconnected) ResetConnection();
         }
-
+        finally { _op.Release(); }
         if (polling != null)
         {
             try { await polling.ConfigureAwait(false); }
-            catch (OperationCanceledException) { /* 轮询可能在第一次调度前即被取消。 */ }
+            catch (OperationCanceledException) { }
         }
+    }
 
-        if (Connection != ConnectionState.Disconnected)
-        {
-            Connection = ConnectionState.Disconnected;
-            RaiseState();
-        }
+    private void ResetConnection(bool reconnecting = false)
+    {
+        Connection = reconnecting ? ConnectionState.Reconnecting : ConnectionState.Disconnected;
+        IsSynchronizing = false;
+        _supportsReceipts = false;
+        SupportsBatchChildren = false;
+        _supportsIsolation = false;
+        NativeShortcuts = null;
+        IsLoading = false;
+        ReplaceChart(null);
+        _chartId = "";
+        _revision = -1;
+        Project = ProjectState.Empty;
+        RaiseState();
     }
 
     /// <summary>重新读取工程信息（文件夹、难度、文件路径）。</summary>
@@ -208,40 +257,106 @@ public sealed class ArcadeSession : IAsyncDisposable
     /// <returns>工程信息；未连接时为 <c>null</c>。</returns>
     public async Task<AffChartInfo?> RefreshProjectAsync(CancellationToken ct)
     {
-        if (_client == null || !_client.IsConnected) return null;
-
-        AffChartInfo info = await _client.RequestAsync<AffChartInfo>("chart.info", null, ct).ConfigureAwait(false);
-        _chartId = info.ChartId;
-        _revision = info.Revision;
-        ApplyPaths(info.AffPath, info.Difficulty);
-        RaiseState();
-        return info;
-    }
-
-    /// <summary>拉取一次选择集，并处理换谱面/重新载入。</summary>
-    /// <param name="ct">取消标记。</param>
-    /// <returns>最新的选择集。</returns>
-    public async Task<IReadOnlyList<AffObjectDto>> RefreshSelectionAsync(CancellationToken ct)
-    {
-        if (_client == null || !_client.IsConnected) return Selection;
-
+        BridgeClient? client = _client;
+        if (client == null || !IsConnected) return null;
         await _op.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            SelectionSnapshot snapshot = await _client.RequestAsync<SelectionSnapshot>("selection.get", null, ct).ConfigureAwait(false);
-            ApplySnapshot(snapshot);
+            if (_client != client) return null;
+            AffChartInfo info = await client.RequestAsync<AffChartInfo>("chart.info", null, ct).ConfigureAwait(false);
+            NativeShortcuts = info.NativeShortcuts;
+            // 工程、版本和选择必须来自同一帧，不把新版本贴到旧的选择集上。
+            await ReadSelectionAsync(client, ct).ConfigureAwait(false);
+            return info;
+        }
+        finally { _op.Release(); }
+    }
+
+    /// <summary>拉取一次选择集，并处理换谱面或重新载入。</summary>
+    public async Task<IReadOnlyList<AffObjectDto>> RefreshSelectionAsync(CancellationToken ct)
+    {
+        BridgeClient? client = _client;
+        if (client == null || !IsConnected) return Selection;
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (client != _client) return Array.Empty<AffObjectDto>();
+            await ReadSelectionAsync(client, ct).ConfigureAwait(false);
             return Selection;
         }
-        finally
+        finally { _op.Release(); }
+    }
+
+    private async Task ReadSelectionAsync(BridgeClient client, CancellationToken ct)
+    {
+        SelectionSnapshot snapshot;
+        try
         {
-            _op.Release();
+            snapshot = await client.RequestAsync<SelectionSnapshot>("selection.get", null, ct).ConfigureAwait(false);
         }
+        catch (Exception ex) when (!ct.IsCancellationRequested && client == _client && client.IsConnected)
+        {
+            PauseEditing(ex.Message);
+            throw;
+        }
+        if (client != _client || !client.IsConnected) throw Changed();
+        await CheckOutstandingAsync(client, snapshot.ChartId, ct).ConfigureAwait(false);
+        ApplySnapshot(snapshot);
+    }
+
+    internal async Task<EditSnapshot> CaptureEditAsync(CancellationToken ct)
+    {
+        ChartSession chart = RequireEditable();
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await ReadSelectionAsync(RequireCurrent(chart), ct).ConfigureAwait(false);
+            RequireCurrent(chart);
+            return new EditSnapshot(chart, Revision, Selection.ToArray());
+        }
+        finally { _op.Release(); }
+    }
+
+    /// <summary>从 A+ 返回 AO 时重新读取原生重绑结果。</summary>
+    public async Task RefreshNativeShortcutsAsync(CancellationToken ct)
+    {
+        var client = _client;
+        if (client == null || !CanEdit || NativeShortcuts == null) return;
+        var result = await client.RequestAsync<AffChartInfo>("shortcuts.native", null, ct).ConfigureAwait(false);
+        if (_client == client) NativeShortcuts = result.NativeShortcuts;
+    }
+
+    /// <summary>按键起落直接通过同一连接发送，松键不能等待编辑操作或选择轮询。</summary>
+    public Task ForwardNativeShortcutAsync(ChartSession chart, string kind, ShortcutBindingDto? binding)
+        => RequireCurrent(chart).RequestAsync("shortcuts.forward", new
+        {
+            chart.ChartId, Kind = kind, Action = binding?.Action, Key = binding?.Key,
+            Ctrl = binding?.Ctrl, Shift = binding?.Shift, Alt = binding?.Alt
+        }, chart.Ended);
+
+    /// <summary>让宿主使用其原生段落选择算法，并以同一帧返回的选择更新 AO。</summary>
+    public async Task SelectRangeAsync(string chartId, long revision, int from, int to, bool append, CancellationToken ct)
+    {
+        ChartSession chart = RequireEditable();
+        if (chart.ChartId != chartId || from >= to) throw Changed();
+        await _op.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var result = await RequireCurrent(chart).RequestAsync<SelectionSnapshot>("selection.range", new
+            {
+                chart.ChartId, BaseRevision = revision, From = from, To = to, Append = append
+            }, ct).ConfigureAwait(false);
+            RequireCurrent(chart);
+            if (result.ChartId != chartId || result.Revision != revision) throw Changed();
+            ApplySnapshot(result);
+        }
+        finally { _op.Release(); }
     }
 
     /// <summary>导航的只读请求独立于编辑信号量，单次响应对应一个 Unity 主线程时刻。</summary>
     public Task<T> ReadNavigationAsync<T>(string method, object? args, CancellationToken ct)
     {
-        if (method is not ("navigation.state" or "navigation.snapshot" or "navigation.skin" or "navigation.asset"))
+        if (method is not ("navigation.state" or "navigation.snapshot" or "navigation.skin" or "navigation.asset" or "grid.beatlines"))
             throw new ArgumentException("仅允许导航读取", nameof(method));
         BridgeClient? client = _client;
         if (client == null || !IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
@@ -252,7 +367,7 @@ public sealed class ArcadeSession : IAsyncDisposable
     public Task<NavigationState> SeekNavigationAsync(string chartId, int timing, CancellationToken ct)
     {
         BridgeClient? client = _client;
-        if (client == null || !IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+        if (client == null || !CanEdit || chartId != _chart?.ChartId) throw Changed();
         return client.RequestAsync<NavigationState>("navigation.seek", new { ChartId = chartId, Timing = timing }, ct);
     }
 
@@ -260,92 +375,64 @@ public sealed class ArcadeSession : IAsyncDisposable
     public Task<NavigationState> SetNavigationVelocityAsync(string chartId, int velocity, CancellationToken ct)
     {
         BridgeClient? client = _client;
-        if (client == null || !IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+        if (client == null || !CanEdit || chartId != _chart?.ChartId) throw Changed();
         return client.RequestAsync<NavigationState>("navigation.velocity", new { ChartId = chartId, NoteVelocity = velocity }, ct);
     }
 
-    /// <summary>按条件读取谱面对象。</summary>
-    /// <param name="request">查询条件；ChartId 会在内部补全。</param>
-    /// <param name="ct">取消标记。</param>
-    /// <returns>一页对象及下一页游标。</returns>
-    public async Task<QueryObjectsResult> QueryObjectsAsync(QueryObjectsRequest request, CancellationToken ct)
+    // 额外查询或选择操作只能验证初始快照，绝不修改会话版本。
+    private async Task<T> RequestAtVersionAsync<T>(EditSnapshot snapshot, string method, object request,
+        Func<T, (string Id, long Revision)> identity, CancellationToken ct)
     {
-        if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
-
-        request.ChartId = _chartId;
         await _op.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            QueryObjectsResult result = await _client.RequestAsync<QueryObjectsResult>("objects.query", request, ct)
-                .ConfigureAwait(false);
-            _revision = result.Revision;
+            RequireSnapshot(snapshot);
+            T result = await _client!.RequestAsync<T>(method, request, ct).ConfigureAwait(false);
+            if (identity(result) != (snapshot.ChartId, snapshot.Revision)) throw Changed();
             return result;
         }
-        finally
-        {
-            _op.Release();
-        }
+        finally { _op.Release(); }
     }
 
-    /// <summary>读取 A+ 当前“节拍细分”网格的时间位置。</summary>
-    /// <param name="timingGroupId">时间组 ID；为空表示默认组。仅在 <paramref name="current"/> 为 false 时使用。</param>
-    /// <param name="current">是否使用 A+ 编辑器中当前选中的时间组。</param>
-    /// <param name="ct">取消标记。</param>
-    /// <returns>细分密度、曲长与全部位置。</returns>
-    public async Task<BeatlineResult> GetBeatlinesAsync(
-        long? timingGroupId,
-        bool current,
-        CancellationToken ct)
-    {
-        if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+    private EditSnapshot CurrentVersion() => new(RequireEditable(), Revision, Array.Empty<AffObjectDto>());
 
-        var request = new BeatlineRequest
+    /// <summary>读取当前版本的一页物件。</summary>
+    public Task<QueryObjectsResult> QueryObjectsAsync(QueryObjectsRequest request, CancellationToken ct)
+        => QueryObjectsAsync(CurrentVersion(), request, ct);
+
+    internal Task<QueryObjectsResult> QueryObjectsAsync(EditSnapshot snapshot, QueryObjectsRequest request, CancellationToken ct)
+    {
+        if (!string.IsNullOrEmpty(request.ChartId) && request.ChartId != snapshot.ChartId) throw Changed();
+        request.ChartId = snapshot.ChartId;
+        return RequestAtVersionAsync<QueryObjectsResult>(snapshot, "objects.query", request, r => (r.ChartId, r.Revision), ct);
+    }
+
+    /// <summary>读取 A+ 当前版本的节拍细分网格。</summary>
+    public Task<BeatlineResult> GetBeatlinesAsync(long? timingGroupId, bool current, CancellationToken ct)
+        => GetBeatlinesAsync(CurrentVersion(), timingGroupId, current, ct);
+
+    internal Task<BeatlineResult> GetBeatlinesAsync(EditSnapshot snapshot, long? timingGroupId, bool current, CancellationToken ct)
+        => RequestAtVersionAsync<BeatlineResult>(snapshot, "grid.beatlines", new BeatlineRequest
         {
-            ChartId = _chartId,
+            ChartId = snapshot.ChartId,
             Current = current,
             TimingGroupId = current ? null : timingGroupId
-        };
+        }, r => (r.ChartId, r.Revision), ct);
 
-        await _op.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            BeatlineResult result = await _client.RequestAsync<BeatlineResult>("grid.beatlines", request, ct)
-                .ConfigureAwait(false);
-            _revision = result.Revision;
-            return result;
-        }
-        finally
-        {
-            _op.Release();
-        }
+    /// <summary>按来源谱面的稳定 ID 替换选择，不允许跨谱使用旧编号。</summary>
+    public Task<IReadOnlyList<long>> SelectObjectsAsync(string chartId, IReadOnlyList<long> ids, CancellationToken ct)
+    {
+        EditSnapshot snapshot = CurrentVersion();
+        if (snapshot.ChartId != chartId) throw Changed();
+        return SelectObjectsAsync(snapshot, ids, ct);
     }
 
-    /// <summary>请求 A+ 把当前选择集替换为指定物件。</summary>
-    /// <param name="ids">要选中的稳定 ID。</param>
-    /// <param name="ct">取消标记。</param>
-    /// <returns>实际选中的 ID。</returns>
-    public async Task<IReadOnlyList<long>> SelectObjectsAsync(IReadOnlyList<long> ids, CancellationToken ct)
+    internal async Task<IReadOnlyList<long>> SelectObjectsAsync(EditSnapshot snapshot, IReadOnlyList<long> ids, CancellationToken ct)
     {
-        if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
-
-        var request = new SelectionSetRequest
-        {
-            ChartId = _chartId,
-            Ids = ids.ToList()
-        };
-
-        await _op.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            SelectionSetResult result = await _client.RequestAsync<SelectionSetResult>("selection.set", request, ct)
-                .ConfigureAwait(false);
-            _revision = result.Revision;
-            return result.SelectionIds;
-        }
-        finally
-        {
-            _op.Release();
-        }
+        SelectionSetResult result = await RequestAtVersionAsync<SelectionSetResult>(snapshot, "selection.set",
+            new SelectionSetRequest { ChartId = snapshot.ChartId, BaseRevision = snapshot.Revision, Ids = ids.ToList() },
+            r => (r.ChartId, r.Revision), ct).ConfigureAwait(false);
+        return result.SelectionIds;
     }
 
     /// <summary>在固定闭区间内筛选完整包含的音符，连同入选 Arc 的全部 ArcTap；分页读取期间避免轮询插入。</summary>
@@ -369,10 +456,12 @@ public sealed class ArcadeSession : IAsyncDisposable
         string chartId, int? from, int? to, IReadOnlyCollection<string> kinds,
         IReadOnlyList<AffObjectDto> expectedSelection, SelectionOperation? operation, CancellationToken ct)
     {
+        ChartSession chart = RequireEditable();
+        if (chart.ChartId != chartId) throw Changed();
         await _op.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            BridgeClient client = _client ?? throw new BridgeException("尚未连接 Arcade-plus");
+            BridgeClient client = RequireCurrent(chart);
             SelectionSnapshot before = await client.RequestAsync<SelectionSnapshot>("selection.get", null, ct)
                 .ConfigureAwait(false);
             string expectedKey = SelectionFilterState.SelectionKey(expectedSelection);
@@ -383,6 +472,7 @@ public sealed class ArcadeSession : IAsyncDisposable
             var queryKinds = kinds.ToList();
             if (kinds.Contains("arc")) queryKinds.Add("arctap");
             QueryCursor? cursor = null;
+            var seen = new HashSet<long>();
             if (kinds.Count > 0)
             {
                 do
@@ -395,6 +485,10 @@ public sealed class ArcadeSession : IAsyncDisposable
                         }, ct).ConfigureAwait(false);
                     if (page.ChartId != chartId || page.Revision != before.Revision)
                         throw new BridgeException("谱面已变化，请重新筛选。");
+                    if (page.Objects.Any(item => !seen.Add(item.Id)) ||
+                        page.Next is { } next && (page.Objects.Count == 0 || page.Objects[^1].Id != next.Id ||
+                        page.Objects[^1].Timing != next.Timing))
+                        throw new BridgeException("筛选分页不完整，已保留原选择。");
                     objects.AddRange(page.Objects);
                     cursor = page.Next;
                 } while (cursor != null);
@@ -412,7 +506,11 @@ public sealed class ArcadeSession : IAsyncDisposable
                 throw new BridgeException("谱面或选择已变化，请重新筛选。");
 
             await client.RequestAsync<SelectionSetResult>("selection.set",
-                new SelectionSetRequest { ChartId = chartId, Ids = ids.OrderBy(id => id).ToList() }, ct)
+                new SelectionSetRequest
+                {
+                    ChartId = chartId, BaseRevision = before.Revision, ExpectedIds = before.Objects.Select(n => n.Id).ToList(),
+                    Ids = ids.OrderBy(id => id).ToList()
+                }, ct)
                 .ConfigureAwait(false);
             SelectionSnapshot result = await client.RequestAsync<SelectionSnapshot>("selection.get", null, ct)
                 .ConfigureAwait(false);
@@ -427,33 +525,13 @@ public sealed class ArcadeSession : IAsyncDisposable
         }
     }
 
-    /// <summary>按稳定 ID 读取对象。</summary>
-    /// <param name="ids">对象 ID。</param>
-    /// <param name="ct">取消标记。</param>
-    /// <returns>找到的对象与缺失 ID。</returns>
-    public async Task<GetObjectsResult> GetObjectsAsync(IReadOnlyList<long> ids, CancellationToken ct)
-    {
-        if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+    /// <summary>按当前版本的稳定 ID 读取对象。</summary>
+    public Task<GetObjectsResult> GetObjectsAsync(IReadOnlyList<long> ids, CancellationToken ct)
+        => GetObjectsAsync(CurrentVersion(), ids, ct);
 
-        var request = new GetObjectsRequest
-        {
-            ChartId = _chartId,
-            Ids = ids.ToList()
-        };
-
-        await _op.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            GetObjectsResult result = await _client.RequestAsync<GetObjectsResult>("objects.get", request, ct)
-                .ConfigureAwait(false);
-            _revision = result.Revision;
-            return result;
-        }
-        finally
-        {
-            _op.Release();
-        }
-    }
+    internal Task<GetObjectsResult> GetObjectsAsync(EditSnapshot snapshot, IReadOnlyList<long> ids, CancellationToken ct)
+        => RequestAtVersionAsync<GetObjectsResult>(snapshot, "objects.get",
+            new GetObjectsRequest { ChartId = snapshot.ChartId, Ids = ids.ToList() }, r => (r.ChartId, r.Revision), ct);
 
     /// <summary>读取当前谱面的统计快照。</summary>
     /// <param name="ct">取消标记。</param>
@@ -463,15 +541,17 @@ public sealed class ArcadeSession : IAsyncDisposable
     {
         if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
 
-        var request = new ChartStatisticsRequest { ChartId = _chartId };
+        ChartSession chart = _chart ?? throw new BridgeException("A+ 尚未加载谱面。");
+        var request = new ChartStatisticsRequest { ChartId = chart.ChartId };
 
         await _op.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (chart != _chart) throw Changed();
             ChartStatisticsResult result = await _client
                 .RequestAsync<ChartStatisticsResult>("chart.statistics", request, ct)
                 .ConfigureAwait(false);
-            _revision = result.Revision;
+            if (chart != _chart || result.ChartId != chart.ChartId) throw Changed();
             return result;
         }
         finally
@@ -481,11 +561,13 @@ public sealed class ArcadeSession : IAsyncDisposable
     }
 
     /// <summary>把变换结果作为一组成员修改事务交给 A+ 执行。</summary>
+    /// <param name="snapshot">读取坐标时的谱面版本。</param>
     /// <param name="values">要写入的弧坐标。</param>
     /// <param name="description">操作名，仅用于说明。</param>
     /// <param name="ct">取消标记。</param>
     /// <returns>变换结果。</returns>
-    public async Task<TransformOutcome> ApplyArcValuesAsync(
+    internal async Task<TransformOutcome> ApplyArcValuesAsync(
+        EditSnapshot snapshot,
         IReadOnlyList<ArcTransformOutput> values,
         string description,
         CancellationToken ct)
@@ -496,8 +578,6 @@ public sealed class ArcadeSession : IAsyncDisposable
 
         var request = new EditTransactionRequest
         {
-            ChartId = _chartId,
-            BaseRevision = _revision,
             TransactionId = Guid.NewGuid().ToString("N"),
             Selection = new SelectionPolicyDto { Mode = "preserve" },
             Operations = values.Select(v => EditOperationDto.Update(
@@ -515,56 +595,40 @@ public sealed class ArcadeSession : IAsyncDisposable
                 })).ToList()
         };
 
-        EditTransactionResult result = await ApplyTransactionAsync(request, ct).ConfigureAwait(false);
-        return new TransformOutcome(true, values.Count, result.Upserted.Count, null);
+        EditTransactionResult result = await ApplyTransactionAsync(snapshot, request, ct).ConfigureAwait(false);
+        return new TransformOutcome(true, values.Count, result.RefreshRequired ? values.Count : result.Upserted.Count, null);
     }
 
-    /// <summary>执行一次原子对象编辑事务。</summary>
-    /// <param name="request">事务内容；ChartId 为空时补全身份与版本，显式快照保留原版本供 A+ 校验。</param>
-    /// <param name="ct">取消标记。</param>
-    /// <returns>A+ 返回的事务结果。</returns>
-    public async Task<EditTransactionResult> ApplyTransactionAsync(
-        EditTransactionRequest request,
-        CancellationToken ct)
+    internal async Task<EditTransactionResult> ApplyTransactionAsync(
+        EditSnapshot snapshot, EditTransactionRequest request, CancellationToken ct)
     {
-        if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
+        ct.ThrowIfCancellationRequested();
         if (request.Operations.Count == 0) throw new BridgeException("事务不包含任何操作");
+        request.ChartId = snapshot.ChartId;
+        request.BaseRevision = snapshot.Revision;
+        if (string.IsNullOrWhiteSpace(request.TransactionId)) request.TransactionId = Guid.NewGuid().ToString("N");
 
-        if (string.IsNullOrEmpty(request.ChartId))
-        {
-            request.ChartId = _chartId;
-            request.BaseRevision = _revision;
-        }
-        if (string.IsNullOrWhiteSpace(request.TransactionId))
-        {
-            request.TransactionId = Guid.NewGuid().ToString("N");
-        }
-
-        EditTransactionResult result;
         await _op.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            result = await _client.RequestAsync<EditTransactionResult>("edit.transaction", request, ct)
-                .ConfigureAwait(false);
-            _revision = result.Revision;
+            RequireSnapshot(snapshot);
+            BridgeClient client = _client!;
+            EditTransactionResult result = await WriteOnceAsync<EditTransactionResult>(client, snapshot.ChartId,
+                "edit.transaction", request.TransactionId, request, ct).ConfigureAwait(false);
+            if (result.ChartId != snapshot.ChartId) throw Changed();
+            if (result.RefreshRequired) Log?.Invoke("编辑已提交，详细变更列表不可用，正在刷新选择。");
+            return result;
         }
-        finally
-        {
-            _op.Release();
-        }
-
-        await RefreshSelectionAsync(ct).ConfigureAwait(false);
-        RaiseState();
-        return result;
+        finally { _op.Release(); }
     }
 
     /// <summary>请求 A+ 撤销上一步。</summary>
     /// <param name="ct">取消标记。</param>
-    public Task UndoAsync(CancellationToken ct) => SendSimpleAsync("undo", ct);
+    public Task UndoAsync(CancellationToken ct) => SendHistoryAsync("undo", ct);
 
     /// <summary>请求 A+ 重做。</summary>
     /// <param name="ct">取消标记。</param>
-    public Task RedoAsync(CancellationToken ct) => SendSimpleAsync("redo", ct);
+    public Task RedoAsync(CancellationToken ct) => SendHistoryAsync("redo", ct);
 
     /// <summary>把当前选择拷贝到 AO 剪贴板。</summary>
     /// <param name="ct">取消标记。</param>
@@ -575,24 +639,14 @@ public sealed class ArcadeSession : IAsyncDisposable
     /// <summary>把当前选择剪切到 AO 剪贴板。</summary>
     /// <param name="ct">取消标记。</param>
     /// <returns>剪切的顶层物件数量。</returns>
-    public async Task<ClipboardResult> CutSelectionAsync(CancellationToken ct)
-    {
-        ClipboardResult result = await SendClipboardAsync("clipboard.cut", ct).ConfigureAwait(false);
-        await RefreshSelectionAsync(ct).ConfigureAwait(false);
-        RaiseState();
-        return result;
-    }
+    public Task<ClipboardResult> CutSelectionAsync(CancellationToken ct)
+        => SendClipboardAsync("clipboard.cut", ct);
 
     /// <summary>把 AO 剪贴板内容粘贴到 A+ 当前时间轴位置。</summary>
     /// <param name="ct">取消标记。</param>
     /// <returns>粘贴的物件数量与基准时间。</returns>
-    public async Task<ClipboardResult> PasteSelectionAsync(CancellationToken ct)
-    {
-        ClipboardResult result = await SendClipboardAsync("clipboard.paste", ct).ConfigureAwait(false);
-        await RefreshSelectionAsync(ct).ConfigureAwait(false);
-        RaiseState();
-        return result;
-    }
+    public Task<ClipboardResult> PasteSelectionAsync(CancellationToken ct)
+        => SendClipboardAsync("clipboard.paste", ct);
 
     /// <summary>调用 A+ 原生的交互复制：出现副本预览，等待用户点击时间线落点。</summary>
     /// <param name="ct">取消标记。</param>
@@ -609,13 +663,15 @@ public sealed class ArcadeSession : IAsyncDisposable
     /// <param name="ct">取消标记。</param>
     public async Task ConfigureClipboardAsync(string mode, CancellationToken ct)
     {
-        if (_client == null || !_client.IsConnected) return;
+        BridgeClient? client = _client;
+        if (client == null || !IsConnected || !_supportsIsolation) return;
 
         var request = new ClipboardConfigureRequest { Mode = mode };
         await _op.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await _client.RequestAsync("clipboard.configure", request, ct).ConfigureAwait(false);
+            if (client != _client) return;
+            await client.RequestAsync("clipboard.configure", request, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -628,13 +684,15 @@ public sealed class ArcadeSession : IAsyncDisposable
     /// <param name="ct">取消标记。</param>
     public async Task ConfigureShortcutsAsync(IReadOnlyList<ShortcutBindingDto> bindings, CancellationToken ct)
     {
-        if (_client == null || !_client.IsConnected) return;
+        BridgeClient? client = _client;
+        if (client == null || !IsConnected || !_supportsIsolation) return;
 
         var request = new ConfigureShortcutsRequest { Bindings = bindings.ToList() };
         await _op.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await _client.RequestAsync("shortcuts.configure", request, ct).ConfigureAwait(false);
+            if (client != _client) return;
+            await client.RequestAsync("shortcuts.configure", request, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -646,14 +704,24 @@ public sealed class ArcadeSession : IAsyncDisposable
     /// <param name="folder">谱面文件夹。</param>
     /// <param name="difficulty">难度编号 0–4。</param>
     /// <param name="ct">取消标记。</param>
+    /// <param name="baseBpm">SLST 的基准 BPM。</param>
+    /// <param name="replaceBpm">明确同意覆盖的原始 BPM。</param>
+    /// <param name="separateAudio">确认时是否使用独立音频。</param>
     /// <returns>A+ 接受的打开请求；真正的加载结果通过谱面事件反映。</returns>
     /// <exception cref="BridgeException">未连接、参数无效或 A+ 拒绝请求。</exception>
-    public async Task<OpenChartResult> OpenChartAsync(string folder, int difficulty, CancellationToken ct)
+    public async Task<OpenChartResult> OpenChartAsync(string folder, int difficulty, CancellationToken ct,
+        float? baseBpm = null, float? replaceBpm = null, bool separateAudio = false)
     {
         if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
 
+        if (!_supportsIsolation) throw new BridgeException("安全打开谱面需要 1.11.0 或更新的桥接补丁，请更新插件并重启 A+。");
+        if (IsSynchronizing) throw new BridgeException("正在重新同步谱面，请稍后再试。");
+        if (IsLoading) throw new BridgeException("正在加载谱面，请稍后再试。");
+        BridgeClient client = _client;
         var request = new OpenChartRequest
         {
+            BaseBpm = baseBpm, ReplaceBpm = replaceBpm, SeparateAudio = separateAudio,
+            ChartId = _chartId,
             Folder = folder,
             Difficulty = difficulty
         };
@@ -661,7 +729,22 @@ public sealed class ArcadeSession : IAsyncDisposable
         await _op.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await _client.RequestAsync<OpenChartResult>("chart.open", request, ct).ConfigureAwait(false);
+            if (client != _client || request.ChartId != _chartId || IsLoading || IsSynchronizing) throw Changed();
+            OpenChartResult result;
+            try { result = await client.RequestAsync<OpenChartResult>("chart.open", request, ct).ConfigureAwait(false); }
+            catch (Ao.Bridge.BridgeTransportException ex) when (ex.MayHaveBeenSent)
+            {
+                PauseEditing(ex.Message);
+                throw new UnknownEditResultException("打开请求可能已被受理，请等待 A+ 完成加载。");
+            }
+            if (result.Accepted && result.Loading)
+            {
+                IsLoading = true;
+                ReplaceChart(null);
+                Project = ProjectState.Empty;
+                RaiseState();
+            }
+            return result;
         }
         finally
         {
@@ -675,50 +758,60 @@ public sealed class ArcadeSession : IAsyncDisposable
 
     private async Task DisposeCoreAsync()
     {
+        // 断开时唤醒未完成的请求，迟到的事件仍能获取信号量并完成来源检查。
         await DisconnectAsync().ConfigureAwait(false);
-        // 断开连接会唤醒未完成的请求；等其 finally 释放操作锁后再销毁锁。
-        await _op.WaitAsync().ConfigureAwait(false);
-        _op.Dispose();
     }
 
     // ------------------------------------------------------------ 内部
 
-    private async Task SendSimpleAsync(string method, CancellationToken ct)
-    {
-        if (_client == null || !_client.IsConnected) return;
-        await _op.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            await _client.RequestAsync(method, null, ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            _op.Release();
-        }
-    }
+    private Task SendSimpleAsync(string method, CancellationToken ct)
+        => SendChartRequestAsync(method, id => new { ChartId = id }, ct);
 
     private async Task<ClipboardResult> SendClipboardAsync(string method, CancellationToken ct)
     {
-        if (_client == null || !_client.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
-
-        var request = new { ChartId = _chartId };
+        ChartSession chart = RequireEditable();
         await _op.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await _client.RequestAsync<ClipboardResult>(method, request, ct).ConfigureAwait(false);
+            BridgeClient client = RequireCurrent(chart);
+            if (method is "clipboard.cut" or "clipboard.paste")
+            {
+                string id = Guid.NewGuid().ToString("N");
+                return await WriteOnceAsync<ClipboardResult>(client, chart.ChartId, method, id,
+                    new { chart.ChartId, TransactionId = id }, ct).ConfigureAwait(false);
+            }
+            return await client.RequestAsync<ClipboardResult>(method, new { chart.ChartId }, ct).ConfigureAwait(false);
         }
-        finally
-        {
-            _op.Release();
-        }
+        finally { _op.Release(); }
     }
 
+    private void ReplaceChart(ChartSession? next)
+    {
+        ChartSession? previous = _chart;
+        _chart = next;
+        Selection = Array.Empty<AffObjectDto>();
+        previous?.End();
+    }
+
+    // 只有在 _op 内按顺序完成的 selection.get 能发布谱面状态。
     private void ApplySnapshot(SelectionSnapshot snapshot)
     {
+        bool loaded = !snapshot.Loading && !string.IsNullOrWhiteSpace(snapshot.ChartId) &&
+            (snapshot.ChartLoaded ?? !string.IsNullOrEmpty(snapshot.AffPath));
+        if (loaded && snapshot.ChartId == _chart?.ChartId && snapshot.Revision < Revision) throw Changed();
+        if (!loaded) ReplaceChart(null);
+        else if (_chart?.ChartId != snapshot.ChartId) ReplaceChart(new ChartSession(snapshot.ChartId));
         _chartId = snapshot.ChartId;
         _revision = snapshot.Revision;
-        ApplyPaths(snapshot.AffPath, snapshot.Difficulty);
-        Selection = snapshot.Objects;
+        IsLoading = snapshot.Loading;
+        ApplyPaths(loaded ? snapshot.AffPath : null, loaded ? snapshot.Difficulty : -1);
+        Selection = loaded ? snapshot.Objects : Array.Empty<AffObjectDto>();
+        if (IsSynchronizing)
+        {
+            IsSynchronizing = false;
+            LastError = null;
+            Log?.Invoke("谱面与选择已重新同步。");
+        }
         RaiseState();
     }
 
@@ -739,31 +832,24 @@ public sealed class ArcadeSession : IAsyncDisposable
 
         _pollTask = Task.Run(async () =>
         {
-            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(700));
-            try
+            int failures = 0;
+            while (!token.IsCancellationRequested)
             {
-                while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+                try
                 {
-                    try
-                    {
-                        await RefreshSelectionAsync(token).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        break;
-                    }
-                    catch (BridgeException)
-                    {
-                        break;
-                    }
-                    catch
-                    {
-                        // 瞬时错误留给下一轮
-                    }
+                    await Task.Delay(700 << failures, token).ConfigureAwait(false);
+                    await RefreshSelectionAsync(token).ConfigureAwait(false);
+                    failures = 0;
                 }
-            }
-            catch (OperationCanceledException)
-            {
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+                catch (Exception) when (!IsConnected) { break; }
+                catch (Exception)
+                {
+                    if (++failures < 3) continue;
+                    if (!token.IsCancellationRequested && _client is { } client)
+                        _ = OnBridgeClosedAsync(client);
+                    break;
+                }
             }
         }, token);
     }
@@ -783,32 +869,15 @@ public sealed class ArcadeSession : IAsyncDisposable
         _pollTask = null;
     }
 
-    private void OnBridgeClosed()
+    private void OnBridgeEvent(BridgeClient source, string name, JsonElement data)
     {
-        if (Connection == ConnectionState.Disconnected) return;
-        Connection = ConnectionState.Disconnected;
-        Log?.Invoke("连接已断开。");
-        RaiseState();
-    }
-
-    private void OnBridgeEvent(string name, JsonElement data)
-    {
-        if (name == "pointer.split")
+        if (source != _client) return;
+        if (name is "chart.reloaded" or "chart.loading" or "chart.delta")
         {
-            PointerSplitRequest? request = data.Deserialize<PointerSplitRequest>(Wire.Options);
-            if (request != null) PointerSplitRequested?.Invoke(this, request);
-            return;
-        }
-        if (name == "pointer.tool")
-        {
-            PointerToolState? state = data.Deserialize<PointerToolState>(Wire.Options);
-            if (state != null) PointerToolChanged?.Invoke(this, state);
-            return;
-        }
-        if (name == "shortcut.invoked")
-        {
-            ShortcutInvokedEvent? invoked = data.Deserialize<ShortcutInvokedEvent>(Wire.Options);
-            if (!string.IsNullOrEmpty(invoked?.Action)) ShortcutInvoked?.Invoke(this, invoked.Action);
+            // 事件可能迟到，始终重新查询当前宿主，不能直接把旧事件中的身份或版本写回。
+            // 同一连接排队等待编辑锁的通知合并为一次刷新，读取期间仍可排入下一次。
+            if (Interlocked.Exchange(ref _queuedRefresh, source) != source)
+                _ = RefreshAfterEventAsync(source);
             return;
         }
 
@@ -816,46 +885,47 @@ public sealed class ArcadeSession : IAsyncDisposable
         {
             ChartOpenFailed? failed = data.Deserialize<ChartOpenFailed>(Wire.Options);
             if (failed != null)
-            {
-                string target = string.IsNullOrEmpty(failed.Folder)
-                    ? $"难度 {failed.Difficulty}"
-                    : $"{failed.Folder}\\{failed.Difficulty}.aff";
-                Log?.Invoke($"打开谱面失败：{target}。{failed.Error}");
-            }
-
+                Log?.Invoke($"打开谱面失败：{failed.Folder}\\{failed.Difficulty}.aff。{failed.Error}");
             return;
         }
 
-        if (name is not ("chart.reloaded" or "chart.delta")) return;
-
-        _ = Task.Run(async () =>
+        ChartSession? chart = _chart;
+        if (chart == null || !CanEdit) return;
+        if (name == "pointer.split")
         {
+            PointerSplitRequest? request = data.Deserialize<PointerSplitRequest>(Wire.Options);
+            if (request?.Snapshot.ChartId == chart.ChartId) PointerSplitRequested?.Invoke(this, request);
+            return;
+        }
+        if (!data.TryGetProperty("ChartId", out JsonElement id) || id.GetString() != chart.ChartId) return;
+        if (name == "pointer.tool")
+        {
+            PointerToolState? state = data.Deserialize<PointerToolState>(Wire.Options);
+            if (state != null) PointerToolChanged?.Invoke(this, state);
+        }
+        else if (name == "shortcut.invoked")
+        {
+            ShortcutInvokedEvent? invoked = data.Deserialize<ShortcutInvokedEvent>(Wire.Options);
+            if (!string.IsNullOrEmpty(invoked?.Action)) ShortcutInvoked?.Invoke(this, invoked.Action);
+        }
+    }
+
+    private async Task RefreshAfterEventAsync(BridgeClient source)
+    {
+        try
+        {
+            await _op.WaitAsync().ConfigureAwait(false);
             try
             {
-                if (name == "chart.reloaded")
-                {
-                    ChartReloaded? reloaded = data.Deserialize<ChartReloaded>(Wire.Options);
-                    if (reloaded == null) return;
-
-                    _chartId = reloaded.ChartId;
-                    _revision = reloaded.Revision;
-                    ApplyPaths(reloaded.AffPath, reloaded.Difficulty);
-                }
-                else
-                {
-                    ChartDelta? delta = data.Deserialize<ChartDelta>(Wire.Options);
-                    if (delta == null) return;
-                    if (delta.ChartId != _chartId) return;
-                    _revision = delta.ToRevision;
-                }
-
-                await RefreshSelectionAsync(CancellationToken.None).ConfigureAwait(false);
+                Interlocked.CompareExchange(ref _queuedRefresh, null, source);
+                if (source == _client && IsConnected) await ReadSelectionAsync(source, CancellationToken.None).ConfigureAwait(false);
             }
-            catch (Exception ex)
-            {
-                Log?.Invoke($"事件处理失败：{ex.Message}");
-            }
-        });
+            finally { _op.Release(); }
+        }
+        catch (Exception ex)
+        {
+            if (source == _client && IsConnected) Log?.Invoke($"事件同步失败：{ex.Message}");
+        }
     }
 
     private void RaiseState() => _post(() => StateChanged?.Invoke(this, EventArgs.Empty));

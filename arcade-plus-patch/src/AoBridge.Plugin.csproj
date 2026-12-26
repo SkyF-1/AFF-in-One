@@ -34,16 +34,22 @@
 
   <ItemGroup>
     <Compile Include="BridgeCore.cs" />
+    <Compile Include="TransactionReceipts.cs" />
+    <Compile Include="ChartOpenGuard.cs" />
     <Compile Include="AoClipboard.cs" />
     <Compile Include="AoShortcuts.cs" />
+    <Compile Include="NativeShortcuts.cs" />
+    <Compile Include="FocusModifiers.cs" />
     <Compile Include="AoPointerTool.cs" />
     <Compile Include="AoEndpointTool.cs" />
+    <Compile Include="EndpointGrid.cs" />
     <Compile Include="EndpointGlow.cs" />
     <Compile Include="ObjectIdentityMap.cs" />
     <Compile Include="AffObjectCodec.cs" />
     <Compile Include="ChartStatisticsBuilder.cs" />
     <Compile Include="NavigationBuilder.cs" />
     <Compile Include="AffEditTransaction.cs" />
+    <Compile Include="AffEditCommand.cs" />
     <Compile Include="PluginEntry.cs" />
   </ItemGroup>
 

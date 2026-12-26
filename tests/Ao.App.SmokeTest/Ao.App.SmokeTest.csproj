@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Ao.App\AFF in One.App.csproj" />
+    <None Update="Fixtures\preview-silence.*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

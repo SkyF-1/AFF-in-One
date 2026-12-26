@@ -35,9 +35,13 @@ internal sealed class ArcLayerDrawing : ICustomDrawOperation
         if (centers.Count < 2) return;
         double thickness = stroke.Thickness;
         var positions = new List<Point>(); var colors = new List<Color>();
-        double radius = thickness / 2;
+        // 缩小到整谱时虚弧可能比一个物理像素还细。保留抗锯齿过渡宽度，
+        // 同时按覆盖量降低峰值透明度，避免斜线断成一串点。
+        double feather = 0.75 / Math.Min(1, _dpi);
+        double radius = Math.Max(0, (thickness + 0.75 - feather) / 2);
+        double strength = Math.Min(1, (thickness + 0.75) / feather);
         void Vertex(Point p, Color c, double coverage)
-        { positions.Add(p); colors.Add(Color.FromArgb((byte)(c.A * coverage), c.R, c.G, c.B)); }
+        { positions.Add(p); colors.Add(Color.FromArgb((byte)(c.A * coverage * strength), c.R, c.G, c.B)); }
         void Triangle(int a, int b, int c) => Raster(positions[a], colors[a], positions[b], colors[b], positions[c], colors[c]);
         Vector Tangent(int a, int b)
         {
@@ -56,10 +60,10 @@ internal sealed class ArcLayerDrawing : ICustomDrawOperation
             normal = length > 1e-8 ? normal / length : n2;
             double miter = Math.Min(2, 1 / Math.Max(0.5, normal.X * n2.X + normal.Y * n2.Y));
             Point center = centers[i].Point; Color color = centers[i].Color;
-            Vertex(center + normal * ((radius + 0.75) * miter), color, 0);
+            Vertex(center + normal * ((radius + feather) * miter), color, 0);
             Vertex(center + normal * (radius * miter), color, 1);
             Vertex(center - normal * (radius * miter), color, 1);
-            Vertex(center - normal * ((radius + 0.75) * miter), color, 0);
+            Vertex(center - normal * ((radius + feather) * miter), color, 0);
             if (i == 0) continue;
             int a = (i - 1) * 4, b = i * 4;
             for (int strip = 0; strip < 3; strip++)
@@ -79,7 +83,7 @@ internal sealed class ArcLayerDrawing : ICustomDrawOperation
                 double theta = angle - Math.PI / 2 + Math.PI * step / 12;
                 Vector normal = new(Math.Cos(theta), Math.Sin(theta));
                 Vertex(centers[index].Point + normal * radius, centers[index].Color, 1);
-                Vertex(centers[index].Point + normal * (radius + 0.75), centers[index].Color, 0);
+                Vertex(centers[index].Point + normal * (radius + feather), centers[index].Color, 0);
                 if (step == 0) continue;
                 int a = centerIndex + 1 + (step - 1) * 2, b = a + 2;
                 Triangle(centerIndex, a, b); Triangle(a, a + 1, b); Triangle(b, a + 1, b + 1);

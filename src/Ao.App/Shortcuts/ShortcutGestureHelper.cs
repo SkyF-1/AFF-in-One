@@ -93,7 +93,8 @@ public static class ShortcutGestureHelper
     {
         if (key is >= Key.A and <= Key.Z) return key.ToString();
         if (key is >= Key.D0 and <= Key.D9) return "Digit" + ((int)key - (int)Key.D0);
-        if (key is >= Key.F1 and <= Key.F12) return key.ToString();
+        if (key is >= Key.NumPad0 and <= Key.NumPad9) return "Numpad" + ((int)key - (int)Key.NumPad0);
+        if (key is >= Key.F1 and <= Key.F24) return key.ToString();
 
         return key switch
         {
@@ -110,6 +111,30 @@ public static class ShortcutGestureHelper
             Key.Tab => "Tab",
             Key.Delete => "Delete",
             Key.Back => "Backspace",
+            Key.Insert => "Insert",
+            Key.Apps => "ContextMenu",
+            Key.NumLock => "NumLock",
+            Key.CapsLock => "CapsLock",
+            Key.Scroll => "ScrollLock",
+            Key.PrintScreen => "PrintScreen",
+            Key.Pause => "Pause",
+            Key.Escape => "Escape",
+            Key.OemTilde => "Backquote",
+            Key.OemMinus => "Minus",
+            Key.OemPlus => "Equals",
+            Key.OemOpenBrackets => "LeftBracket",
+            Key.OemCloseBrackets => "RightBracket",
+            Key.OemPipe or Key.OemBackslash => "Backslash",
+            Key.OemSemicolon => "Semicolon",
+            Key.OemQuotes => "Quote",
+            Key.OemComma => "Comma",
+            Key.OemPeriod => "Period",
+            Key.OemQuestion => "Slash",
+            Key.Add => "NumpadPlus",
+            Key.Subtract => "NumpadMinus",
+            Key.Divide => "NumpadDivide",
+            Key.Multiply => "NumpadMultiply",
+            Key.Decimal => "NumpadPeriod",
             _ => null
         };
     }

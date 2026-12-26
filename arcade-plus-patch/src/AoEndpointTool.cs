@@ -8,10 +8,12 @@ using UnityEngine.InputSystem;
 
 namespace AFFinOne.AoBridge
 {
-    /// <summary>以端点的原时间平面为约束。所有命中、吸附距离均为屏幕像素。</summary>
+    /// <summary>固定端点时间。Arc 命中和吸附按屏幕距离判断，坐标网格沿用 A+ 的设置。</summary>
     internal sealed class AoEndpointTool : IDisposable
     {
         private const float Reveal = 52f, Hit = 15f, Capture = 12f, Release = 20f;
+        private enum SnapMode { Arc, Grid, Free }
+        private readonly EndpointGrid grid = new EndpointGrid();
         private readonly EndpointGlow glow = new EndpointGlow();
         private Joint joint;
         private int side; // -1 前段尾，+1 后段头，0 联动或独立端点
@@ -191,13 +193,17 @@ namespace AFFinOne.AoBridge
             };
         }
 
-        private Vector2 Snap(Camera camera, Vector2 screen, Vector2 free, bool bypass)
+        private Vector2 Snap(Camera camera, Vector2 screen, Vector2 free, SnapMode mode)
         {
             int time = drag.First.Time;
             float plane = drag.First.Z;
             if (!drag.LeftOrigin && (screen - (Vector2)Project(camera, drag.Origin, plane)).sqrMagnitude > Release * Release)
                 drag.LeftOrigin = true;
-            if (bypass) { drag.Snapped = null; return free; }
+            if (mode != SnapMode.Arc)
+            {
+                drag.Snapped = null;
+                return mode == SnapMode.Grid ? grid.Attach(free) : free;
+            }
             float best = Capture * Capture;
             ArcArc closest = null;
             Vector2 result = free;
@@ -225,8 +231,10 @@ namespace AFFinOne.AoBridge
             return result;
         }
 
-        private bool Move(Camera camera, Vector2 mouse, bool bypass)
+        private bool Move(Camera camera, Vector2 mouse, SnapMode mode)
         {
+            if (mode == SnapMode.Grid) grid.Show(drag.First.Z);
+            else grid.Hide();
             if (drag.Commands == null && (mouse - drag.Press).sqrMagnitude < 4) return true;
             Vector2 screen = mouse + drag.Offset;
             Ray ray = camera.ScreenPointToRay(screen);
@@ -235,8 +243,8 @@ namespace AFFinOne.AoBridge
             if (distance < 0) return false;
             Vector3 world = ray.GetPoint(distance);
             Vector2 free = new Vector2(ArcAlgorithm.WorldXToArc(world.x), ArcAlgorithm.WorldYToArc(world.y));
-            Vector2 point = Snap(camera, screen, free, bypass);
-            if ((mouse - drag.Press).sqrMagnitude < .25f) point = drag.Origin;
+            Vector2 point = Snap(camera, screen, free, mode);
+            if (mode != SnapMode.Grid && (mouse - drag.Press).sqrMagnitude < .25f) point = drag.Origin;
             drag.Preview(point);
             return true;
         }
@@ -260,20 +268,23 @@ namespace AFFinOne.AoBridge
                 Vector2 position = mouse.position.ReadValue();
                 if (drag == null)
                 {
-                    if (Locate(camera, position, keys != null && keys.altKey.isPressed) && pressed)
-                        Begin(camera, position, revision, chart);
-                    return consume;
+                    if (!Locate(camera, position, keys != null && keys.altKey.isPressed) || !pressed) return consume;
+                    Begin(camera, position, revision, chart);
                 }
+                // Alt 在按下鼠标时锁定编辑对象。之后每帧读取吸附模式，Ctrl 始终优先。
+                SnapMode mode = keys != null && keys.ctrlKey.isPressed ? SnapMode.Free :
+                    keys != null && keys.shiftKey.isPressed ? SnapMode.Grid : SnapMode.Arc;
                 if (drag.Revision != revision || drag.Chart != chart || !Editable(drag.First.Arc) ||
                     (drag.Second.Arc != null && !Editable(drag.Second.Arc)) ||
                     (!mouse.leftButton.isPressed && !mouse.leftButton.wasReleasedThisFrame) ||
-                    !Move(camera, position, keys != null && keys.shiftKey.isPressed))
+                    !Move(camera, position, mode))
                 {
                     Cancel();
                     return true;
                 }
                 if (mouse.leftButton.wasReleasedThisFrame)
                 {
+                    grid.Hide();
                     drag.Finish(true);
                     drag = null;
                     Locate(camera, position, keys != null && keys.altKey.isPressed);
@@ -312,7 +323,8 @@ namespace AFFinOne.AoBridge
             Drag old = drag;
             drag = null;
             ClearHover();
-            old?.Finish(false);
+            try { grid.Hide(); }
+            finally { old?.Finish(false); }
         }
 
         public void Dispose() { glow.Dispose(); }

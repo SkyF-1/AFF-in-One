@@ -37,5 +37,8 @@ public enum ConnectionState
     Connecting,
 
     /// <summary>已连接。</summary>
-    Connected
+    Connected,
+
+    /// <summary>意外断线，正在重新建立连接。</summary>
+    Reconnecting
 }

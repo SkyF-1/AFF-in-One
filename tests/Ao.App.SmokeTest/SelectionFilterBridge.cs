@@ -8,10 +8,16 @@ using Ao.Bridge.V5;
 /// <summary>菜单交互测试使用的本机桥接替身，不连接用户的 A+。</summary>
 internal sealed class SelectionFilterBridge : IDisposable
 {
-    private const string Chart = @"C:\Charts\Aurora\2.aff";
+    public string Chart { get; init; } = @"C:\Charts\Aurora\2.aff";
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private readonly object _gate = new();
+    private string _chartId = "filter-ui";
+
+    public void Reload()
+    {
+        lock (_gate) _chartId = Guid.NewGuid().ToString("N");
+    }
     private readonly List<AffObjectDto> _notes = new()
     {
         Note(1, "arc", 100, 1000), Note(2, "tap", 100),
@@ -24,6 +30,16 @@ internal sealed class SelectionFilterBridge : IDisposable
     private StreamWriter? _writer;
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     public List<ShortcutBindingDto> ShortcutBindings { get; private set; } = new();
+    public System.Collections.Concurrent.ConcurrentQueue<string> NativeEvents { get; } = new();
+    public List<ShortcutBindingDto> NativeBindings { get; } = new()
+    {
+        new() { Action = "Play When Holding", Key = "Space" },
+        new() { Action = "Preview When Holding", Key = "Space", Shift = true },
+        new() { Action = "Play Or Pause", Key = "F8" },
+        new() { Action = "Conflicts With Split", Key = "C" },
+        new() { Action = "Save", Key = "S", Ctrl = true },
+        new() { Action = "Mirror", Key = "M", Ctrl = true },
+    };
     private readonly Task _loop;
 
     public SelectionFilterBridge()
@@ -35,6 +51,9 @@ internal sealed class SelectionFilterBridge : IDisposable
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
     public bool HoldEdits { get; init; }
     public bool RejectEdits { get; set; }
+    public TaskCompletionSource<long>? PausePaste { get; set; }
+    public Task FinishPasteAsync(int count) =>
+        SendAsync(new { Id = PausePaste!.Task.GetAwaiter().GetResult(), Ok = true, Result = new { Count = count, Timing = 500 } });
     public TaskCompletionSource EditReceived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public bool Disconnected => _loop.IsCompleted;
 
@@ -54,7 +73,7 @@ internal sealed class SelectionFilterBridge : IDisposable
     }
 
     public Task InvokeShortcutAsync(string action)
-        => SendAsync(new { Event = "shortcut.invoked", Data = new { Action = action } });
+        => SendAsync(new { Event = "shortcut.invoked", Data = new { Action = action, ChartId = _chartId } });
 
     private async Task SendAsync(object message)
     {
@@ -77,11 +96,22 @@ internal sealed class SelectionFilterBridge : IDisposable
             _writer = writer;
             while (!_stop.IsCancellationRequested)
             {
-                string? line = await reader.ReadLineAsync(_stop.Token);
+                string? line;
+                try { line = await reader.ReadLineAsync(_stop.Token); }
+                // 客户端先执行 DisconnectAsync 时，Windows 也可能用 RST 表示流结束。
+                catch (IOException ex) when (ex.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionReset })
+                {
+                    break;
+                }
                 if (line == null) break;
                 using var document = JsonDocument.Parse(line);
                 var request = document.RootElement;
                 string method = request.GetProperty("Method").GetString()!;
+                if (method == "clipboard.paste" && PausePaste is { } pending)
+                {
+                    pending.TrySetResult(request.GetProperty("Id").GetInt64());
+                    continue;
+                }
                 if (HoldEdits && method == "edit.transaction")
                 {
                     EditReceived.TrySetResult();
@@ -98,21 +128,30 @@ internal sealed class SelectionFilterBridge : IDisposable
                     switch (method)
                     {
                         case "edit.transaction":
-                            result = new EditTransactionResult { ChartId = "filter-ui", Revision = 1,
+                            result = new EditTransactionResult { ChartId = _chartId, Revision = 1,
                                 SelectionIds = _selected.ToList(), Upserted = _notes.Where(n => n.Id == 1).ToList() };
                             break;
+                        case "shortcuts.native":
                         case "chart.info":
-                            result = new AffChartInfo { ChartId = "filter-ui", Revision = 1, ChartLoaded = true,
-                                AffPath = Chart, Difficulty = 2 };
+                            result = new AffChartInfo { ChartId = _chartId, Revision = 1, ChartLoaded = true, SessionIsolation = true,
+                                NativeShortcuts = NativeBindings, AffPath = Chart, Difficulty = 2, AudioOffset = 125, ChartLength = 12125 };
+                            break;
+                        case "shortcuts.forward":
+                            var packet = request.GetProperty("Params");
+                            var kind = packet.GetProperty("Kind").GetString();
+                            if (packet.GetProperty("ChartId").GetString() != _chartId) throw new InvalidOperationException("旧谱面快捷键");
+                            if (kind != "keep")
+                                NativeEvents.Enqueue(kind + "/" + (packet.TryGetProperty("Action", out var actionName) ? actionName.GetString() : ""));
+                            result = new { };
                             break;
                         case "navigation.state":
-                            result = new NavigationState { ChartId = "filter-ui", Revision = 1, ChartLoaded = true,
+                            result = new NavigationState { ChartId = _chartId, Revision = 1, ChartLoaded = true,
                                 NoteVelocity = 150, Length = 12000, Timing = 100, VisibleFrom = 0, VisibleTo = 520 };
                             break;
                         case "navigation.snapshot":
                             result = new NavigationSnapshot
                             {
-                                ChartId = "filter-ui", Revision = 1, Length = 12000, LayoutVersion = 4,
+                                ChartId = _chartId, Revision = 1, Length = 12000, LayoutVersion = 4,
                                 Timings = new() { new NavigationTiming { Timing = 0, Bpm = 180 } },
                                 Notes = _notes.Where(n => n.Kind != "arctap").Select(n => new NavigationNote
                                 {
@@ -123,19 +162,19 @@ internal sealed class SelectionFilterBridge : IDisposable
                             };
                             break;
                         case "selection.get":
-                            result = new SelectionSnapshot { ChartId = "filter-ui", Revision = 1, AffPath = Chart, Difficulty = 2,
+                            result = new SelectionSnapshot { ChartId = _chartId, Revision = 1, AffPath = Chart, Difficulty = 2,
                                 Ids = _selected.ToList(), Objects = _notes.Where(n => _selected.Contains(n.Id)).ToList() };
                             break;
                         case "objects.query":
                             var kinds = request.GetProperty("Params").GetProperty("Kinds")
                                 .EnumerateArray().Select(k => k.GetString()).ToHashSet();
-                            result = new QueryObjectsResult { ChartId = "filter-ui", Revision = 1,
+                            result = new QueryObjectsResult { ChartId = _chartId, Revision = 1,
                                 Objects = _notes.Where(n => kinds.Contains(n.Kind)).ToList() };
                             break;
                         case "selection.set":
                             _selected = request.GetProperty("Params").GetProperty("Ids")
                                 .EnumerateArray().Select(n => n.GetInt64()).ToList();
-                            result = new SelectionSetResult { ChartId = "filter-ui", Revision = 1, SelectionIds = _selected.ToList() };
+                            result = new SelectionSetResult { ChartId = _chartId, Revision = 1, SelectionIds = _selected.ToList() };
                             break;
                         case "shortcuts.configure":
                             ShortcutBindings = request.GetProperty("Params")
@@ -153,6 +192,7 @@ internal sealed class SelectionFilterBridge : IDisposable
                 await SendAsync(new { Id = request.GetProperty("Id").GetInt64(), Ok = true, Result = result });
                 if (method is "pointer.tool" or "pointer.endpoint")
                     await SendAsync(new { Event = "pointer.tool", Data = new {
+                        ChartId = _chartId,
                         EditingEndpoints = method == "pointer.endpoint",
                         Splitting = method == "pointer.tool" && request.GetProperty("Params").GetProperty("Splitting").GetBoolean() } });
             }

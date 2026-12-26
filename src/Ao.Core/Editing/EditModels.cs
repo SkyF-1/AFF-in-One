@@ -84,10 +84,12 @@ public sealed record EditOutcome(
 /// <summary>
 /// 一组基准 Arc。列表按时间排序，且时间上不允许重叠。
 /// </summary>
+/// <param name="ChartId">创建基准组时的谱面加载身份。</param>
 /// <param name="Name">用户可见名称。</param>
 /// <param name="Arcs">加入列表时的 Arc 快照。</param>
 /// <param name="ObjectIds">用于在 A+ 中重新读取和选中的稳定 ID。</param>
 public sealed record DockReferenceGroup(
+    string ChartId,
     string Name,
     IReadOnlyList<ArcObjectData> Arcs,
     IReadOnlyList<long> ObjectIds)

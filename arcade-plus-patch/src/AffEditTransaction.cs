@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using Arcade.Aff;
 using Arcade.Compose;
-using Arcade.Compose.Command;
 using Arcade.Gameplay;
 using Arcade.Gameplay.Chart;
 using Newtonsoft.Json.Linq;
@@ -16,204 +15,148 @@ namespace AFFinOne.AoBridge
 	{
 		public AffEditCommand Command;
 		public Dictionary<string, object> CreatedByRef = new Dictionary<string, object>();
-		public List<long> CreatedIds = new List<long>();
 		public List<long> UpsertedIds = new List<long>();
 		public List<long> DeletedIds = new List<long>();
 	}
 
-	/// <summary>把所有增删改合并成一次 A+ 撤销操作。</summary>
-	internal sealed class AffEditCommand : ICommand
+	/// <summary>只在本次规划中保存预期的成员、归属和字段值。撤销记录不持有此索引。</summary>
+	internal sealed class AffTransactionPlanner
 	{
 		private readonly ArcChart chart;
-		private readonly List<Mutation> mutations;
-		private readonly List<ArcNote> selectionBefore;
-		private readonly List<ArcNote> selectionAfter;
+		private readonly ObjectIdentityMap ids;
+		private readonly AffTransactionPlan plan = new AffTransactionPlan();
+		private readonly List<Mutation> mutations = new List<Mutation>();
+		private readonly EditRefresh refresh = new EditRefresh();
+		private readonly HashSet<object> live;
+		private readonly Dictionary<object, object> values = new Dictionary<object, object>();
+		private readonly Dictionary<object, ArcTimingGroup> groups = new Dictionary<object, ArcTimingGroup>();
+		private readonly Dictionary<ArcArcTap, ArcArc> parents = new Dictionary<ArcArcTap, ArcArc>();
+		private readonly Dictionary<ArcArc, HashSet<ArcArcTap>> children = new Dictionary<ArcArc, HashSet<ArcArcTap>>();
+		private readonly List<ArcNote> before;
 
-		public AffEditCommand(
-			ArcChart chart,
-			List<Mutation> mutations,
-			List<ArcNote> selectionBefore,
-			List<ArcNote> selectionAfter)
+		private AffTransactionPlanner(ArcChart chart, ObjectIdentityMap ids)
 		{
 			this.chart = chart;
-			this.mutations = mutations;
-			this.selectionBefore = selectionBefore;
-			this.selectionAfter = selectionAfter;
+			this.ids = ids;
+			live = new HashSet<object>(AffObjectCodec.AllObjects(chart));
+			foreach (var group in chart.TimingGroups)
+				foreach (var timing in group.Timings) groups[timing] = group;
+			before = AdeSelectionManager.Instance != null
+				? AdeSelectionManager.Instance.SelectedNotes.ToList()
+				: new List<ArcNote>();
 		}
 
-		public string Name
+		private T Current<T>(T value) where T : class => values.TryGetValue(value, out var staged) ? (T)staged : value;
+		private ArcTimingGroup GroupOf(object value) => groups.TryGetValue(value, out var group)
+			? group : (value as IHasTimingGroup)?.TimingGroup;
+		private ArcArc ParentOf(ArcArcTap tap) => parents.TryGetValue(tap, out var parent) ? parent : tap.Arc;
+
+		private HashSet<ArcArcTap> Children(ArcArc arc)
 		{
-			get { return "AO: 谱面编辑"; }
+			if (!children.TryGetValue(arc, out var set))
+				children.Add(arc, set = new HashSet<ArcArcTap>(arc.ArcTaps));
+			return set;
 		}
 
-		public void Do()
-		{
-			int applied = 0;
-			try
-			{
-				for (; applied < mutations.Count; applied++)
-				{
-					mutations[applied].Apply();
-				}
-			}
-			catch
-			{
-				for (int i = applied - 1; i >= 0; i--)
-				{
-					mutations[i].Revert();
-				}
-				Refresh();
-				SetSelection(selectionBefore);
-				throw;
-			}
-
-			Refresh();
-			SetSelection(selectionAfter);
-		}
-
-		public void Undo()
-		{
-			for (int i = mutations.Count - 1; i >= 0; i--)
-			{
-				mutations[i].Revert();
-			}
-
-			Refresh();
-			SetSelection(selectionBefore);
-		}
-
-		private void SetSelection(List<ArcNote> notes)
-		{
-			AdeSelectionManager manager = AdeSelectionManager.Instance;
-			if (manager == null) return;
-
-			manager.DeselectAllNotes();
-			foreach (ArcNote note in notes)
-			{
-				if (AffObjectCodec.IsAlive(note, chart)) manager.SelectNote(note);
-			}
-		}
-
-		private void Refresh()
-		{
-			if (ArcArcManager.Instance != null) ArcArcManager.Instance.Rebuild();
-			if (ArcTimingManager.Instance != null)
-			{
-				ArcTimingManager.Instance.ReOrderTimingGroup(null);
-				foreach (ArcTimingGroup group in chart.TimingGroups)
-				{
-					ArcTimingManager.Instance.ReOrderTimingGroup(group);
-				}
-				ArcTimingManager.Instance.OnTimingChange(null);
-				foreach (ArcTimingGroup group in chart.TimingGroups)
-				{
-					ArcTimingManager.Instance.OnTimingChange(group);
-				}
-				ArcTimingManager.Instance.OnTimingGroupChange();
-			}
-			List<ArcCamera> cameras = chart.Cameras.OrderBy(camera => camera.Timing).ToList();
-			chart.Cameras.Clear();
-			chart.Cameras.AddRange(cameras);
-			if (ArcTapNoteManager.Instance != null)
-			{
-				foreach (ArcTap tap in chart.Taps) tap.SetupArcTapConnection();
-			}
-			if (ArcSceneControlManager.Instance != null) ArcSceneControlManager.Instance.ResetScene();
-			if (ArcGameplayManager.Instance != null) ArcGameplayManager.Instance.ResetJudge();
-		}
-	}
-
-	/// <summary>单个正向/反向操作。</summary>
-	internal sealed class Mutation
-	{
-		public readonly Action Apply;
-		public readonly Action Revert;
-
-		public Mutation(Action apply, Action revert)
-		{
-			Apply = apply;
-			Revert = revert;
-		}
-	}
-
-	/// <summary>把 JSON 事务转换为可执行命令。</summary>
-	internal static class AffTransactionPlanner
-	{
-		public static AffTransactionPlan Plan(
-			ArcChart chart,
-			ObjectIdentityMap ids,
-			JArray operations,
-			JObject selectionPolicy)
+		public static AffTransactionPlan Plan(ArcChart chart, ObjectIdentityMap ids, JArray operations, JObject selectionPolicy)
 		{
 			if (chart == null) throw new Exception("A+ 尚未加载谱面");
 			if (operations == null || operations.Count == 0) throw new Exception("事务不包含任何操作");
-
-			AffTransactionPlan plan = new AffTransactionPlan();
-			List<Mutation> mutations = new List<Mutation>();
-			List<ArcNote> before = AdeSelectionManager.Instance != null
-				? AdeSelectionManager.Instance.SelectedNotes.ToList()
-				: new List<ArcNote>();
-
+			var planner = new AffTransactionPlanner(chart, ids);
 			foreach (JToken token in operations)
 			{
-				JObject op = token as JObject;
-				if (op == null) throw new Exception("operation must be an object");
-
-				string name = (string)op["Op"];
-				switch ((name ?? "").ToLowerInvariant())
+				if (!(token is JObject op)) throw new Exception("operation must be an object");
+				switch (((string)op["Op"] ?? "").ToLowerInvariant())
 				{
-					case "create":
-						PlanCreate(chart, ids, op, plan, mutations);
-						break;
-					case "update":
-						PlanUpdate(chart, ids, op, plan, mutations);
-						break;
-					case "delete":
-						PlanDelete(chart, ids, op, plan, mutations);
-						break;
-					case "move":
-						PlanMove(chart, ids, op, plan, mutations);
-						break;
-					default:
-						throw new Exception("unknown operation: " + name);
+					case "create": planner.PlanCreate(op); break;
+					case "update": planner.PlanUpdate(op); break;
+					case "delete": planner.Delete(planner.Resolve(op, "Id"), op.Value<bool>("Cascade")); break;
+					case "move": planner.PlanMove(op); break;
+					default: throw new Exception("unknown operation: " + op["Op"]);
 				}
 			}
+			var after = planner.PlanSelection(selectionPolicy);
+			return planner.Finish(after, "AO: 谱面编辑");
+		}
 
-			List<ArcNote> after = PlanSelection(chart, ids, selectionPolicy, before, plan.CreatedByRef);
-			plan.Command = new AffEditCommand(chart, mutations, before, after);
+		public static AffEditCommand Clipboard(ArcChart chart, IEnumerable<ArcNote> notes, bool paste)
+		{
+			var planner = new AffTransactionPlanner(chart, new ObjectIdentityMap());
+			// 粘贴后的编辑（例如镜像）只作用于这一次的副本。before 留给撤销。
+			var after = paste ? new List<ArcNote>() : new List<ArcNote>(planner.before);
+			foreach (var note in notes)
+			{
+				if (paste)
+				{
+					planner.Insert(note, planner.GroupOf(note));
+					after.Add(note);
+					if (note is ArcArc arc) after.AddRange(arc.ArcTaps);
+				}
+				else planner.Delete(note, true);
+			}
+			return planner.Finish(after, paste ? "粘贴" : "剪切").Command;
+		}
+
+		private AffTransactionPlan Finish(List<ArcNote> after, string name)
+		{
+			// 缩放可以同时移动父弧和子物件。只校验最终状态，不把中间坐标写回 A+。
+			foreach (var arc in refresh.Arcs)
+			{
+				if (!live.Contains(arc)) continue;
+				var result = Current(arc);
+				if (result.EndTiming < result.Timing) throw new Exception("Arc 结束时间不能早于开始时间");
+				foreach (var tap in Children(arc))
+				{
+					int timing = Current(tap).Timing;
+					if (ParentOf(tap) != arc || timing < result.Timing || timing > result.EndTiming)
+						throw new Exception("ArcTap 不在所属 Arc 的时间范围内");
+				}
+			}
+			foreach (var pair in values)
+				if (live.Contains(pair.Key) && pair.Value is ArcHold hold && hold.EndTiming <= hold.Timing)
+					throw new Exception("Hold 结束时间必须晚于开始时间");
+
+			if (refresh.Cameras) mutations.Add(Mutation.Sort(chart.Cameras));
+			foreach (var group in refresh.Timings)
+				if (group == null || live.Contains(group)) mutations.Add(Mutation.Sort(TimingList(chart, group)));
+			plan.Command = new AffEditCommand(chart, mutations, before, after.Where(live.Contains).Distinct().ToList(), refresh, name);
 			return plan;
 		}
 
-		private static void PlanCreate(
-			ArcChart chart,
-			ObjectIdentityMap ids,
-			JObject op,
-			AffTransactionPlan plan,
-			List<Mutation> mutations)
+		private object Resolve(JObject op, string key)
+		{
+			if (op[key] == null || !ids.TryGetObject((long)op[key], out var value) || !live.Contains(value))
+				throw new Exception("object not found or already deleted: " + key + " " + op[key]);
+			return value;
+		}
+
+		private T Reference<T>(JObject op, string key) where T : class
+		{
+			object value;
+			if (op[key + "Ref"] != null)
+			{
+				if (op[key + "Id"] != null || !plan.CreatedByRef.TryGetValue((string)op[key + "Ref"], out value) || !live.Contains(value))
+					throw new Exception("invalid " + key + "Ref");
+			}
+			else if (op[key + "Id"] != null) value = Resolve(op, key + "Id");
+			else return null;
+			return value as T ?? throw new Exception("invalid " + key + " type");
+		}
+
+		private void PlanCreate(JObject op)
 		{
 			string clientRef = (string)op["ClientRef"];
 			string kind = (string)op["Kind"];
-			if (string.IsNullOrEmpty(clientRef)) throw new Exception("create requires ClientRef");
-			if (string.IsNullOrEmpty(kind)) throw new Exception("create requires Kind");
+			if (string.IsNullOrEmpty(clientRef) || string.IsNullOrEmpty(kind)) throw new Exception("create requires ClientRef and Kind");
 			if (plan.CreatedByRef.ContainsKey(clientRef)) throw new Exception("duplicate ClientRef: " + clientRef);
-
-			ArcTimingGroup group = ResolveTimingGroup(chart, ids, plan.CreatedByRef, op);
-			object created = CreateObject(chart, ids, plan.CreatedByRef, op, kind, group);
-			long id = ids.EnsureId(created);
+			var group = Reference<ArcTimingGroup>(op, "TimingGroup");
+			object created = CreateObject(op, kind, group);
+			Insert(created, group);
 			plan.CreatedByRef.Add(clientRef, created);
-			plan.CreatedIds.Add(id);
-			plan.UpsertedIds.Add(id);
-
-			mutations.Add(CreateMutation(chart, created, group));
+			plan.UpsertedIds.Add(ids.EnsureId(created));
 		}
 
-		private static object CreateObject(
-			ArcChart chart,
-			ObjectIdentityMap ids,
-			Dictionary<string, object> refs,
-			JObject op,
-			string kind,
-			ArcTimingGroup group)
+		private object CreateObject(JObject op, string kind, ArcTimingGroup group)
 		{
 			int timing = RequiredInt(op, "Timing");
 			JObject data = op["Data"] as JObject ?? new JObject();
@@ -254,7 +197,7 @@ namespace AFFinOne.AoBridge
 					};
 
 				case "arctap":
-					ArcArc parent = ResolveParent(chart, ids, refs, op) as ArcArc;
+					ArcArc parent = Reference<ArcArc>(op, "Parent");
 					if (parent == null) throw new Exception("arctap requires an Arc parent");
 					return new ArcArcTap { Timing = timing, Arc = parent };
 
@@ -302,218 +245,90 @@ namespace AFFinOne.AoBridge
 			}
 		}
 
-		private static Mutation CreateMutation(ArcChart chart, object created, ArcTimingGroup group)
+		private void Insert(object value, ArcTimingGroup group)
 		{
-			if (created is ArcTap)
+			if (!live.Add(value)) throw new Exception("重复创建物件");
+			if (value is ArcHold hold && hold.EndTiming <= hold.Timing) throw new Exception("Hold 结束时间必须晚于开始时间");
+			if (value is ArcArc arc)
 			{
-				ArcTap tap = (ArcTap)created;
-				return new Mutation(
-					delegate { AddTap(chart, tap); },
-					delegate { RemoveTap(chart, tap); });
+				foreach (var tap in arc.ArcTaps) { tap.Arc = arc; live.Add(tap); }
 			}
-			if (created is ArcHold)
+			if (value is ArcArcTap child)
 			{
-				ArcHold hold = (ArcHold)created;
-				return new Mutation(
-					delegate { AddHold(chart, hold); },
-					delegate { RemoveHold(chart, hold); });
+				if (child.Arc == null || !live.Contains(child.Arc)) throw new Exception("ArcTap 的父弧已失效");
+				Children(child.Arc).Add(child);
 			}
-			if (created is ArcArc)
-			{
-				ArcArc arc = (ArcArc)created;
-				return new Mutation(
-					delegate { AddArc(chart, arc); },
-					delegate { RemoveArc(chart, arc); });
-			}
-			if (created is ArcArcTap)
-			{
-				ArcArcTap arctap = (ArcArcTap)created;
-				return new Mutation(
-					delegate { arctap.Arc.AddArcTap(arctap); },
-					delegate { arctap.Arc.RemoveArcTap(arctap); });
-			}
-			if (created is ArcTiming)
-			{
-				ArcTiming timing = (ArcTiming)created;
-				return new Mutation(
-					delegate { TimingList(chart, group).Add(timing); },
-					delegate { TimingList(chart, group).Remove(timing); });
-			}
-			if (created is ArcCamera)
-			{
-				ArcCamera camera = (ArcCamera)created;
-				return new Mutation(
-					delegate { chart.Cameras.Add(camera); },
-					delegate { chart.Cameras.Remove(camera); });
-			}
-			if (created is ArcSceneControl)
-			{
-				ArcSceneControl scene = (ArcSceneControl)created;
-				return new Mutation(
-					delegate { chart.SceneControl.Add(scene); },
-					delegate { chart.SceneControl.Remove(scene); });
-			}
-			if (created is ArcTimingGroup)
-			{
-				ArcTimingGroup newGroup = (ArcTimingGroup)created;
-				return new Mutation(
-					delegate { ArcTimingManager.Instance.AddTimingGroup(newGroup); },
-					delegate { ArcTimingManager.Instance.RemoveTimingGroup(newGroup); });
-			}
-
-			throw new Exception("cannot add object");
+			if (value is ArcTiming) groups[value] = group;
+			ChangeMembership(value, true);
 		}
 
-		private static void PlanDelete(
-			ArcChart chart,
-			ObjectIdentityMap ids,
-			JObject op,
-			AffTransactionPlan plan,
-			List<Mutation> mutations)
+		private void Delete(object target, bool cascade)
 		{
-			object target = ResolveTarget(chart, ids, op);
-			bool cascade = op["Cascade"] != null && (bool)op["Cascade"];
-
-			if (target is ArcArc)
+			if (!live.Remove(target)) throw new Exception("重复删除物件");
+			if (target is ArcArc arc)
 			{
-				ArcArc arc = (ArcArc)target;
-				if (!cascade && arc.ArcTaps.Count > 0) throw new Exception("Arc has ArcTaps; cascade is required");
-				if (cascade)
-				{
-					foreach (ArcArcTap arctap in arc.ArcTaps.ToList())
-					{
-						AddDeleteArctap(chart, ids, arctap, plan, mutations);
-					}
-				}
-				AddDeleteArc(chart, ids, arc, plan, mutations);
-				return;
+				var taps = Children(arc);
+				if (!cascade && taps.Count > 0) throw new Exception("Arc has ArcTaps; cascade is required");
+				foreach (var tap in taps.ToArray()) Delete(tap, true);
 			}
-
-			if (target is ArcArcTap)
+			if (target is ArcTimingGroup group)
 			{
-				AddDeleteArctap(chart, ids, (ArcArcTap)target, plan, mutations);
-				return;
+				var members = live.Where(v => !(v is ArcArcTap) && GroupOf(v) == group).ToArray();
+				if (!cascade && members.Length > 0) throw new Exception("TimingGroup is not empty; cascade is required");
+				foreach (var member in members) Delete(member, true);
 			}
+			if (target is ArcArcTap child) Children(ParentOf(child)).Remove(child);
+			ChangeMembership(target, false);
+			plan.DeletedIds.Add(ids.EnsureId(target));
+		}
 
-			if (target is ArcTimingGroup)
+		private void ChangeMembership(object value, bool adding)
+		{
+			refresh.Mark(value);
+			switch (value)
 			{
-				ArcTimingGroup group = (ArcTimingGroup)target;
-				List<object> children = ChildObjectsOf(chart, group);
-				if (!cascade && children.Count > 0) throw new Exception("TimingGroup is not empty; cascade is required");
-				if (cascade)
-				{
-					foreach (object child in children)
-					{
-						DeleteObject(chart, ids, child, plan, mutations);
-					}
-				}
-
-				int index = chart.TimingGroups.IndexOf(group);
-				mutations.Add(new Mutation(
-					delegate { ArcTimingManager.Instance.RemoveTimingGroup(group); },
-					delegate { group.Id = index + 1; ArcTimingManager.Instance.AddTimingGroup(group); }));
-				plan.DeletedIds.Add(ids.EnsureId(group));
-				return;
+				case ArcArcTap child:
+					var parent = ParentOf(child);
+					refresh.Arcs.Add(parent);
+					// 不调用 AddArcTap，它会用尚未完成修改的父弧范围校验并立即创建模型。
+					mutations.Add(Mutation.Membership(parent.ArcTaps, child, adding,
+						() => child.Arc = parent, () => { if (child.Instance != null) child.Destroy(); }));
+					break;
+				case ArcTap tap: mutations.Add(NoteMembership(chart.Taps, tap, adding)); break;
+				case ArcHold hold: mutations.Add(NoteMembership(chart.Holds, hold, adding)); break;
+				case ArcArc arc: mutations.Add(NoteMembership(chart.Arcs, arc, adding)); break;
+				case ArcTiming timing:
+					var group = GroupOf(timing);
+					refresh.Timings.Add(group);
+					mutations.Add(Mutation.Membership(TimingList(chart, group), timing, adding));
+					break;
+				case ArcCamera camera: mutations.Add(Mutation.Membership(chart.Cameras, camera, adding)); break;
+				case ArcSceneControl scene: mutations.Add(Mutation.Membership(chart.SceneControl, scene, adding)); break;
+				case ArcTimingGroup timingGroup:
+					var list = chart.TimingGroups;
+					void Renumber() { for (int i = 0; i < list.Count; i++) list[i].Id = i + 1; }
+					mutations.Add(Mutation.Membership(list, timingGroup, adding, Renumber, Renumber));
+					break;
+				default: throw new Exception("unsupported object");
 			}
-
-			DeleteObject(chart, ids, target, plan, mutations);
 		}
 
-		private static void DeleteObject(
-			ArcChart chart,
-			ObjectIdentityMap ids,
-			object target,
-			AffTransactionPlan plan,
-			List<Mutation> mutations)
+		private static Mutation NoteMembership<T>(List<T> list, T note, bool adding) where T : ArcNote
 		{
-			if (target is ArcArc)
+			return Mutation.Membership(list, note, adding, note.Instantiate, () =>
 			{
-				ArcArc arc = (ArcArc)target;
-				foreach (ArcArcTap arctap in arc.ArcTaps.ToList()) AddDeleteArctap(chart, ids, arctap, plan, mutations);
-				AddDeleteArc(chart, ids, arc, plan, mutations);
-			}
-			else if (target is ArcArcTap) AddDeleteArctap(chart, ids, (ArcArcTap)target, plan, mutations);
-			else if (target is ArcTap) AddDeleteTap(chart, ids, (ArcTap)target, plan, mutations);
-			else if (target is ArcHold) AddDeleteHold(chart, ids, (ArcHold)target, plan, mutations);
-			else if (target is ArcTiming) AddDeleteTiming(chart, ids, (ArcTiming)target, plan, mutations);
-			else if (target is ArcCamera) AddDeleteCamera(chart, ids, (ArcCamera)target, plan, mutations);
-			else if (target is ArcSceneControl) AddDeleteScene(chart, ids, (ArcSceneControl)target, plan, mutations);
-			else throw new Exception("cannot delete object");
+				if (note.Instance == null) return;
+				if (note is ArcArc arc && arc.ArcGroup == null) arc.ArcGroup = new List<ArcArc>();
+				note.Destroy();
+			});
 		}
 
-		private static void AddDeleteTap(ArcChart chart, ObjectIdentityMap ids, ArcTap tap, AffTransactionPlan plan, List<Mutation> mutations)
+		private void PlanUpdate(JObject op)
 		{
-			int index = chart.Taps.IndexOf(tap);
-			mutations.Add(new Mutation(
-				delegate { Deselect(tap); RemoveTap(chart, tap); },
-				delegate { tap.Instantiate(); chart.Taps.Insert(Math.Min(index, chart.Taps.Count), tap); }));
-			plan.DeletedIds.Add(ids.EnsureId(tap));
-		}
-
-		private static void AddDeleteHold(ArcChart chart, ObjectIdentityMap ids, ArcHold hold, AffTransactionPlan plan, List<Mutation> mutations)
-		{
-			int index = chart.Holds.IndexOf(hold);
-			mutations.Add(new Mutation(
-				delegate { Deselect(hold); RemoveHold(chart, hold); },
-				delegate { hold.Instantiate(); chart.Holds.Insert(Math.Min(index, chart.Holds.Count), hold); }));
-			plan.DeletedIds.Add(ids.EnsureId(hold));
-		}
-
-		private static void AddDeleteArc(ArcChart chart, ObjectIdentityMap ids, ArcArc arc, AffTransactionPlan plan, List<Mutation> mutations)
-		{
-			int index = chart.Arcs.IndexOf(arc);
-			mutations.Add(new Mutation(
-				delegate { Deselect(arc); RemoveArc(chart, arc); },
-				delegate { arc.Instantiate(); chart.Arcs.Insert(Math.Min(index, chart.Arcs.Count), arc); }));
-			plan.DeletedIds.Add(ids.EnsureId(arc));
-		}
-
-		private static void AddDeleteArctap(ArcChart chart, ObjectIdentityMap ids, ArcArcTap arctap, AffTransactionPlan plan, List<Mutation> mutations)
-		{
-			ArcArc parent = arctap.Arc;
-			int index = parent != null ? parent.ArcTaps.IndexOf(arctap) : -1;
-			mutations.Add(new Mutation(
-				delegate { Deselect(arctap); if (parent != null) parent.RemoveArcTap(arctap); },
-				delegate { if (parent != null) { parent.AddArcTap(arctap); } }));
-			plan.DeletedIds.Add(ids.EnsureId(arctap));
-		}
-
-		private static void AddDeleteTiming(ArcChart chart, ObjectIdentityMap ids, ArcTiming timing, AffTransactionPlan plan, List<Mutation> mutations)
-		{
-			List<ArcTiming> list = TimingListContaining(chart, timing);
-			int index = list.IndexOf(timing);
-			mutations.Add(new Mutation(
-				delegate { list.Remove(timing); },
-				delegate { list.Insert(Math.Min(index, list.Count), timing); }));
-			plan.DeletedIds.Add(ids.EnsureId(timing));
-		}
-
-		private static void AddDeleteCamera(ArcChart chart, ObjectIdentityMap ids, ArcCamera camera, AffTransactionPlan plan, List<Mutation> mutations)
-		{
-			int index = chart.Cameras.IndexOf(camera);
-			mutations.Add(new Mutation(
-				delegate { chart.Cameras.Remove(camera); },
-				delegate { chart.Cameras.Insert(Math.Min(index, chart.Cameras.Count), camera); }));
-			plan.DeletedIds.Add(ids.EnsureId(camera));
-		}
-
-		private static void AddDeleteScene(ArcChart chart, ObjectIdentityMap ids, ArcSceneControl scene, AffTransactionPlan plan, List<Mutation> mutations)
-		{
-			int index = chart.SceneControl.IndexOf(scene);
-			mutations.Add(new Mutation(
-				delegate { chart.SceneControl.Remove(scene); },
-				delegate { chart.SceneControl.Insert(Math.Min(index, chart.SceneControl.Count), scene); }));
-			plan.DeletedIds.Add(ids.EnsureId(scene));
-		}
-
-		private static void PlanUpdate(
-			ArcChart chart,
-			ObjectIdentityMap ids,
-			JObject op,
-			AffTransactionPlan plan,
-			List<Mutation> mutations)
-		{
-			object target = ResolveTarget(chart, ids, op);
+			object target = Resolve(op, "Id");
+			refresh.Mark(target);
+			if (target is ArcArcTap child) refresh.Arcs.Add(ParentOf(child));
+			if (target is ArcTiming) refresh.Timings.Add(GroupOf(target));
 			string expected = (string)op["ExpectedKind"];
 			if (!string.IsNullOrEmpty(expected) &&
 				!string.Equals(expected, AffObjectCodec.KindOf(target), StringComparison.OrdinalIgnoreCase))
@@ -528,8 +343,9 @@ namespace AFFinOne.AoBridge
 			if (target is ArcTap)
 			{
 				ArcTap tap = (ArcTap)target;
-				ArcTap old = (ArcTap)tap.Clone();
-				ArcTap next = (ArcTap)tap.Clone();
+				ArcTap old = (ArcTap)Current(tap).Clone();
+				ArcTap next = (ArcTap)old.Clone();
+				values[target] = next;
 				ApplyCommon(changes, next);
 				if (data["Track"] != null)
 				{
@@ -541,8 +357,9 @@ namespace AFFinOne.AoBridge
 			else if (target is ArcHold)
 			{
 				ArcHold hold = (ArcHold)target;
-				ArcHold old = (ArcHold)hold.Clone();
-				ArcHold next = (ArcHold)hold.Clone();
+				ArcHold old = (ArcHold)Current(hold).Clone();
+				ArcHold next = (ArcHold)old.Clone();
+				values[target] = next;
 				ApplyCommon(changes, next);
 				if (data["Track"] != null)
 				{
@@ -554,30 +371,31 @@ namespace AFFinOne.AoBridge
 			else if (target is ArcArc)
 			{
 				ArcArc arc = (ArcArc)target;
-				ArcArc old = (ArcArc)arc.Clone();
-				float? oldSmoothness = arc.Smoothness;
-				ArcArc next = (ArcArc)arc.Clone();
+				ArcArc old = ArcFields(Current(arc));
+				float? oldSmoothness = old.Smoothness;
+				ArcArc next = ArcFields(old);
+				values[target] = next;
 				ApplyCommon(changes, next);
 				ApplyArcData(data, next);
 				mutations.Add(new Mutation(
-					delegate { arc.Assign(next); arc.Smoothness = next.Smoothness; },
-					delegate { arc.Assign(old); arc.Smoothness = oldSmoothness; }));
+					delegate { Assign(arc, next); arc.Smoothness = next.Smoothness; },
+					delegate { Assign(arc, old); arc.Smoothness = oldSmoothness; }));
 			}
 			else if (target is ArcArcTap)
 			{
 				ArcArcTap arctap = (ArcArcTap)target;
-				ArcArcTap old = (ArcArcTap)arctap.Clone();
-				ArcArcTap next = (ArcArcTap)arctap.Clone();
+				ArcArcTap old = (ArcArcTap)Current(arctap).Clone();
+				ArcArcTap next = (ArcArcTap)old.Clone();
+				values[target] = next;
 				ApplyCommon(changes, next);
-				mutations.Add(new Mutation(
-					delegate { arctap.Assign(next); arctap.Relocate(); },
-					delegate { arctap.Assign(old); arctap.Relocate(); }));
+				AddAssignMutation(mutations, arctap, old, next);
 			}
 			else if (target is ArcTiming)
 			{
 				ArcTiming timing = (ArcTiming)target;
-				ArcTiming old = (ArcTiming)timing.Clone();
-				ArcTiming next = (ArcTiming)timing.Clone();
+				ArcTiming old = (ArcTiming)Current(timing).Clone();
+				ArcTiming next = (ArcTiming)old.Clone();
+				values[target] = next;
 				ApplyCommon(changes, next);
 				if (data["Bpm"] != null) next.Bpm = RequiredFloat(data, "Bpm");
 				if (data["BeatsPerLine"] != null) next.BeatsPerLine = RequiredFloat(data, "BeatsPerLine");
@@ -586,8 +404,9 @@ namespace AFFinOne.AoBridge
 			else if (target is ArcCamera)
 			{
 				ArcCamera camera = (ArcCamera)target;
-				ArcCamera old = (ArcCamera)camera.Clone();
-				ArcCamera next = (ArcCamera)camera.Clone();
+				ArcCamera old = (ArcCamera)Current(camera).Clone();
+				ArcCamera next = (ArcCamera)old.Clone();
+				values[target] = next;
 				ApplyCommon(changes, next);
 				if (data["MoveX"] != null) next.Move.x = RequiredFloat(data, "MoveX");
 				if (data["MoveY"] != null) next.Move.y = RequiredFloat(data, "MoveY");
@@ -602,15 +421,17 @@ namespace AFFinOne.AoBridge
 			else if (target is ArcSceneControl)
 			{
 				ArcSceneControl scene = (ArcSceneControl)target;
-				SceneSnapshot old = SceneSnapshot.Capture(scene);
+				var current = Current(scene);
+				SceneSnapshot old = SceneSnapshot.Capture(current);
 				RawAffSceneControl raw = new RawAffSceneControl
 				{
-					Timing = scene.Timing,
-					Type = (string)data["RawType"] ?? scene.RawType,
-					Params = data["Params"] != null ? ParseRawParams(data["Params"] as JArray) : scene.RawParams
+					Timing = current.Timing,
+					Type = (string)data["RawType"] ?? current.RawType,
+					Params = data["Params"] != null ? ParseRawParams(data["Params"] as JArray) : current.RawParams
 				};
 				ArcSceneControl next = new ArcSceneControl(raw, scene.TimingGroup);
 				ApplyCommon(changes, next);
+				values[target] = next;
 				SceneSnapshot nextSnapshot = SceneSnapshot.Capture(next);
 				mutations.Add(new Mutation(
 					delegate { nextSnapshot.Restore(scene); },
@@ -619,9 +440,11 @@ namespace AFFinOne.AoBridge
 			else if (target is ArcTimingGroup)
 			{
 				ArcTimingGroup group = (ArcTimingGroup)target;
-				GroupSnapshot old = GroupSnapshot.Capture(group);
+				var current = Current(group);
+				GroupSnapshot old = GroupSnapshot.Capture(current);
 				ArcTimingGroup temp = new ArcTimingGroup();
-				temp.ApplyAttributes((string)data["Attributes"] ?? group.Attributes);
+				temp.ApplyAttributes((string)data["Attributes"] ?? current.Attributes);
+				values[target] = temp;
 				GroupSnapshot next = GroupSnapshot.Capture(temp);
 				mutations.Add(new Mutation(
 					delegate { next.Restore(group); },
@@ -635,202 +458,61 @@ namespace AFFinOne.AoBridge
 			plan.UpsertedIds.Add(ids.EnsureId(target));
 		}
 
-		private static void PlanMove(
-			ArcChart chart,
-			ObjectIdentityMap ids,
-			JObject op,
-			AffTransactionPlan plan,
-			List<Mutation> mutations)
+		private void PlanMove(JObject op)
 		{
-			object target = ResolveTarget(chart, ids, op);
+			object target = Resolve(op, "Id");
 			if (op["ParentId"] != null || op["ParentRef"] != null)
 			{
-				ArcArcTap arctap = target as ArcArcTap;
-				if (arctap == null) throw new Exception("ParentId is only valid for ArcTap");
-				ArcArc oldParent = arctap.Arc;
-				ArcArc newParent = ResolveParent(chart, ids, plan.CreatedByRef, op) as ArcArc;
-				if (newParent == null) throw new Exception("new parent is not an Arc");
-				if (arctap.Timing < newParent.Timing || arctap.Timing > newParent.EndTiming)
+				if (!(target is ArcArcTap child)) throw new Exception("ParentId is only valid for ArcTap");
+				var parent = Reference<ArcArc>(op, "Parent");
+				var old = ParentOf(child);
+				if (old == parent) return;
+				Children(old).Remove(child);
+				ChangeMembership(child, false);
+				parents[child] = parent;
+				Children(parent).Add(child);
+				ChangeMembership(child, true);
+			}
+			else
+			{
+				if (!(target is ISetableTimingGroup) && !(target is ArcTiming))
+					throw new Exception("object cannot change TimingGroup");
+				var old = GroupOf(target);
+				var next = Reference<ArcTimingGroup>(op, "TimingGroup");
+				if (old == next) return;
+				refresh.Mark(target);
+				if (target is ArcTiming) ChangeMembership(target, false);
+				groups[target] = next;
+				if (target is ArcTiming) ChangeMembership(target, true);
+				else
 				{
-					throw new Exception("ArcTap is outside the new Arc timing range");
+					mutations.Add(new Mutation(() => MoveGroup(target, next), () => MoveGroup(target, old)));
 				}
-				if (oldParent == newParent) return;
-
-				mutations.Add(new Mutation(
-					delegate { oldParent.RemoveArcTap(arctap); newParent.AddArcTap(arctap); },
-					delegate { newParent.RemoveArcTap(arctap); oldParent.AddArcTap(arctap); }));
-				plan.UpsertedIds.Add(ids.EnsureId(arctap));
-				return;
 			}
-
-			ArcTimingGroup oldGroup = AffObjectCodec.TimingGroupOf(target, chart);
-			ArcTimingGroup newGroup = ResolveTimingGroup(chart, ids, plan.CreatedByRef, op);
-			if (oldGroup == newGroup) return;
-
-			ArcTiming timing = target as ArcTiming;
-			if (timing != null)
-			{
-				List<ArcTiming> oldList = TimingList(chart, oldGroup);
-				List<ArcTiming> newList = TimingList(chart, newGroup);
-				mutations.Add(new Mutation(
-					delegate { oldList.Remove(timing); newList.Add(timing); },
-					delegate { newList.Remove(timing); oldList.Add(timing); }));
-				plan.UpsertedIds.Add(ids.EnsureId(timing));
-				return;
-			}
-
-			if (!(target is ArcTap) &&
-				!(target is ArcHold) &&
-				!(target is ArcArc) &&
-				!(target is ArcCamera) &&
-				!(target is ArcSceneControl))
-			{
-				throw new Exception("object cannot be moved between TimingGroups");
-			}
-			mutations.Add(new Mutation(
-				delegate { SetTimingGroup(target, newGroup); },
-				delegate { SetTimingGroup(target, oldGroup); }));
 			plan.UpsertedIds.Add(ids.EnsureId(target));
 		}
 
-		private static void SetTimingGroup(object target, ArcTimingGroup group)
+		private List<ArcNote> PlanSelection(JObject policy)
 		{
-			ArcTap tap = target as ArcTap;
-			if (tap != null) { tap.TimingGroup = group; return; }
-			ArcHold hold = target as ArcHold;
-			if (hold != null) { hold.TimingGroup = group; return; }
-			ArcArc arc = target as ArcArc;
-			if (arc != null) { arc.TimingGroup = group; return; }
-			ArcCamera camera = target as ArcCamera;
-			if (camera != null) { camera.TimingGroup = group; return; }
-			ArcSceneControl scene = target as ArcSceneControl;
-			if (scene != null) { scene.TimingGroup = group; return; }
-			throw new Exception("object cannot change TimingGroup");
-		}
-
-		private static List<ArcNote> PlanSelection(
-			ArcChart chart,
-			ObjectIdentityMap ids,
-			JObject policy,
-			List<ArcNote> before,
-			Dictionary<string, object> created)
-		{
-			string mode = policy != null ? (string)policy["Mode"] : "preserve";
-			mode = (mode ?? "preserve").ToLowerInvariant();
-
-            if (mode == "selectcreatedlongnotes")
-            {
-                return before.Concat(created.Values.OfType<ArcNote>()
-                    .Where(v => v is ArcArc || v is ArcHold)).Distinct().ToList();
-            }
-
-            if (mode == "selectcreated" || mode == "selectcreatedarcs")
+			string mode = ((string)policy?["Mode"] ?? "preserve").ToLowerInvariant();
+			var created = plan.CreatedByRef.Values.OfType<ArcNote>();
+			switch (mode)
 			{
-				IEnumerable<object> values = created.Values;
-				if (mode == "selectcreatedarcs") values = values.Where(v => v is ArcArc);
-				return values.OfType<ArcNote>().ToList();
-			}
-
-			if (mode == "explicit")
-			{
-				List<ArcNote> result = new List<ArcNote>();
-				JArray array = policy["Ids"] as JArray;
-				if (array != null)
-				{
-					foreach (JToken token in array)
+				case "preserve": return before;
+				case "selectcreated": return created.ToList();
+				case "selectcreatedarcs": return created.Where(v => v is ArcArc).ToList();
+				case "selectcreatedlongnotes": return before.Concat(created.Where(v => v is ArcLongNote)).ToList();
+				case "explicit":
+					var result = new List<ArcNote>();
+					foreach (JToken token in policy["Ids"] as JArray ?? new JArray())
 					{
-						object value;
-						if (!ids.TryGetObject((long)token, out value)) continue;
-						ArcNote note = value as ArcNote;
-						if (note != null && AffObjectCodec.IsAlive(note, chart)) result.Add(note);
+						if (!ids.TryGetObject((long)token, out var value) || !(value is ArcNote note) || !live.Contains(note))
+							throw new Exception("待选择的物件已失效");
+						result.Add(note);
 					}
-				}
-				return result;
+					return result;
+				default: throw new Exception("unknown selection mode: " + mode);
 			}
-
-			return before.ToList();
-		}
-
-		private static object ResolveTarget(ArcChart chart, ObjectIdentityMap ids, JObject op)
-		{
-			JToken token = op["Id"];
-			if (token == null) throw new Exception("operation requires Id");
-			object value;
-			if (!ids.TryGetObject((long)token, out value) || !AffObjectCodec.IsAlive(value, chart))
-			{
-				throw new Exception("object not found: " + token);
-			}
-			return value;
-		}
-
-		private static object ResolveParent(
-			ArcChart chart,
-			ObjectIdentityMap ids,
-			Dictionary<string, object> refs,
-			JObject op)
-		{
-			if (op["ParentRef"] != null)
-			{
-				string reference = (string)op["ParentRef"];
-				object value;
-				if (!refs.TryGetValue(reference, out value)) throw new Exception("unknown ParentRef: " + reference);
-				return value;
-			}
-
-			if (op["ParentId"] != null)
-			{
-				object value;
-				if (!ids.TryGetObject((long)op["ParentId"], out value) || !AffObjectCodec.IsAlive(value, chart))
-				{
-					throw new Exception("unknown ParentId: " + op["ParentId"]);
-				}
-				return value;
-			}
-
-			return null;
-		}
-
-		private static ArcTimingGroup ResolveTimingGroup(
-			ArcChart chart,
-			ObjectIdentityMap ids,
-			Dictionary<string, object> refs,
-			JObject op)
-		{
-			if (op["TimingGroupRef"] != null)
-			{
-				string reference = (string)op["TimingGroupRef"];
-				object value;
-				if (!refs.TryGetValue(reference, out value)) throw new Exception("unknown TimingGroupRef: " + reference);
-				ArcTimingGroup group = value as ArcTimingGroup;
-				if (group == null) throw new Exception("TimingGroupRef is not a TimingGroup");
-				return group;
-			}
-
-			if (op["TimingGroupId"] != null)
-			{
-				object value;
-				if (!ids.TryGetObject((long)op["TimingGroupId"], out value) || !AffObjectCodec.IsAlive(value, chart))
-				{
-					throw new Exception("unknown TimingGroupId: " + op["TimingGroupId"]);
-				}
-				ArcTimingGroup group = value as ArcTimingGroup;
-				if (group == null) throw new Exception("TimingGroupId is not a TimingGroup");
-				return group;
-			}
-
-			return null;
-		}
-
-		private static List<object> ChildObjectsOf(ArcChart chart, ArcTimingGroup group)
-		{
-			List<object> result = new List<object>();
-			result.AddRange(group.Timings.Cast<object>());
-			result.AddRange(chart.Taps.Where(v => v.TimingGroup == group).Cast<object>());
-			result.AddRange(chart.Holds.Where(v => v.TimingGroup == group).Cast<object>());
-			result.AddRange(chart.Arcs.Where(v => v.TimingGroup == group).Cast<object>());
-			result.AddRange(chart.Cameras.Where(v => v.TimingGroup == group).Cast<object>());
-			result.AddRange(chart.SceneControl.Where(v => v.TimingGroup == group).Cast<object>());
-			return result;
 		}
 
 		private static void ApplyCommon(JObject changes, ArcEvent ev)
@@ -841,6 +523,15 @@ namespace AFFinOne.AoBridge
 			{
 				longNote.EndTiming = RequiredInt(changes, "EndTiming");
 			}
+		}
+
+		// 宿主 Clone 会复制全部 ArcTap。子物件有独立的变更记录，这里只需弧自身的值。
+		private static ArcArc ArcFields(ArcArc source)
+		{
+			var snapshot = new ArcArc();
+			snapshot.Assign(source);
+			snapshot.Smoothness = source.Smoothness;
+			return snapshot;
 		}
 
 		private static void ApplyArcData(JObject data, ArcArc arc)
@@ -870,64 +561,37 @@ namespace AFFinOne.AoBridge
 			ArcEvent newValues)
 		{
 			mutations.Add(new Mutation(
-				delegate { target.Assign(newValues); },
-				delegate { target.Assign(oldValues); }));
+				delegate { Assign(target, newValues); },
+				delegate { Assign(target, oldValues); }));
 		}
 
-		private static void Deselect(ArcNote note)
+		private static void MoveGroup(object target, ArcTimingGroup group)
 		{
-			if (AdeSelectionManager.Instance != null) AdeSelectionManager.Instance.DeselectNote(note);
+			if (target is ArcTap tap) ClearConnections(tap);
+			((ISetableTimingGroup)target).TimingGroup = group;
+			if (target is ArcHold hold) hold.CalculateJudgeTimings();
 		}
 
-		private static void AddTap(ArcChart chart, ArcTap tap)
+		private static void ClearConnections(ArcTap tap)
 		{
-			tap.Instantiate();
-			chart.Taps.Add(tap);
+			if (tap.Instance == null) return;
+			foreach (var line in tap.ConnectionLines.Values) UnityEngine.Object.Destroy(line.gameObject);
+			tap.ConnectionLines.Clear();
 		}
 
-		private static void RemoveTap(ArcChart chart, ArcTap tap)
+		// Assign 在部分宿主类型中会覆盖组引用。组只由 move 改变。
+		private static void Assign(ArcEvent target, ArcEvent snapshot)
 		{
-			chart.Taps.Remove(tap);
-			tap.Destroy();
-		}
-
-		private static void AddHold(ArcChart chart, ArcHold hold)
-		{
-			hold.Instantiate();
-			chart.Holds.Add(hold);
-		}
-
-		private static void RemoveHold(ArcChart chart, ArcHold hold)
-		{
-			chart.Holds.Remove(hold);
-			hold.Destroy();
-		}
-
-		private static void AddArc(ArcChart chart, ArcArc arc)
-		{
-			arc.Instantiate();
-			chart.Arcs.Add(arc);
-		}
-
-		private static void RemoveArc(ArcChart chart, ArcArc arc)
-		{
-			chart.Arcs.Remove(arc);
-			arc.Destroy();
+			if (target is IHasTimingGroup current && snapshot is ISetableTimingGroup grouped)
+				grouped.TimingGroup = current.TimingGroup;
+			if (target is ArcArcTap child && child.Instance != null) child.RemoveArcTapConnection();
+			if (target is ArcTap tap) ClearConnections(tap);
+			target.Assign(snapshot);
 		}
 
 		private static List<ArcTiming> TimingList(ArcChart chart, ArcTimingGroup group)
 		{
 			return group != null ? group.Timings : chart.Timings;
-		}
-
-		private static List<ArcTiming> TimingListContaining(ArcChart chart, ArcTiming timing)
-		{
-			if (chart.Timings.Contains(timing)) return chart.Timings;
-			foreach (ArcTimingGroup group in chart.TimingGroups)
-			{
-				if (group.Timings.Contains(timing)) return group.Timings;
-			}
-			throw new Exception("Timing is not in any list");
 		}
 
 		private static List<IRawAffValue> ParseRawParams(JArray array)
@@ -982,7 +646,7 @@ namespace AFFinOne.AoBridge
 		private static float? OptionalNullableFloat(JObject obj, string name)
 		{
 			JToken token = obj[name];
-			return token == null || token.Type == JTokenType.Null ? (float?)null : (float)token;
+			return token == null || token.Type == JTokenType.Null ? (float?)null : RequiredFloat(obj, name);
 		}
 
 		private static void RequireTrack(int track)
@@ -998,7 +662,6 @@ namespace AFFinOne.AoBridge
 			private int trackDisplayValue;
 			private string rawType;
 			private List<IRawAffValue> rawParams;
-			private ArcTimingGroup timingGroup;
 			private int timing;
 
 			public static SceneSnapshot Capture(ArcSceneControl scene)
@@ -1011,7 +674,6 @@ namespace AFFinOne.AoBridge
 					trackDisplayValue = scene.TrackDisplayValue,
 					rawType = scene.RawType,
 					rawParams = scene.RawParams,
-					timingGroup = scene.TimingGroup,
 					timing = scene.Timing
 				};
 			}
@@ -1024,7 +686,6 @@ namespace AFFinOne.AoBridge
 				scene.TrackDisplayValue = trackDisplayValue;
 				scene.RawType = rawType;
 				scene.RawParams = rawParams;
-				scene.TimingGroup = timingGroup;
 				scene.Timing = timing;
 			}
 		}

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Ao.App.Settings;
+using Ao.App.Library;
 using Ao.App.ViewModels;
 using Avalonia;
 using Avalonia.Controls;
@@ -19,6 +20,8 @@ public partial class MainWindow : Window
     private PanelWindowManager? _panelWindows;
     private MainWindowViewModel? _viewModel;
     private StatisticsWindow? _statisticsWindow;
+    private FullChartWindow? _fullChartWindow;
+    private LibraryWindow? _library;
     private bool _opened;
     private bool _closing;
     private bool _readyToClose;
@@ -39,6 +42,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        LibraryDrop.Attach(ProjectButton, folders => OpenLibrary(folders));
         DataContextChanged += OnDataContextChanged;
         DockArea.SizeChanged += (_, _) => ConstrainDockSizes();
         RightColumn.PropertyChanged += (_, e) =>
@@ -47,12 +51,7 @@ public partial class MainWindow : Window
         };
 
         // 在文本框/数值框之前拦截快捷键，保证 A+ 的撤销/重做始终可用
-        AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
-    }
-
-    private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
-    {
-        WindowShortcuts.HandlePreviewKeyDown(e, _viewModel);
+        WindowShortcuts.Attach(this, () => _viewModel);
     }
 
     private async void OnSelectionMenuSubmenuOpened(object? sender, RoutedEventArgs e)
@@ -157,6 +156,8 @@ public partial class MainWindow : Window
         _panelWindows?.Dispose();
         _panelWindows = null;
         _statisticsWindow?.Close();
+        _fullChartWindow?.Close();
+        _library?.Close();
         if (_viewModel != null)
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -167,6 +168,8 @@ public partial class MainWindow : Window
             _viewModel.StatisticsRequested -= OnStatisticsRequested;
             _viewModel.OpenChartFileRequested -= OnOpenChartFileRequested;
             _viewModel.Overview.PropertyChanged -= OnOverviewPropertyChanged;
+            _viewModel.Overview.FullChartRequested -= ShowFullChart;
+            _viewModel.Overview.PreviewRequested -= OnPreviewRequested;
             _viewModel = null;
         }
     }
@@ -187,6 +190,8 @@ public partial class MainWindow : Window
         _viewModel.StatisticsRequested += OnStatisticsRequested;
         _viewModel.OpenChartFileRequested += OnOpenChartFileRequested;
         _viewModel.Overview.PropertyChanged += OnOverviewPropertyChanged;
+        _viewModel.Overview.FullChartRequested += ShowFullChart;
+        _viewModel.Overview.PreviewRequested += OnPreviewRequested;
 
         ApplyDockMetrics(_viewModel.Workspace);
         PopulateWindowMenu();
@@ -233,6 +238,22 @@ public partial class MainWindow : Window
         await window.ShowDialog(this);
     }
 
+    private void ShowFullChart()
+    {
+        if (_viewModel == null || _closing) return;
+        if (_fullChartWindow is { } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return;
+        }
+        var window = new FullChartWindow { DataContext = _viewModel.Overview };
+        window.Closed += (_, _) => _fullChartWindow = null;
+        _fullChartWindow = window;
+        // 导览浮窗可在主窗口最小化时使用，全谱也应独立于主窗口显示。
+        window.Show();
+    }
+
     private void OnStatisticsRequested(object? sender, EventArgs e)
     {
         if (_viewModel == null) return;
@@ -262,6 +283,10 @@ public partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainWindowViewModel.DisplayedChart) &&
+            _statisticsWindow?.DataContext is StatisticsViewModel statistics)
+            statistics.ResetChart(_viewModel?.DisplayedChart != null);
+
         if (e.PropertyName is nameof(MainWindowViewModel.HasLeftPanel)
             or nameof(MainWindowViewModel.HasCenterPanel)
             or nameof(MainWindowViewModel.HasRightPanel)
@@ -613,7 +638,23 @@ public partial class MainWindow : Window
         return _viewModel.SaveLayout(name, _leftWidth, _rightWidth, _bottomHeight, _overviewWidth);
     }
 
-    private void OnToggleProject(object? sender, RoutedEventArgs e) => ToggleSummary("project");
+    private void OnOpenLibrary(object? sender, RoutedEventArgs e) => OpenLibrary();
+
+    private void OnPreviewRequested(PreviewSource source) => OpenLibrary(preview: source);
+
+    private void OpenLibrary(string[]? folders = null, PreviewSource? preview = null)
+    {
+        if (_viewModel == null || _closing) return;
+        if (_library == null)
+        {
+            _library = new LibraryWindow(_viewModel);
+            _library.Closed += (_, _) => _library = null;
+            _library.Show(this);
+        }
+        if (_library.WindowState == WindowState.Minimized) _library.WindowState = WindowState.Normal;
+        _library.Activate();
+        _ = preview == null ? _library.ShowChartsAsync(folders) : _library.ShowPreviewAsync(preview);
+    }
     private void OnToggleLog(object? sender, RoutedEventArgs e) => ToggleSummary("log");
 
     private void ToggleSummary(string id)

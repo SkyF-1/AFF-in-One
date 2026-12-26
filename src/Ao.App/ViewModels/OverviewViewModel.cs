@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Ao.Bridge;
 using Ao.Bridge.V5;
+using Ao.App.Library;
 using Ao.Core.Navigation;
 using Ao.Core.Session;
 using Avalonia.Media.Imaging;
@@ -25,6 +26,79 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
     private double? _previewTime;
     private int? _pendingSeek, _pendingVelocity, _velocityPreview;
     private long _intentVersion, _ackVersion;
+    private int _chartGeneration;
+    internal (int From, int To)? TimeRange { get; private set; }
+    internal IReadOnlyList<BeatlineMarkerDto> Grid { get; private set; } = Array.Empty<BeatlineMarkerDto>();
+    internal event Action<string>? OperationFailed;
+    internal event Action<PreviewSource>? PreviewRequested;
+
+    internal async Task RequestPreviewAsync(string chartId, (int From, int To) range)
+    {
+        var chart = _session.CurrentChart;
+        if (chart == null || chart.ChartId != chartId || State?.ChartId != chartId || _disposed) return;
+        try
+        {
+            var info = await _session.RefreshProjectAsync(chart.Ended);
+            if (info is not { ChartLoaded: true, Loading: false, AffPath: { } file } ||
+                info.ChartId != chartId || chart != _session.CurrentChart || State?.ChartId != chartId ||
+                Path.GetDirectoryName(file) is not { } folder || _disposed) return;
+            bool independent = info.SeparateAudio ?? new[] { "ogg", "wav", "mp3" }
+                .Any(ext => File.Exists(Path.Combine(folder, $"{info.Difficulty}.{ext}")));
+            if (independent)
+                throw new InvalidOperationException("当前难度使用独立音频，请用共用音频的难度选段或在 SLST 中试听 base 音频。");
+            var selection = PreviewRange.FromChart(range.From, range.To, info.AudioOffset, info.ChartLength);
+            int[] beats = Scene?.Snapshot.Revision == info.Revision
+                ? Grid.Select(t => (long)t.Timing + info.AudioOffset).Where(t => t >= 0 && t <= info.ChartLength)
+                    .Select(t => (int)t).ToArray() : [];
+            PreviewRequested?.Invoke(new(folder, chartId, info.Difficulty, selection, beats, State.Playing));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { if (!_disposed) OperationFailed?.Invoke($"无法设为试听片段。{ex.Message}"); }
+    }
+    internal Task? PendingRangeSelection { get; private set; }
+
+    internal void SetTimeRange(int from, int to)
+    {
+        TimeRange = from == to ? null : (Math.Min(from, to), Math.Max(from, to));
+        Changed?.Invoke();
+    }
+
+    internal async Task SelectRangeAsync(OverviewScene source, int from, int to, bool append)
+    {
+        if (Scene != source || from >= to || _disposed) return;
+        try
+        {
+            var snapshot = source.Snapshot;
+            PendingRangeSelection = _session.SelectRangeAsync(snapshot.ChartId, snapshot.Revision, from, to, append,
+                _session.CurrentChart?.Ended ?? CancellationToken.None);
+            await PendingRangeSelection;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            string message = ex.Message.Contains("unknown method", StringComparison.OrdinalIgnoreCase)
+                ? "框选物件需要 1.12.0 或更新的桥接补丁，请更新并重启 A+。" : "段落选择失败：" + ex.Message;
+            if (!_disposed && Scene?.Snapshot.ChartId == source.Snapshot.ChartId) OperationFailed?.Invoke(message);
+        }
+    }
+
+    internal void ResetChart()
+    {
+        Interlocked.Increment(ref _chartGeneration);
+        Interlocked.Increment(ref _intentVersion);
+        _pendingSeek = _pendingVelocity = _velocityPreview = null;
+        _previewTime = null;
+        _viewReady = _panningView = _dragging = false;
+        _viewScene = null;
+        _viewZoom = 1;
+        TimeRange = null;
+        Grid = Array.Empty<BeatlineMarkerDto>();
+        Scene = null;
+        State = null;
+        Status = !_session.IsConnected ? "未连接" : _session.IsLoading ? "加载中…" : "未打开谱面";
+        Changed?.Invoke();
+    }
+
     private Task? _seekTask;
     private OverviewScene? _scene;
     private Dictionary<string, string> _navigation = NavigationShortcutCatalog.Normalize(null);
@@ -41,7 +115,10 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
         private set
         {
             if (_scene == value) return;
+            if (value == null || _scene?.Snapshot.ChartId != value.Snapshot.ChartId) TimeRange = null;
+            if (value == null) Grid = Array.Empty<BeatlineMarkerDto>();
             _scene = value;
+            OpenFullChartCommand.RaiseCanExecuteChanged();
             OnPropertyChanged(nameof(Scene)); OnPropertyChanged(nameof(ContentWidth)); OnPropertyChanged(nameof(PanelWidth));
         }
     }
@@ -81,12 +158,21 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
         ? Math.Min(120, Stopwatch.GetElapsedTime(_stateStamp).TotalMilliseconds) * State.Speed : 0);
     /// <summary>导航显示或状态变化，已派发至 UI 线程。</summary>
     public event Action? Changed;
+    /// <summary>请求在工作区中打开只读的完整谱面。</summary>
+    public event Action? FullChartRequested;
+    /// <summary>从导览右上角展开全谱。</summary>
+    public RelayCommand OpenFullChartCommand { get; }
     /// <summary>创建导航订阅与卷轴状态。</summary>
-    public OverviewViewModel(ArcadeSession session) => _session = session;
+    public OverviewViewModel(ArcadeSession session)
+    {
+        _session = session;
+        OpenFullChartCommand = new RelayCommand(() => FullChartRequested?.Invoke(), () => Scene != null);
+    }
     /// <summary>调整音符密度并同步 A+ 流速，不缩放轨宽、贴图或滑块。</summary>
     public void Zoom(double factor)
     {
-        if (Scene == null || State == null || !_session.IsConnected || !double.IsFinite(factor) || factor <= 0) return;
+        if (Scene == null || State == null || !_session.CanEdit || State.ChartId != _session.CurrentChart?.ChartId ||
+            !double.IsFinite(factor) || factor <= 0) return;
         int target = (int)Math.Clamp(Math.Round(NoteVelocity / factor / 3) * 3, 30, 195);
         if (target == NoteVelocity) return;
         _pendingVelocity = target; _velocityPreview = target; Interlocked.Increment(ref _intentVersion);
@@ -169,7 +255,7 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
     /// <summary>合并定位请求，不阻塞鼠标事件或写入撤销栈。</summary>
     public void QueueSeek(double timing)
     {
-        if (Scene == null || State == null || !_session.IsConnected) return;
+        if (Scene == null || State == null || !_session.CanEdit || State.ChartId != _session.CurrentChart?.ChartId) return;
         double max = State.Length > 0 ? State.Length : Scene.MaxTime;
         int target = (int)Math.Round(Math.Clamp(timing, Scene.MinTime, Math.Max(Scene.MinTime, max)));
         _pendingSeek = target; _previewTime = target; Interlocked.Increment(ref _intentVersion);
@@ -207,7 +293,7 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
             }
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { _pendingSeek = _pendingVelocity = _velocityPreview = null; _previewTime = null; Status = "导航操作失败：" + ex.Message; }
+        catch (Exception ex) { _pendingSeek = _pendingVelocity = _velocityPreview = null; _previewTime = null; Status = "谱面导览操作失败：" + ex.Message; }
         finally { _seeking = false; _seekTask = null; Changed?.Invoke(); }
     }
 
@@ -239,14 +325,31 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
         string chartId = "", skinVersion = "", scrollGroup = "";
         long revision = -1;
         long nextSkin = 0, nextSnapshot = 0;
+        double gridDensity = 0;
+        int gridLength = 0;
+        (int Timing, double Bpm)[] gridTimings = [];
+        int generation = Volatile.Read(ref _chartGeneration);
         try
         {
             while (!ct.IsCancellationRequested)
             {
-                if (!_session.IsConnected)
+                int current = Volatile.Read(ref _chartGeneration);
+                if (current != generation)
                 {
-                    chartId = ""; revision = -1; skinVersion = "";
-                    Publish(ct, () => { Scene = null; State = null; Status = "未连接"; });
+                    generation = current;
+                    chartId = ""; revision = -1;
+                }
+                ChartSession? chart = _session.CurrentChart;
+                bool StillCurrent() => current == Volatile.Read(ref _chartGeneration) && chart == _session.CurrentChart;
+                if (!_session.IsConnected || _session.IsLoading)
+                {
+                    chartId = ""; revision = -1;
+                    if (!_session.IsConnected) skinVersion = "";
+                    Publish(ct, () =>
+                    {
+                        if (!StillCurrent()) return;
+                        Scene = null; State = null; Status = _session.IsLoading ? "加载中…" : "未连接";
+                    });
                     await Task.Delay(250, ct);
                     continue;
                 }
@@ -255,9 +358,17 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
                     long intentAtRequest = Interlocked.Read(ref _intentVersion), ackAtRequest = Interlocked.Read(ref _ackVersion);
                     bool seekAtRequest = _seeking;
                     NavigationState state = await _session.ReadNavigationAsync<NavigationState>("navigation.state", null, ct);
+                    if (!StillCurrent()) continue;
+                    if (state.ChartLoaded && chart?.ChartId != state.ChartId)
+                    {
+                        await _session.RefreshSelectionAsync(ct);
+                        await Task.Delay(33, ct);
+                        continue;
+                    }
                     if (state.NoteVelocity <= 0) throw new BridgeException("请更新桥接补丁并重启 A+（需要导航布局版本 4）");
                     Publish(ct, () =>
                     {
+                        if (!StillCurrent()) return;
                         if (State?.ChartId != state.ChartId || !state.ChartLoaded)
                         {
                             Scene = null; _viewReady = false; _viewZoom = 1; _panningView = false; _referenceHeight = _height;
@@ -265,6 +376,8 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
                         }
                         if (!_dragging && !_seeking && !seekAtRequest && intentAtRequest == Interlocked.Read(ref _intentVersion) &&
                             ackAtRequest == Interlocked.Read(ref _ackVersion)) { _previewTime = null; _velocityPreview = null; }
+                        if (State?.BeatlineDensity != state.BeatlineDensity || State?.ScrollGroup != state.ScrollGroup)
+                            Grid = Array.Empty<BeatlineMarkerDto>();
                         State = state; _stateStamp = Stopwatch.GetTimestamp();
                         GeometryChanged();
                         Status = state.ChartLoaded ? "" : "未打开谱面";
@@ -274,12 +387,45 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
                     if (state.ChartLoaded && (chartId != state.ChartId || scrollGroup != state.ScrollGroup || (revision != state.Revision && now >= nextSnapshot)))
                     {
                         NavigationSnapshot snapshot = await _session.ReadNavigationAsync<NavigationSnapshot>("navigation.snapshot", null, ct);
+                        if (!StillCurrent()) continue;
                         if (snapshot.LayoutVersion < 4) throw new BridgeException("请更新桥接补丁并重启 A+（需要导航布局版本 4）");
                         if (snapshot.ChartId != state.ChartId || snapshot.ScrollGroup != state.ScrollGroup) { chartId = ""; revision = -1; continue; }
                         OverviewScene scene = new(snapshot);
+                        var timings = (snapshot.ScrollTimings.Count > 0 ? snapshot.ScrollTimings : snapshot.Timings)
+                            .Select(t => (t.Timing, t.Bpm)).ToArray();
+                        // 增删音符不会改变节拍位置。只在谱面、时间组、曲长、BPM 或细分改变时重取网格。
+                        bool reuseGrid = chartId == snapshot.ChartId && scrollGroup == snapshot.ScrollGroup &&
+                            gridLength == snapshot.Length && gridTimings.SequenceEqual(timings);
+                        gridTimings = timings;
+                        gridLength = snapshot.Length;
                         chartId = snapshot.ChartId; revision = snapshot.Revision; scrollGroup = snapshot.ScrollGroup;
+                        if (!reuseGrid) gridDensity = 0;
                         nextSnapshot = Environment.TickCount64 + 150;
-                        Publish(ct, () => { if (State?.ChartId == scene.Snapshot.ChartId && State.ScrollGroup == scene.Snapshot.ScrollGroup) Scene = scene; });
+                        Publish(ct, () =>
+                        {
+                            if (!StillCurrent() || State?.ChartId != scene.Snapshot.ChartId || State.ScrollGroup != scene.Snapshot.ScrollGroup) return;
+                            if (!reuseGrid) Grid = Array.Empty<BeatlineMarkerDto>();
+                            Scene = scene;
+                        });
+                    }
+                    if (gridDensity != state.BeatlineDensity) gridDensity = 0;
+                    // 直接使用宿主的网格取整规则。悬停、缩放和拖动均只查本地有序数组。
+                    if (state.ChartLoaded && state.BeatlineDensity > 0 && gridDensity != state.BeatlineDensity && revision == state.Revision)
+                    {
+                        var grid = await _session.ReadNavigationAsync<BeatlineResult>("grid.beatlines",
+                            new { state.ChartId, Current = true }, ct);
+                        if (!StillCurrent()) continue;
+                        if (grid.ChartId == chartId && grid.Revision == revision && grid.ScrollGroup == scrollGroup &&
+                            Math.Abs(grid.Density - state.BeatlineDensity) < 0.0001)
+                        {
+                            gridDensity = state.BeatlineDensity;
+                            Publish(ct, () =>
+                            {
+                                if (StillCurrent() && Scene?.Snapshot.ChartId == grid.ChartId &&
+                                    Scene.Snapshot.Revision == grid.Revision && Scene.Snapshot.ScrollGroup == grid.ScrollGroup)
+                                    Grid = grid.Markers;
+                            });
+                        }
                     }
                     if (now >= nextSkin)
                     {
@@ -316,9 +462,10 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
                 catch (Exception ex)
                 {
+                    if (!StillCurrent()) continue;
                     string message = ex.Message.Contains("unknown method", StringComparison.OrdinalIgnoreCase)
-                        ? "请更新桥接补丁并重启 A+" : "导航同步失败：" + ex.Message;
-                    Publish(ct, () => { State = null; Scene = null; Status = message; });
+                        ? "请更新桥接补丁并重启 A+" : "谱面导览同步失败：" + ex.Message;
+                    Publish(ct, () => { if (StillCurrent()) { State = null; Scene = null; Status = message; } });
                     // Force a coherent reload after interruption, while preserving the last successfully decoded skin.
                     chartId = ""; revision = -1;
                     await Task.Delay(1500, ct);

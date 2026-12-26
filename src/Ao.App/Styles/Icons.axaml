@@ -1,7 +1,12 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- AO 直芒标志，与 Assets/AO.ico 使用同一份 128 × 128 轮廓。 -->
+  <StreamGeometry x:Key="AppIcon">M7 109 55 12H70L99 70Q85 66 72 66L59 34 34 86Q74 62 109 85L121 112C75 85 46 95 7 109Z M64 101L67.8 108.2 76 112 67.8 115.8 64 123 60.2 115.8 52 112 60.2 108.2Z</StreamGeometry>
   <!-- 16 × 16 逻辑像素，颜色及描边在 Controls.axaml 中统一设置。 -->
-  <StreamGeometry x:Key="AppIcon">M1.5,7 V9 M4.75,4 V12 M8,1.5 V14.5 M11.25,5 V11 M14.5,6.5 V9.5</StreamGeometry>
+  <StreamGeometry x:Key="LibraryIcon">M2,2.5 V13.5 M5.5,2.5 V13.5 M8.5,3 L11,2.25 14.5,13 12,13.75 Z</StreamGeometry>
+  <StreamGeometry x:Key="LibraryLinkIcon">M6,10 L10,6 M7,4 L8.5,2.5 A3.5,3.5 0 0 1 13.5,7.5 L12,9 M4,7 L2.5,8.5 A3.5,3.5 0 0 0 7.5,13.5 L9,12</StreamGeometry>
+  <StreamGeometry x:Key="LibraryFavoriteIcon">M8,1 L10.1,5.5 L15,6.2 L11.4,9.6 L12.3,14.5 L8,12.2 L3.7,14.5 L4.6,9.6 L1,6.2 L5.9,5.5 Z</StreamGeometry>
+  <StreamGeometry x:Key="LibrarySearchIcon">M11,6.5 A4.75,4.75 0 1 1 1.5,6.5 A4.75,4.75 0 1 1 11,6.5 M10,10 L14.5,14.5</StreamGeometry>
   <StreamGeometry x:Key="KeyboardIcon">M2.5,3 H13.5 Q15,3 15,4.5 V11.5 Q15,13 13.5,13 H2.5 Q1,13 1,11.5 V4.5 Q1,3 2.5,3 Z M3.6,5.7 h.1 M6.5,5.7 h.1 M9.4,5.7 h.1 M12.3,5.7 h.1 M3.6,8.1 h.1 M6.5,8.1 h.1 M9.4,8.1 h.1 M12.3,8.1 h.1 M5.4,10.5 H10.6</StreamGeometry>
   <StreamGeometry x:Key="SlidersIcon">M1.5,3 H4 M7,3 H14.5 M4,3 a1.5,1.5 0 1 0 3,0 a1.5,1.5 0 1 0 -3,0 M1.5,8 H9 M12,8 H14.5 M9,8 a1.5,1.5 0 1 0 3,0 a1.5,1.5 0 1 0 -3,0 M1.5,13 H5 M8,13 H14.5 M5,13 a1.5,1.5 0 1 0 3,0 a1.5,1.5 0 1 0 -3,0</StreamGeometry>
   <StreamGeometry x:Key="ProjectIcon">M2.5,3 H6 L8,5 H13.5 Q15,5 15,6.5 V12 Q15,13.5 13.5,13.5 H2.5 Q1,13.5 1,12 V4.5 Q1,3 2.5,3 Z M1,7 H15</StreamGeometry>

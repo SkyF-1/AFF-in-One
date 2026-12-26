@@ -184,6 +184,7 @@ internal static class OverviewSmoke
         Move(canvas, dragPointer, moved); Release(canvas, dragPointer, moved);
         Pump(() => bridge.Timing == expected && model.State?.Timing == expected && !model.IsNavigating);
         check("第二击保持按住可继续拖动滑块，轨道视图不跳动", Math.Abs(model.WindowTo() - frozen) < 1e-6 && !bridge.Playing);
+        CheckRuler(check, canvas, model, bridge, dragPointer);
         Point edge = new(100, 1);
         Press(canvas, dragPointer, edge, 2);
         double beforePan = model.WindowTo(); canvas.AdvanceDrag(0.25);
@@ -195,7 +196,7 @@ internal static class OverviewSmoke
 
         CheckRenderMatrix(check, canvas, model, bridge);
         CheckCustomBindings(check, canvas, model, bridge, dragPointer);
-        var fixedPanel = new PanelViewModel("overview-test", "谱面总览", model, DockPosition.FarRight, owner);
+        var fixedPanel = new PanelViewModel("overview-test", "谱面导览", model, DockPosition.FarRight, owner);
         var fixedFloat = new FloatingPanelWindow { DataContext = fixedPanel };
         check("四轨浮动导航锁定紧凑宽度", fixedFloat.Width == 278 && fixedFloat.MinWidth == fixedFloat.MaxWidth);
         bridge.Extended = true; bridge.Revision = 2;
@@ -227,16 +228,24 @@ internal static class OverviewSmoke
         check("连续拖动合并请求并提交最后位置", bridge.SeekReads - beforeSeeks <= 3);
         bridge.SeekDelay = 0;
 
+        int gridReads = bridge.GridReads;
+        int originalRequests = bridge.RangeRequests;
+        var remembered = model.TimeRange;
+        Press(canvas, dragPointer, new Point(100, 200), 1, modifiers: KeyModifiers.Shift);
+        Move(canvas, dragPointer, new Point(100, 360));
         bridge.Revision = 4;
         Pump(() => model.Scene?.Snapshot.Revision == 4);
+        Release(canvas, dragPointer, new Point(100, 360));
+        check("拖动中谱面改变，丢弃未完成的段落选择", bridge.RangeRequests == originalRequests && model.TimeRange == remembered);
         check("编辑后按版本刷新导航", bridge.SnapshotReads > snapshotReads);
+        check("音符编辑复用当前节拍网格", bridge.GridReads == gridReads && model.Grid.Count > 0);
         int groupReads = bridge.SnapshotReads;
         bridge.ScrollGroup = "test-group";
-        Pump(() => model.Scene?.Snapshot.ScrollGroup == "test-group");
-        check("切换编辑时间组会刷新卷轴映射", bridge.SnapshotReads > groupReads);
+        Pump(() => model.Scene?.Snapshot.ScrollGroup == "test-group" && model.Grid.Count > 0);
+        check("切换编辑时间组会刷新卷轴映射和节拍网格", bridge.SnapshotReads > groupReads && bridge.GridReads > gridReads);
         bridge.ChartId = "overview-2";
         Pump(() => model.Scene?.Snapshot.ChartId == "overview-2");
-        check("换谱清除旧缓存并显示新谱", model.Scene!.Snapshot.ChartId == model.State!.ChartId);
+        check("换谱清除旧缓存和时间范围并显示新谱", model.Scene!.Snapshot.ChartId == model.State!.ChartId && model.TimeRange == null);
         bridge.ReloadDuringSnapshot = true; bridge.Revision++;
         Pump(() => model.Scene?.Snapshot.ChartId == "overview-raced");
         check("快照途中换谱会重试而非留下空白视图", model.Scene!.Snapshot.ChartId == model.State!.ChartId);
@@ -294,6 +303,7 @@ internal static class OverviewSmoke
         }
         check("导航工具按钮已移除", !view.GetVisualDescendants().OfType<Button>().Any(b => b.Content is string text &&
             (text == "复位" || text == "＋" || text == "−")));
+        CheckFullChart(check, model, bridge, holder);
         holder.IsVisible = false;
         Dispatcher.UIThread.RunJobs();
         int beforeHide = bridge.StateReads;
@@ -313,6 +323,119 @@ internal static class OverviewSmoke
         bridge.ExpectingDisconnect = true;
         Task disconnect = session.DisconnectAsync(); Pump(() => disconnect.IsCompleted); disconnect.GetAwaiter().GetResult();
         session.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+
+    private static void CheckFullChart(Action<string, bool> check, OverviewViewModel model, NavigationBridge bridge, Border holder)
+    {
+        var window = new FullChartWindow { DataContext = model, Width = 1080, Height = 660,
+            Opacity = 0, ShowInTaskbar = false, ShowActivated = false };
+        int reads = bridge.SnapshotReads, seeks = bridge.SeekReads, velocity = bridge.NoteVelocity;
+        double top = model.WindowTo(), zoom = model.VisualZoom, span = model.AxisSpan;
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        var chart = window.FindControl<FullChartCanvas>("Chart")!;
+        var scene = model.Scene!;
+        var layout = FullChartLayout.Create(scene, chart.Bounds.Size);
+        CheckLongChart(check, model.Skin!);
+        check("全谱按窗口分列覆盖首尾，列间无遗漏或重叠", chart.Scene == scene && layout.Columns >= 2 &&
+            layout.From(0) < scene.ScrollAxis.Position(scene.MinTime) &&
+            layout.To(layout.Columns - 1) > scene.ScrollAxis.Position(scene.MaxTime) &&
+            Enumerable.Range(1, layout.Columns - 1).All(i => layout.From(i) == layout.To(i - 1)) &&
+            layout.Page.Width * layout.Fit <= chart.Bounds.Width && layout.Page.Height * layout.Fit <= chart.Bounds.Height);
+        WindowLifecycleSmoke.Preview(window, "full-chart");
+        byte[] Render()
+        {
+            using var image = new RenderTargetBitmap(PixelSize.FromSize(chart.Bounds.Size, 1));
+            image.Render(chart);
+            return Pixels(image);
+        }
+        byte[] original = Render();
+        var pointer = new Pointer(119, PointerType.Mouse, true);
+        Point center = new Rect(chart.Bounds.Size).Center;
+        Press(chart, pointer, center, 2);
+        Move(chart, pointer, center + new Vector(0, 50));
+        Release(chart, pointer, center);
+        check("全谱左键双击、拖动不改变画面", original.SequenceEqual(Render()));
+        Wheel(chart, pointer, center, KeyModifiers.None, 3);
+        var enlarged = Render();
+        Press(chart, pointer, center, 1, NavigationInput.Middle);
+        var end = center + new Vector(45, 36);
+        Move(chart, pointer, end);
+        Release(chart, pointer, end, NavigationInput.Middle);
+        check("全谱滚轮放大和中键平移只改变独立视图", chart.Zoom > 1 && chart.Pan.Length > 0 &&
+            !original.SequenceEqual(enlarged) && !enlarged.SequenceEqual(Render()) &&
+            bridge.SeekReads == seeks && bridge.NoteVelocity == velocity && model.VisualZoom == zoom &&
+            model.AxisSpan == span && model.WindowTo() == top);
+        WindowLifecycleSmoke.Preview(window, "full-chart-zoomed");
+        Wheel(chart, pointer, center, KeyModifiers.None, -10);
+        check("缩小回整谱自动居中", chart.Zoom == 1 && chart.Pan == default && original.SequenceEqual(Render()));
+        bridge.Playing = true;
+        Pump(() => model.State?.Playing == true);
+        check("播放不移动全谱，也不重复拉取快照", original.SequenceEqual(Render()) && bridge.SnapshotReads == reads);
+        bridge.Playing = false;
+        Pump(() => model.State?.Playing == false);
+        holder.IsVisible = false;
+        Dispatcher.UIThread.RunJobs();
+        bridge.Extended = true;
+        bridge.Revision++;
+        Pump(() => chart.Scene?.Snapshot.Revision == bridge.Revision && chart.Scene.HasExtendedLanes);
+        check("隐藏导览后全谱仍刷新六轨和未保存编辑", chart.Scene == model.Scene &&
+            FullChartLayout.Create(chart.Scene!, chart.Bounds.Size).ColumnWidth == 340 && !original.SequenceEqual(Render()));
+        WindowLifecycleSmoke.Preview(window, "full-chart-extended");
+        Wheel(chart, pointer, center, KeyModifiers.None, 2);
+        bridge.ChartId = "full-chart-switch";
+        bridge.Extended = false;
+        Pump(() => chart.Scene?.Snapshot.ChartId == bridge.ChartId);
+        check("切换谱面恢复整谱比例", chart.Zoom == 1 && chart.Pan == default && chart.Scene == model.Scene);
+        holder.IsVisible = true;
+        Dispatcher.UIThread.RunJobs();
+        window.Close();
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void CheckLongChart(Action<string, bool> check, OverviewSkin skin)
+    {
+        // 无小节线的纯色轨道便于检测缩小后出现的横缝，长条与 Arc 从负时间贯穿到音频结束之后。
+        var scene = new OverviewScene(new NavigationSnapshot
+        {
+            Length = 165000,
+            ScrollTimings = new() { new() { Bpm = 180 }, new() { Timing = 68000, Bpm = 146 } },
+            Notes = new()
+            {
+                new() { Kind = "hold", Timing = -230, EndTiming = 165500, Track = 2 },
+                new() { Kind = "arc", Timing = -230, EndTiming = 165500, XStart = 0.75, XEnd = 0.75,
+                    YStart = 1, YEnd = 1 }
+            }
+        });
+        var chart = new FullChartCanvas();
+        var size = new Size(1043, 623);
+        chart.SetContent(scene, skin);
+        chart.Measure(size);
+        chart.Arrange(new Rect(size));
+        var layout = FullChartLayout.Create(scene, size);
+        using var image = new RenderTargetBitmap(PixelSize.FromSize(size, 1));
+        image.Render(chart);
+        byte[] pixels = Pixels(image);
+        double scale = layout.Fit, left = (size.Width - layout.Page.Width * scale) / 2;
+        int bottom = (int)Math.Round((size.Height + layout.Page.Height * scale) / 2);
+        bool solid = true, hold = true, arc = true;
+        for (int i = 0; i < layout.Columns; i++)
+        {
+            int x = (int)Math.Round(left + i * layout.ColumnWidth * scale);
+            int height = (int)((layout.To(i) - layout.From(i)) * layout.PixelsPerUnit * scale);
+            for (int y = bottom - height + 2; y < bottom - 2; y++)
+            {
+                int Green(int lane) => pixels[(y * image.PixelSize.Width + x +
+                    (int)(OverviewLayout.PixelX(OverviewLayout.TrackX(lane), false) * scale)) * 4 + 1];
+                solid &= Math.Abs(Green(1) - 120) <= 1;
+                if (i == 0 || i == layout.Columns - 1) continue;
+                hold &= Green(2) > 230;
+                arc &= Green(3) > 170;
+            }
+        }
+        check("长谱缩小后轨道贴图无暗缝，跨列 Hold 和 Arc 连续", layout.Columns > 10 && solid && hold && arc);
+        chart.SetContent(null, null);
     }
 
     private static void CheckRenderMatrix(Action<string, bool> check, OverviewCanvas canvas, OverviewViewModel model, NavigationBridge bridge)
@@ -409,21 +532,84 @@ internal static class OverviewSmoke
 
     private static RawInputModifiers ButtonFlags(NavigationInput input) => input switch {
         NavigationInput.Middle => RawInputModifiers.MiddleMouseButton, NavigationInput.Right => RawInputModifiers.RightMouseButton, _ => RawInputModifiers.LeftMouseButton };
-    private static void Press(OverviewCanvas canvas, IPointer pointer, Point point, int clicks, NavigationInput input = NavigationInput.Left, KeyModifiers modifiers = KeyModifiers.None) =>
+    private static void Press(Control canvas, IPointer pointer, Point point, int clicks, NavigationInput input = NavigationInput.Left, KeyModifiers modifiers = KeyModifiers.None) =>
         canvas.RaiseEvent(new PointerPressedEventArgs(canvas, pointer, canvas, point, 1,
             new PointerPointProperties(ButtonFlags(input), input switch { NavigationInput.Middle => PointerUpdateKind.MiddleButtonPressed,
                 NavigationInput.Right => PointerUpdateKind.RightButtonPressed, _ => PointerUpdateKind.LeftButtonPressed }), modifiers, clicks));
-    private static void Move(OverviewCanvas canvas, IPointer pointer, Point point) =>
+    private static void Move(Control canvas, IPointer pointer, Point point, KeyModifiers modifiers = KeyModifiers.None) =>
         canvas.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, canvas, pointer, canvas, point, 2,
-            new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other), KeyModifiers.None));
-    private static void Release(OverviewCanvas canvas, IPointer pointer, Point point, NavigationInput input = NavigationInput.Left) =>
+            new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other), modifiers));
+    private static void Release(Control canvas, IPointer pointer, Point point, NavigationInput input = NavigationInput.Left, KeyModifiers modifiers = KeyModifiers.None) =>
         canvas.RaiseEvent(new PointerReleasedEventArgs(canvas, pointer, canvas, point, 3,
             new PointerPointProperties(RawInputModifiers.None, input switch { NavigationInput.Middle => PointerUpdateKind.MiddleButtonReleased,
-                NavigationInput.Right => PointerUpdateKind.RightButtonReleased, _ => PointerUpdateKind.LeftButtonReleased }), KeyModifiers.None,
+                NavigationInput.Right => PointerUpdateKind.RightButtonReleased, _ => PointerUpdateKind.LeftButtonReleased }), modifiers,
             input switch { NavigationInput.Middle => MouseButton.Middle, NavigationInput.Right => MouseButton.Right, _ => MouseButton.Left }));
-    private static void Wheel(OverviewCanvas canvas, IPointer pointer, Point point, KeyModifiers modifiers, double delta) =>
+    private static void Wheel(Control canvas, IPointer pointer, Point point, KeyModifiers modifiers, double delta) =>
         canvas.RaiseEvent(new PointerWheelEventArgs(canvas, pointer, canvas, point, 4,
             new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.Other), modifiers, new Vector(0, delta)));
+    private static void CheckRuler(Action<string, bool> check, OverviewCanvas canvas, OverviewViewModel model, NavigationBridge bridge, IPointer pointer)
+    {
+        Pump(() => model.Grid.Count > 0);
+        double top = model.WindowTo();
+        int origin = 250 * (int)Math.Round(model.CurrentTime / 250);
+        Point At(int offset, double x = 23) => new(x, (top - model.Scene!.ScrollAxis.Position(origin + offset)) * model.PixelsPerUnit);
+        int seeks = bridge.SeekReads;
+        Press(canvas, pointer, At(-1030), 1);
+        Move(canvas, pointer, At(975));
+        check("时间尺拖动只预览，不移动时间或选择", bridge.SeekReads == seeks && bridge.RangeRequests == 0 && model.TimeRange == null);
+        Release(canvas, pointer, At(975));
+        check("复用左栏吸附到 A+ 网格，保存毫秒区间", model.TimeRange == (origin - 1000, origin + 1000) && model.PanelWidth == 276);
+        Move(canvas, pointer, At(213));
+        using (var target = new RenderTargetBitmap(new PixelSize(260, 650)))
+        {
+            target.Render(canvas);
+            target.Save(Path.Combine(AppContext.BaseDirectory, "ruler-preview.png"));
+        }
+        Press(canvas, pointer, At(1000, 55), 1);
+        Move(canvas, pointer, At(1512, 55));
+        Release(canvas, pointer, At(1512, 55));
+        check("拖动手柄只调整对应端点", model.TimeRange == (origin - 1000, origin + 1500));
+        Press(canvas, pointer, At(-760), 1);
+        Move(canvas, pointer, At(1300));
+        canvas.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+        Release(canvas, pointer, At(1300));
+        check("Esc 放弃本次时间尺拖动并保留原范围", model.TimeRange == (origin - 1000, origin + 1500));
+        Press(canvas, pointer, At(1389), 1, modifiers: KeyModifiers.Alt);
+        Move(canvas, pointer, At(-871), KeyModifiers.Alt);
+        Release(canvas, pointer, At(-871), modifiers: KeyModifiers.Alt);
+        check("Alt 暂时解除吸附，反向拖动精确到毫秒", model.TimeRange == (origin - 871, origin + 1389));
+        Press(canvas, pointer, At(510, 102), 1, modifiers: KeyModifiers.Shift);
+        Move(canvas, pointer, At(-516, 102), KeyModifiers.Shift);
+        check("Shift 从蓝色滑块内起拖不提前提交", bridge.RangeRequests == 0 && bridge.SeekReads == seeks);
+        Release(canvas, pointer, At(-516, 102), modifiers: KeyModifiers.Shift);
+        const KeyModifiers combined = KeyModifiers.Control | KeyModifiers.Shift;
+        check("框选后仍按住的 Shift 不会把复制变成快速切分", canvas.ShortcutModifiers(combined) == KeyModifiers.Control);
+        check("框选后仍按住的 Shift 不会把连续粘贴或播放改成其他操作",
+            canvas.ShortcutModifiers(combined) == KeyModifiers.Control && canvas.ShortcutModifiers(KeyModifiers.Shift) == KeyModifiers.None);
+        canvas.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyUpEvent, Key = Key.LeftShift });
+        check("松开后重新按 Shift 能触发原组合键", canvas.ShortcutModifiers(combined) == combined);
+        Pump(() => bridge.RangeRequests == 1);
+        check("Shift 松开只提交一次原生段落选择", !bridge.Append && bridge.From == origin - 500 && bridge.To == origin + 500);
+        Press(canvas, pointer, At(-20, 102), 1, modifiers: KeyModifiers.Control | KeyModifiers.Shift);
+        Release(canvas, pointer, At(1000, 102));
+        check("框选结束前已松开 Shift 不影响后续快捷键", canvas.ShortcutModifiers(combined) == combined);
+        Pump(() => bridge.RangeRequests == 2);
+        check("Ctrl+Shift 追加段落，不改变 A+ 时间", bridge.Append && bridge.From == origin && bridge.To == origin + 1000 && bridge.SeekReads == seeks);
+        Press(canvas, pointer, At(-493), 1);
+        Release(canvas, pointer, At(-493));
+        Pump(() => model.State?.Timing == origin - 500 && !model.IsNavigating);
+        check("单击时间尺仅移动判定线，保留范围与轨道位置", bridge.RangeRequests == 2 &&
+            model.TimeRange == (origin, origin + 1000) && Math.Abs(top - model.WindowTo()) < 1e-6);
+        double scroll = model.ScrollValue;
+        Press(canvas, pointer, At(0), 1);
+        Move(canvas, pointer, new Point(30, 1));
+        canvas.AdvanceDrag(0.1);
+        check("时间尺边缘持续滚动视图，未移动 A+ 时间", model.ScrollValue < scroll && bridge.Timing == origin - 500);
+        canvas.CancelRangeDrag();
+        model.SetScrollValue(scroll);
+        Move(canvas, pointer, At(0, 110));
+    }
+
     private static void CheckCustomBindings(Action<string, bool> check, OverviewCanvas canvas, OverviewViewModel model, NavigationBridge bridge, IPointer pointer)
     {
         var bindings = NavigationShortcutCatalog.Normalize(null);
@@ -554,6 +740,8 @@ internal static class OverviewSmoke
         public volatile int NoteVelocity = 30;
         public string ScrollGroup = "default";
         public int StateReads, SnapshotReads, AssetReads, SeekReads;
+        public int RangeRequests, From, To, GridReads;
+        public bool Append;
         public volatile int SeekDelay;
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
         private static string SolidPng(byte red, byte green, byte blue)
@@ -595,12 +783,28 @@ internal static class OverviewSmoke
                     object result;
                     switch (method)
                     {
-                        case "chart.info": result = new AffChartInfo { ChartId = ChartId, Revision = Revision }; break;
-                        case "selection.get": result = new SelectionSnapshot { ChartId = ChartId, Revision = Revision }; break;
+                        case "chart.info": result = new AffChartInfo { ChartId = ChartId, Revision = Revision, ChartLoaded = Loaded, SessionIsolation = true }; break;
+                        case "selection.get": result = new SelectionSnapshot { ChartId = ChartId, Revision = Revision, ChartLoaded = Loaded }; break;
+                        case "selection.range":
+                            var args = request.GetProperty("Params");
+                            if (args.GetProperty("ChartId").GetString() != ChartId || args.GetProperty("BaseRevision").GetInt64() != Revision)
+                                throw new InvalidOperationException("stale range");
+                            From = args.GetProperty("From").GetInt32();
+                            To = args.GetProperty("To").GetInt32();
+                            Append = args.GetProperty("Append").GetBoolean();
+                            Interlocked.Increment(ref RangeRequests);
+                            result = new SelectionSnapshot { ChartId = ChartId, Revision = Revision, ChartLoaded = true };
+                            break;
+                        case "grid.beatlines":
+                            Interlocked.Increment(ref GridReads);
+                            result = new BeatlineResult { ChartId = ChartId, Revision = Revision, ScrollGroup = ScrollGroup, Density = 4,
+                                Markers = Enumerable.Range(0, 121).Select(i => new BeatlineMarkerDto { Timing = i * 250, Importance = i % 4 }).ToList() };
+                            break;
                         case "navigation.state":
                             Interlocked.Increment(ref StateReads);
                             result = new NavigationState { ChartId = ChartId, Revision = Revision, ChartLoaded = Loaded,
                                 Timing = Timing, Playing = Playing, Speed = Speed, Length = 30000,
+                                BeatlineEnabled = true, BeatlineDensity = 4,
                                 NoteVelocity = NoteVelocity, BaseBpm = 100, ScrollGroup = ScrollGroup,
                                 VisibleFrom = Timing - 1000, VisibleTo = Timing + 100000 / (NoteVelocity / 3 * 2.65 / 100 * 180) };
                             break;

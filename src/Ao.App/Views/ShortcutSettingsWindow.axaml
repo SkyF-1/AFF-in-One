@@ -58,7 +58,7 @@
           <ItemsControl Classes="bindings" ItemsSource="{Binding Rows}" />
         </ScrollViewer>
       </TabItem>
-      <TabItem Header="导航">
+      <TabItem Header="谱面导览">
         <ScrollViewer>
           <ItemsControl Classes="bindings" ItemsSource="{Binding NavigationRows}" />
         </ScrollViewer>

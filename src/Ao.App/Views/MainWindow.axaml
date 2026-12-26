@@ -62,7 +62,7 @@
     </Style>
   </Window.Styles>
   <DockPanel Background="{DynamicResource AppBackground}" Margin="{Binding $parent[Window].OffScreenMargin}">
-    <views:WindowHeading DockPanel.Dock="Top" Glyph="{StaticResource AppIcon}" />
+    <views:WindowHeading DockPanel.Dock="Top" Classes="appLogo" Glyph="{StaticResource AppIcon}" />
 
     <!-- 顶部菜单栏 -->
     <Border DockPanel.Dock="Top" Background="{DynamicResource MenuBackground}">
@@ -70,6 +70,7 @@
         <Menu x:Name="MainMenu" Height="30" VerticalAlignment="Center">
 
           <MenuItem x:Name="FileMenuItem" Header="文件(_F)" SubmenuOpened="OnFileMenuSubmenuOpened">
+            <MenuItem Header="谱面库(_L)…" Click="OnOpenLibrary" />
             <MenuItem Header="打开(_K)…" InputGesture="Ctrl+O" Click="OnOpenChartFileClick" />
             <MenuItem x:Name="RecentChartsMenuItem" Header="最近所用谱面(_R)"
                       SubmenuOpened="OnRecentChartsSubmenuOpened" />
@@ -182,10 +183,11 @@
           <Ellipse Width="8" Height="8" Fill="{DynamicResource ConnectedBrush}" />
           <TextBlock Text="{Binding StatusText}" FontSize="13" />
         </StackPanel>
-        <Button Grid.Column="1" Classes="tool" x:Name="ProjectButton" Click="OnToggleProject"
-                HorizontalContentAlignment="Stretch" ToolTip.Tip="展开或收起工程信息">
+        <Button Grid.Column="1" Classes="tool" x:Name="ProjectButton" Click="OnOpenLibrary"
+                HorizontalContentAlignment="Stretch" ToolTip.Tip="打开谱面库，或拖入谱面文件夹收录"
+                AutomationProperties.Name="谱面库" DragDrop.AllowDrop="True">
           <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-            <Path Classes="glyph" Data="{StaticResource ProjectIcon}" />
+            <Path Classes="glyph" Data="{StaticResource LibraryIcon}" />
             <TextBlock Grid.Column="1" Text="{Binding Project.DisplayName}" TextTrimming="CharacterEllipsis" />
           </Grid>
         </Button>
@@ -208,7 +210,7 @@
           </Button>
           <Button Classes="tool" Classes.selected="{Binding IsEndpointTool}" Command="{Binding EndpointToolCommand}"
                   x:Name="EndpointToolButton" AutomationProperties.Name="端点编辑"
-                  ToolTip.Tip="拖动 Arc 端点自动吸附。按住 Alt 选一端，Shift 暂停吸附，Esc 取消拖动。">
+                  ToolTip.Tip="拖动端点自动吸附到 Arc。按住 Shift 吸附网格，Ctrl 自由拖动，Alt 选一端，Esc 取消。">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <Path Data="M 1,14 Q 2,6 8,6 M 11,1 Q 11,5 15,6 Q 11,7 11,11 Q 10,7 7,6 Q 10,5 11,1 Z" />
               <TextBlock Text="端点" />

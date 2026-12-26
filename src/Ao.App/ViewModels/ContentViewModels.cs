@@ -49,7 +49,7 @@ public sealed class ProjectContentViewModel : ObservableObject
     }
 
     /// <summary>工具栏中只显示最后一级工程名和难度。</summary>
-    public string DisplayName => Folder == "(未打开工程)" ? "工程" :
+    public string DisplayName => Folder == "(未打开工程)" ? "谱面库" :
         $"{Path.GetFileName(Path.TrimEndingDirectorySeparator(Folder))}  ·  {Difficulty}";
 
     /// <summary>当前 aff 路径。</summary>

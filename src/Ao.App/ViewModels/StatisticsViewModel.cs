@@ -334,28 +334,49 @@ public sealed class StatisticsViewModel : ObservableObject
     /// <summary>刷新命令。</summary>
     public AsyncRelayCommand RefreshCommand { get; }
 
+    private int _generation;
+
+    internal void ResetChart(bool loaded)
+    {
+        ++_generation;
+        _report = null;
+        _statementTree = new StatisticsTreeViewModel(Array.Empty<StatisticsTreeNode>(), 0);
+        _featureTree = new StatisticsTreeViewModel(Array.Empty<StatisticsTreeNode>(), 0);
+        Overview = Array.Empty<StatisticsDetailViewModel>();
+        Distributions = Array.Empty<StatisticsDistributionViewModel>();
+        ErrorMessage = "";
+        StatusText = "未打开谱面";
+        OnPropertyChanged(nameof(HasData));
+        OnPropertyChanged(nameof(Tree));
+        IsBusy = false;
+        if (loaded) _ = RefreshAsync();
+    }
+
     /// <summary>重新读取当前谱面。</summary>
     public async Task RefreshAsync()
     {
         if (IsBusy) return;
 
+        int generation = _generation;
         IsBusy = true;
         ErrorMessage = "";
         StatusText = "读取中…";
         try
         {
             ChartStatisticsReport report = await _load(CancellationToken.None);
+            if (_generation != generation) return;
             Apply(report);
             StatusText = $"已更新 {DateTime.Now:HH:mm:ss}";
         }
         catch (Exception ex)
         {
+            if (_generation != generation) return;
             ErrorMessage = FriendlyError(ex);
             StatusText = "读取失败";
         }
         finally
         {
-            IsBusy = false;
+            if (_generation == generation) IsBusy = false;
         }
     }
 

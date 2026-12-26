@@ -10,6 +10,7 @@ internal static class TitleBarSmoke
     internal static void Check(Window window, Action<string, bool> check)
     {
         if (!OperatingSystem.IsWindows()) return;
+        check($"{window.Title} 已加载应用窗口图标", window.Icon is not null);
         var heading = window.GetVisualDescendants().OfType<WindowHeading>().Single();
         var area = heading.FindControl<Border>("DragArea")!;
         var centre = new Point(window.Bounds.Width / 2, 17);

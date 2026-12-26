@@ -5,6 +5,20 @@ namespace Ao.Bridge.V5;
 /// <summary>谱面级身份和元信息。</summary>
 public sealed class AffChartInfo
 {
+    /// <summary>当前 A+ 键盘绑定，旧补丁不提供。</summary>
+    public List<ShortcutBindingDto>? NativeShortcuts { get; set; }
+    /// <summary>插件是否支持谱面隔离、带身份的写请求和安全加载。</summary>
+    public bool SessionIsolation { get; set; }
+
+    /// <summary>插件可按事务编号查询当前谱面的编辑结果。</summary>
+    public bool TransactionReceipts { get; set; }
+
+    /// <summary>objects.query 支持一次查询多条父弧。</summary>
+    public bool BatchChildren { get; set; }
+
+    /// <summary>宿主暂时禁止读写谱面。</summary>
+    public bool Loading { get; set; }
+
     /// <summary>本次谱面载入会话的 GUID；重新载入后变化。</summary>
     public string ChartId { get; set; } = "";
 
@@ -22,6 +36,9 @@ public sealed class AffChartInfo
 
     /// <summary>谱面音频偏移。</summary>
     public int AudioOffset { get; set; }
+
+    /// <summary>当前实际加载的是独立难度音频，旧插件未提供。</summary>
+    public bool? SeparateAudio { get; set; }
 
     /// <summary>判定线密度因子。</summary>
     public double TimingPointDensityFactor { get; set; } = 1;
@@ -61,6 +78,12 @@ public sealed class AffObjectDto
 /// <summary>选择集中的物件身份与内容。</summary>
 public sealed class SelectionSnapshot
 {
+    /// <summary>加载期间不发布中间谱面。</summary>
+    public bool Loading { get; set; }
+
+    /// <summary>旧补丁省略此字段。</summary>
+    public bool? ChartLoaded { get; set; }
+
     /// <summary>谱面会话身份。</summary>
     public string ChartId { get; set; } = "";
 
@@ -137,6 +160,9 @@ public sealed class QueryObjectsRequest
     /// <summary>只查询指定父对象的子物件。</summary>
     public long? ParentId { get; set; }
 
+    /// <summary>批量读取多条父弧的子物件，不能与 ParentId 同时使用。</summary>
+    public List<long>? ParentIds { get; set; }
+
     /// <summary>只查询指定 TimingGroup 中的物件。</summary>
     public long? TimingGroupId { get; set; }
 
@@ -192,6 +218,8 @@ public sealed class BeatlineMarkerDto
 /// <summary><c>grid.beatlines</c> 结果。</summary>
 public sealed class BeatlineResult
 {
+    /// <summary>用于对照导览当前时间组。</summary>
+    public string ScrollGroup { get; set; } = "";
     /// <summary>谱面会话身份。</summary>
     public string ChartId { get; set; } = "";
 
@@ -214,6 +242,12 @@ public sealed class BeatlineResult
 /// <summary><c>selection.set</c> 请求。</summary>
 public sealed class SelectionSetRequest
 {
+    /// <summary>选择计算所依据的版本。</summary>
+    public long BaseRevision { get; set; }
+
+    /// <summary>按原选择计算时，由宿主在替换前核对。</summary>
+    public List<long>? ExpectedIds { get; set; }
+
     /// <summary>谱面会话身份。</summary>
     public string ChartId { get; set; } = "";
 
@@ -378,9 +412,15 @@ public sealed class CreatedObject
     public long Id { get; set; }
 }
 
+/// <summary>查询回执只读取既有执行结果，不重新发送写入。</summary>
+public sealed record TransactionStatus<T>(string ChartId, string TransactionId, string State, string? Error, T? Result);
+
 /// <summary>事务结果。</summary>
 public sealed class EditTransactionResult
 {
+    /// <summary>已提交，但插件未能生成完整的变更列表。</summary>
+    public bool RefreshRequired { get; set; }
+
     /// <summary>谱面会话身份。</summary>
     public string ChartId { get; set; } = "";
 
@@ -448,6 +488,18 @@ public sealed class ChartReloaded
 /// </remarks>
 public sealed class OpenChartRequest
 {
+    /// <summary>从 SLST 读取的基准 BPM，仅在工程未设置时填充。</summary>
+    public float? BaseBpm { get; set; }
+
+    /// <summary>用户明确同意替换的原值，若工程已变更则保留。</summary>
+    public float? ReplaceBpm { get; set; }
+
+    /// <summary>确认替换时的音频来源。</summary>
+    public bool SeparateAudio { get; set; }
+
+    /// <summary>发起打开请求时的宿主谱面身份，即使未加载也有代号。</summary>
+    public string ChartId { get; set; } = "";
+
     /// <summary>谱面文件夹（包含 <c>0.aff</c> 等文件与音频）。</summary>
     public string Folder { get; set; } = "";
 
@@ -460,6 +512,12 @@ public sealed class OpenChartRequest
 /// <c>chart.open.failed</c> 事件通知。</remarks>
 public sealed class OpenChartResult
 {
+    /// <summary>当前桥接是否支持从 SLST 补齐 BPM。</summary>
+    public bool SupportsBaseBpm { get; set; }
+
+    /// <summary>是否正在异步加载。</summary>
+    public bool Loading { get; set; }
+
     /// <summary>是否已开始加载。</summary>
     public bool Accepted { get; set; }
 

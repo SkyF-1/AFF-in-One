@@ -24,8 +24,8 @@ namespace AFFinOne.AoBridge
 	/// 插件内的剪贴板：拷贝选中物件、粘贴到 A+ 当前时间轴位置，并在剪贴版模式下接管 Ctrl+X/C/V。
 	/// </summary>
 	/// <remarks>
-	/// 剪贴板只保存克隆出来的物件，不引用谱面中的活对象；每次粘贴都重新克隆，
-	/// 因此可以连续粘贴多次。整个粘贴/剪切通过一个 <see cref="BatchCommand"/> 进入 A+ 撤销栈。
+	/// 克隆保留时间组和独立 ArcTap 的父弧引用，只允许在来源谱面中使用。
+	/// 整个粘贴/剪切通过一个 <see cref="AffEditCommand"/> 进入 A+ 撤销栈。
 	/// </remarks>
 	internal static class AoClipboard
 	{
@@ -38,7 +38,31 @@ namespace AFFinOne.AoBridge
 			public ArcArc Parent;
 		}
 
-		private static readonly List<Entry> entries = new List<Entry>();
+		private static List<Entry> entries = new List<Entry>();
+		private static ArcChart sourceChart;
+
+		internal static void Clear()
+		{
+			entries.Clear();
+			sourceChart = null;
+		}
+
+		internal static bool CanPaste(ArcChart chart)
+		{
+			if (chart == null || !ReferenceEquals(sourceChart, chart) || entries.Count == 0) return false;
+			return ReferencesAlive(entries, AffObjectCodec.Membership(chart, entries.Count));
+		}
+
+		private static bool ReferencesAlive(List<Entry> items, Func<object, bool> alive)
+		{
+			foreach (Entry entry in items)
+			{
+				if (entry.Event is IHasTimingGroup grouped && grouped.TimingGroup != null &&
+					!alive(grouped.TimingGroup)) return false;
+				if (entry.Parent != null && !alive(entry.Parent)) return false;
+			}
+			return true;
+		}
 		private static ClipboardMode mode = ClipboardMode.Native;
 		private static bool copyCutDisabledByUs;
 
@@ -63,60 +87,56 @@ namespace AFFinOne.AoBridge
 		public static int CopySelection()
 		{
 			EnsureIdle();
+			int count = Store(ArcGameplayManager.Instance.Chart, AdeSelectionManager.Instance.SelectedNotes.ToArray());
+			ShowToast(count > 0 ? "已复制 " + count + " 个物件" : "没有可复制的物件，剪贴板未变");
+			return count;
+		}
 
-			ArcNote[] notes = AdeSelectionManager.Instance.SelectedNotes.ToArray();
+		internal static int Store(ArcChart chart, ArcNote[] notes)
+		{
+			return Capture(chart, notes, false);
+		}
+
+		/// <summary>把当前选择剪切到剪贴板，返回涉及的物件总数。</summary>
+		public static int CutSelection()
+		{
+			EnsureIdle();
+			int count = Capture(ArcGameplayManager.Instance.Chart, AdeSelectionManager.Instance.SelectedNotes.ToArray(), true);
+			ShowToast(count > 0 ? "已剪切 " + count + " 个物件" : "没有可剪切的物件，剪贴板未变");
+			return count;
+		}
+
+		private static int Capture(ArcChart chart, ArcNote[] notes, bool cut)
+		{
+			if (chart == null || notes.Length == 0) return 0;
 			var selected = new HashSet<ArcNote>(notes);
-			entries.Clear();
+			var alive = AffObjectCodec.Membership(chart, notes.Length);
+			var pending = new List<Entry>(notes.Length);
+			var roots = cut ? new List<ArcNote>(notes.Length) : null;
 
 			foreach (ArcNote note in notes)
 			{
+				if (!alive(note)) return 0;
 				// 父 Arc 已被选中时，它克隆出的 ArcTaps 已经包含在 Arc 里，不重复保存。
-				if (note is ArcArcTap && ((ArcArcTap)note).Arc != null && selected.Contains(((ArcArcTap)note).Arc))
-					continue;
-
 				ArcArcTap arcTap = note as ArcArcTap;
-				entries.Add(new Entry
+				if (arcTap != null && selected.Contains(arcTap.Arc)) continue;
+				roots?.Add(note);
+				pending.Add(new Entry
 				{
 					Event = note.Clone(),
 					Parent = arcTap != null ? arcTap.Arc : null
 				});
 			}
 
-			if (entries.Count == 0) return 0;
+			if (pending.Count == 0 || !ReferencesAlive(pending, alive)) return 0;
+			int min = pending.Min(entry => entry.Event.Timing);
+			foreach (Entry entry in pending) Shift(entry.Event, -(long)min);
+			int count = TotalNoteCount(pending);
 
-			int min = entries.Min(entry => entry.Event.Timing);
-			foreach (Entry entry in entries) Shift(entry.Event, -min);
-			return TotalNoteCount();
-		}
-
-		/// <summary>把当前选择剪切到剪贴板，返回涉及的物件总数。</summary>
-		public static int CutSelection()
-		{
-			int count = CopySelection();
-			if (count == 0) return 0;
-
-			ArcNote[] notes = AdeSelectionManager.Instance.SelectedNotes.ToArray();
-			var selected = new HashSet<ArcNote>(notes);
-			var commands = new List<ICommand>();
-
-			foreach (ArcNote note in notes)
-			{
-				ArcArcTap arcTap = note as ArcArcTap;
-				if (arcTap != null)
-				{
-					if (arcTap.Arc != null && selected.Contains(arcTap.Arc)) continue;
-					if (arcTap.Arc != null) commands.Add(new RemoveArcTapCommand(arcTap.Arc, arcTap));
-					continue;
-				}
-
-				commands.Add(new RemoveArcEventCommand(note));
-			}
-
-			if (commands.Count > 0)
-			{
-				AdeCommandManager.Instance.Add(new BatchCommand(commands.ToArray(), "剪切"));
-			}
-
+			// 空选择、克隆失败或剪切事务回滚都必须保留上一次成功的内容。
+			if (cut) AffTransactionPlanner.Clipboard(chart, roots, false).Submit();
+			entries = pending;
+			sourceChart = chart;
 			return count;
 		}
 
@@ -126,17 +146,18 @@ namespace AFFinOne.AoBridge
 		public static int Paste(out int timing)
 		{
 			timing = ArcGameplayManager.Instance.ChartTiming;
-			return PasteAt(timing);
+			int count = PasteAt(timing);
+			ShowToast(count > 0 ? "已在 " + timing + " ms 粘贴 " + count + " 个物件" : "剪贴板中没有可粘贴的物件");
+			return count;
 		}
 
 		/// <summary>把剪贴板内容粘贴到指定时间。</summary>
 		public static int PasteAt(int targetTiming)
 		{
 			EnsureIdle();
-			if (entries.Count == 0) return 0;
+			if (!CanPaste(ArcGameplayManager.Instance.Chart)) return 0;
 
 			var pasted = new List<ArcNote>();
-			var commands = new List<ICommand>();
 
 			foreach (Entry entry in entries)
 			{
@@ -147,33 +168,16 @@ namespace AFFinOne.AoBridge
 				ArcArcTap arcTap = note as ArcArcTap;
 				if (entry.Parent != null)
 				{
-					// 单独复制的 ArcTap：只能贴回原来的 Arc；父 Arc 已删除或超出范围时跳过。
-					if (arcTap == null) continue;
-					if (!AffObjectCodec.IsAlive(entry.Parent, ArcGameplayManager.Instance.Chart)) continue;
-					if (arcTap.Timing < entry.Parent.Timing || arcTap.Timing > entry.Parent.EndTiming) continue;
-					commands.Add(new AddArcTapCommand(entry.Parent, arcTap));
-					pasted.Add(arcTap);
-					continue;
+					if (arcTap == null || arcTap.Timing < entry.Parent.Timing || arcTap.Timing > entry.Parent.EndTiming)
+						throw new Exception("ArcTap 超出原父弧范围，本次粘贴已取消");
+					arcTap.Arc = entry.Parent;
 				}
-
-				commands.Add(new AddArcEventCommand(note));
 				pasted.Add(note);
-
-				ArcArc arc = note as ArcArc;
-				if (arc != null) pasted.AddRange(arc.ArcTaps);
 			}
 
-			if (commands.Count == 0) return 0;
-
-			AdeCommandManager.Instance.Add(new BatchCommand(commands.ToArray(), "粘贴"));
-
-			AdeSelectionManager selection = AdeSelectionManager.Instance;
-			if (selection != null)
-			{
-				foreach (ArcNote note in pasted) selection.SelectNote(note);
-			}
-
-			return pasted.Count;
+			if (pasted.Count == 0) return 0;
+			AffTransactionPlanner.Clipboard(ArcGameplayManager.Instance.Chart, pasted, true).Submit();
+			return pasted.Count + pasted.OfType<ArcArc>().Sum(arc => arc.ArcTaps.Count);
 		}
 
 		/// <summary>调用 A+ 原生的交互复制（副本预览 + 点击落点）。</summary>
@@ -193,7 +197,7 @@ namespace AFFinOne.AoBridge
 		}
 
 		/// <summary>每帧由插件在主线程调用：应用模式、接管剪贴版快捷键。</summary>
-		public static void Tick()
+		public static void Tick(bool hasClients)
 		{
 			AdeInputManager input = AdeInputManager.Instance;
 			if (input == null) return;
@@ -201,7 +205,7 @@ namespace AFFinOne.AoBridge
 			// 热键重绑期间不干预 A+ 自己的开关状态。
 			if (input.CurrentRebindingButton != null) return;
 
-			if (mode == ClipboardMode.Clipboard)
+			if (hasClients && mode == ClipboardMode.Clipboard)
 			{
 				DisableNativeActions(input);
 				PollHotkeys(input);
@@ -225,22 +229,10 @@ namespace AFFinOne.AoBridge
 			bool shift = keyboard.shiftKey.isPressed;
 			bool alt = keyboard.altKey.isPressed;
 
-			if (!shift && !alt && keyboard.xKey.wasPressedThisFrame)
-			{
-				int count = CutSelection();
-				ShowToast(count > 0 ? "已剪切 " + count + " 个物件" : "没有选中的物件");
-			}
-			else if (!shift && !alt && keyboard.cKey.wasPressedThisFrame)
-			{
-				int count = CopySelection();
-				ShowToast(count > 0 ? "已拷贝 " + count + " 个物件" : "没有选中的物件");
-			}
-			else if (!shift && !alt && keyboard.vKey.wasPressedThisFrame)
-			{
-				int timing;
-				int count = Paste(out timing);
-				ShowToast(count > 0 ? "已在 " + timing + " ms 粘贴 " + count + " 个物件" : "剪贴板为空");
-			}
+			if (shift || alt) return;
+			if (keyboard.xKey.wasPressedThisFrame) CutSelection();
+			else if (keyboard.cKey.wasPressedThisFrame) CopySelection();
+			else if (keyboard.vKey.wasPressedThisFrame) Paste(out _);
 		}
 
 		private static bool CanUseClipboard(AdeInputManager input)
@@ -312,10 +304,10 @@ namespace AFFinOne.AoBridge
 				throw new Exception("operation_busy: cancel the active A+ operation first");
 		}
 
-		private static int TotalNoteCount()
+		private static int TotalNoteCount(List<Entry> items)
 		{
 			int count = 0;
-			foreach (Entry entry in entries)
+			foreach (Entry entry in items)
 			{
 				ArcArc arc = entry.Event as ArcArc;
 				count += 1 + (arc != null ? arc.ArcTaps.Count : 0);
@@ -324,31 +316,21 @@ namespace AFFinOne.AoBridge
 			return count;
 		}
 
-		private static void Shift(ArcEvent value, int offset)
+		private static void Shift(ArcEvent value, long offset)
 		{
 			if (offset == 0) return;
-
-			ArcLongNote longNote = value as ArcLongNote;
-			if (longNote != null)
-			{
-				longNote.Timing += offset;
-				longNote.EndTiming += offset;
-
-				ArcArc arc = value as ArcArc;
-				if (arc != null)
-				{
-					foreach (ArcArcTap arcTap in arc.ArcTaps) arcTap.Timing += offset;
-				}
-
-				return;
-			}
-
-			value.Timing += offset;
+			value.Timing = checked((int)(value.Timing + offset));
+			if (value is ArcLongNote longNote)
+				longNote.EndTiming = checked((int)(longNote.EndTiming + offset));
+			if (value is ArcArc arc)
+				foreach (var child in arc.ArcTaps) child.Timing = checked((int)(child.Timing + offset));
 		}
 
 		private static void ShowToast(string message)
 		{
-			if (AdeToast.Instance != null) AdeToast.Instance.Show(message);
+			// 提示失败不能让已提交的编辑被当作失败重试。
+			try { AdeToast.Instance?.Show(message); }
+			catch (Exception ex) { Debug.LogWarning("AO 剪贴板提示失败：" + ex.Message); }
 		}
 	}
 }

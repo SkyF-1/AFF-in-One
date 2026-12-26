@@ -25,7 +25,12 @@ namespace UnityEngine
         }
         public void SetActive(bool value) { }
     }
-    public class Transform { public Transform parent; public void SetParent(Transform parent, bool world) { } }
+    public class Transform
+    {
+        public Transform parent;
+        public Vector3 localPosition;
+        public void SetParent(Transform parent, bool world) { }
+    }
     public class RectTransform : Transform
     {
         public Vector2 anchorMin, anchorMax, pivot, anchoredPosition, sizeDelta;
@@ -122,7 +127,7 @@ namespace UnityEngine.InputSystem
     public class Keyboard
     {
         public static Keyboard current = new();
-        public Controls.KeyControl escapeKey = new(), altKey = new(), shiftKey = new();
+        public Controls.KeyControl escapeKey = new(), altKey = new(), shiftKey = new(), ctrlKey = new();
     }
     public class Mouse
     {
@@ -150,6 +155,7 @@ namespace Arcade.Gameplay.Chart
 }
 namespace Arcade.Gameplay
 {
+    public class ArcCameraManager { public static ArcCameraManager Instance = new(); }
     public class ArcGameplayManager { public static ArcGameplayManager Instance = new(); public bool IsLoaded = true; public int ChartTiming; }
     public class ArcTimingManager
     {
@@ -186,6 +192,7 @@ namespace Arcade.Compose
     public class AdeCursorManager
     {
         public bool VisibleWhenIdle = true;
+        public bool WallPanelEnabled { get; private set; }
         public static AdeCursorManager Instance = new();
         public UnityEngine.Camera GameplayCamera = new();
         public UnityEngine.MeshCollider TrackCollider = new();
@@ -195,6 +202,15 @@ namespace Arcade.Compose
     {
         public static AdeGridManager Instance = new();
         public int AttachBeatlineTimingFromPos(float pos) => (int)pos;
+        public bool EnableVertical, EnableBeatline;
+        public UnityEngine.Transform VerticalPanel = new();
+        public bool LinesVisible { get; private set; }
+        public float X = .33f, Y = .24f;
+        // 与原生接口相同，未绘制坐标网格时不吸附。返回特定格点以验证插件使用自定义网格。
+        private void UpdateVertical() => LinesVisible = EnableVertical && AdeCursorManager.Instance.WallPanelEnabled;
+        public void Update() => UpdateVertical();
+        public float AttachVerticalX(float x) => LinesVisible ? X : x;
+        public float AttachVerticalY(float y) => LinesVisible ? Y : y;
     }
 }
 namespace Arcade.Compose.Editing

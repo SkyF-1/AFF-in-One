@@ -14,7 +14,7 @@ namespace AFFinOne.AoBridge
     /// <summary>只读导航数据与皮肤导出；所有方法在 Unity 主线程调用。</summary>
     internal sealed class NavigationBuilder
     {
-        private static string ScrollGroupId(ArcTimingGroup group) => group == null ? "default" : group.GetHashCode().ToString();
+        internal static string ScrollGroupId(ArcTimingGroup group) => group == null ? "default" : group.GetHashCode().ToString();
         private sealed class Asset
         {
             public Texture Texture;
@@ -37,6 +37,8 @@ namespace AFFinOne.AoBridge
             return new JObject
             {
                 ["NoteVelocity"] = timing != null ? timing.SettingVelocity : 30,
+                ["BeatlineEnabled"] = AdeGridManager.Instance != null && AdeGridManager.Instance.EnableBeatline,
+                ["BeatlineDensity"] = AdeGridManager.Instance != null ? AdeGridManager.Instance.BeatlineDensity : 0,
                 ["BaseBpm"] = timing != null ? timing.BaseBpm : 100,
                 ["ForwardDistance"] = 100000, ["ScrollGroup"] = ScrollGroupId(group),
                 ["VisibleFrom"] = !double.IsNaN(from) && !double.IsInfinity(from) ? (JToken)new JValue(from) : JValue.CreateNull(),

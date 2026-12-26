@@ -72,7 +72,7 @@ await server.StartAsync();
 await using var session = new ArcadeSession();
 await session.ConnectAsync("127.0.0.1", server.Port, CancellationToken.None);
 
-Check("连接后取得 ChartId", session.ChartId == FakeBridge.ChartId, session.ChartId);
+Check("连接后取得 ChartId", session.ChartId == server.ChartId, session.ChartId);
 Check("连接后取得选择集", session.Selection.Count == 1 && session.Selection[0].Id == 1);
 Check("旧版工具事件仍能识别切分", JsonSerializer.Deserialize<PointerToolState>(
     "{\"Splitting\":true}", Wire.Options)?.Mode == PointerToolMode.Split);
@@ -97,7 +97,7 @@ Check("grid.beatlines 返回细分位置",
     beatlines.Markers.Select(marker => marker.Timing).SequenceEqual(new[] { 0, 250, 500, 750, 1000 }),
     string.Join(",", beatlines.Markers.Select(marker => marker.Timing)));
 
-IReadOnlyList<long> selectedByProtocol = await session.SelectObjectsAsync(new[] { 1L }, CancellationToken.None);
+IReadOnlyList<long> selectedByProtocol = await session.SelectObjectsAsync(session.ChartId, new[] { 1L }, CancellationToken.None);
 Check("selection.set 可重新选中基准物件",
     selectedByProtocol.SequenceEqual(new[] { 1L }));
 
@@ -371,6 +371,184 @@ var allSame = await session.ChangeSelectionAsync(session.ChartId, SelectionOpera
     new[] { "tap" }, session.Selection.ToList(), CancellationToken.None);
 Check("桥接同类型全选可从空集选中全谱对应类型", allSame.Count == 2009 && allSame.All(n => n.Kind == "tap"));
 
+// 与普通路径共用真实的 ArcadeSession 和 EditService，仅在模拟宿主指定的帧更改身份或版本。
+async Task<bool> Rejected(Func<Task> operation)
+{
+    try { await operation(); return false; }
+    catch (BridgeException) { return true; }
+}
+
+server.SelectArcWithArctap();
+var initial = session.CurrentChart!;
+var group = await editService.CreateReferenceGroupAsync("原谱基准", default);
+var single = new DockRequest(DockEditKind.Single, ArcEndpoint.Both, DockCycleMode.OneWay, new[] { group });
+await session.CopySelectionAsync(default);
+Check("剪贴板请求携带来源谱面", server.LastActionChart == initial.ChartId);
+await session.UndoAsync(default);
+await session.RefreshSelectionAsync(default);
+await session.RedoAsync(default);
+await session.RefreshSelectionAsync(default);
+Check("撤销重做保留会话和吸附基准", session.CurrentChart == initial && !initial.Ended.IsCancellationRequested &&
+    (await editService.SelectReferenceAsync(group, default)).SequenceEqual(new[] { 1L }));
+int attempts = server.CommitAttempts;
+var splitParameters = new Dictionary<string, double> { [EditService.PartsKey] = 2 };
+foreach (string method in new[] { "objects.query", "grid.beatlines", "objects.get" })
+{
+    server.AdvanceOnRead = method;
+    bool blocked = await Rejected(() => method switch
+    {
+        "objects.get" => editService.ApplyDockAsync(single, default),
+        "grid.beatlines" => editService.ApplySplitAsync(SplitEditKind.BeatSubdivision, splitParameters, default),
+        _ => editService.ApplySplitAsync(SplitEditKind.ByParts, splitParameters, default)
+    });
+    Check($"{method} 遇到新版本拒绝旧数据且不提交", blocked && server.CommitAttempts == attempts);
+}
+server.AdvanceOnRead = "objects.query";
+Check("缩放中途修改不能借用新版本号提交", await Rejected(() =>
+    editService.ApplyTransformAsync(TransformEditKind.ScaleTime, new Dictionary<string, double>(), default)) &&
+    server.CommitAttempts == attempts);
+server.ReloadOnRead = "objects.query";
+Check("切分读取子物件时换谱直接取消", await Rejected(() =>
+    editService.ApplySplitAsync(SplitEditKind.ByParts, splitParameters, default)) && server.CommitAttempts == attempts);
+await session.RefreshSelectionAsync(default);
+Check("相同文件重新加载也结束旧会话", initial.Ended.IsCancellationRequested && session.CurrentChart != initial);
+Check("同号 Arc 无法复用旧基准", !(await editService.ApplyDockAsync(single, default)).Success &&
+    await Rejected(() => editService.SelectReferenceAsync(group, default)) && server.CommitAttempts == attempts);
+server.ReloadOnRead = "selection.get";
+Check("初次读取选择时换谱不会在新谱上执行平移", await Rejected(() =>
+    editService.ApplyTransformAsync(TransformEditKind.Translate, new Dictionary<string, double>(), default)) &&
+    server.CommitAttempts == attempts);
+var beforeOpen = session.CurrentChart!;
+server.Loading = true;
+var opening = await session.OpenChartAsync(@"D:\chart", 3, default);
+Check("加载期间冻结编辑并清空旧数据", opening.Loading && session.IsLoading && !session.CanEdit &&
+    beforeOpen.Ended.IsCancellationRequested && session.Selection.Count == 0 && session.Project.AffPath == null &&
+    await Rejected(() => session.PasteSelectionAsync(default)) && await Rejected(() => session.UndoAsync(default)) &&
+    server.LastOpenChart?.ChartId == beforeOpen.ChartId);
+server.ChartId = "other-difficulty";
+server.Difficulty = 3;
+server.Loading = false;
+await session.RefreshSelectionAsync(default);
+Check("同一工程切换难度获得独立会话", session.CanEdit && session.ChartId == server.ChartId && session.Project.Difficulty == 3);
+bool staleShortcut = false;
+session.ShortcutInvoked += (_, _) => staleShortcut = true;
+server.OldEventId = initial.ChartId;
+await session.RefreshSelectionAsync(default);
+await session.RefreshSelectionAsync(default);
+Check("旧重载通知和旧快捷键无法覆盖当前会话", !staleShortcut && session.ChartId == server.ChartId && session.Revision < 9999);
+server.Difficulty = 2;
+server.ChartId = "back-to-first";
+await session.RefreshSelectionAsync(default);
+Check("回到原文件仍不能重新选中旧基准", await Rejected(() => editService.SelectReferenceAsync(group, default)));
+server.PrepareFilterScenario();
+server.SetSelection(1);
+server.ChildPageLimit = 1000;
+EditOutcome paged = await editService.ApplySplitAsync(SplitEditKind.ByParts, splitParameters, default);
+Check("切分完整读取所有子物件页后才级联删除", paged.Success && server.FilterQueryCount == 3 &&
+    server.LastTransaction!.Operations.Count(op => op.Op == "create" && op.Kind == "arctap") == 2008);
+server.PrepareFilterScenario();
+server.SetSelection(1, 6, 8);
+server.ChildPageLimit = 10000;
+EditOutcome scaledBatch = await editService.ApplyTransformAsync(TransformEditKind.ScaleTime, new Dictionary<string, double>(), default);
+var instant = server.LastTransaction!.Operations.Single(op => op.Id == 8).Changes!.Value;
+Check("三条 Arc 的 2009 个子物件一次读全", scaledBatch.Success && server.FilterQueryCount == 1 &&
+    server.LastTransaction.Operations.Count(op => op.ExpectedKind == "arctap") == 2009);
+Check("1 倍缩放不延长零时长 Arc", instant.GetProperty("Timing").GetInt32() == instant.GetProperty("EndTiming").GetInt32());
+server.ChildPageLimit = 1000;
+server.BadCursor = true;
+attempts = server.CommitAttempts;
+try
+{
+    await editService.ApplySplitAsync(SplitEditKind.ByParts, splitParameters, default);
+    Check("异常分页时不提交", false);
+}
+catch (InvalidOperationException) { Check("异常分页时不提交", server.CommitAttempts == attempts); }
+server.BadCursor = false;
+var mixed = await editService.ApplySplitAsync(SplitEditKind.ByParts, splitParameters, default);
+Check("混合切分跳过零时长 Arc", mixed.Success && mixed.Applied == 2 && server.LastTransaction!.Operations.All(op => op.Id != 8));
+var oldConnection = session.CurrentChart!;
+await session.DisconnectAsync();
+Check("断线结束会话并清空谱面信息", session.CurrentChart == null && oldConnection.Ended.IsCancellationRequested &&
+    session.Selection.Count == 0 && session.Project.AffPath == null && !session.CanEdit);
+await using (var legacy = new FakeBridge { SupportsIsolation = false })
+{
+    await legacy.StartAsync();
+    await session.ConnectAsync("127.0.0.1", legacy.Port, default);
+    Check("重连旧插件仅浏览，不能打开或写入", session.IsConnected && !session.CanEdit && session.Selection.Count > 0 &&
+        await Rejected(() => session.OpenChartAsync(@"D:\chart", 3, default)) &&
+        await Rejected(() => session.PasteSelectionAsync(default)) && legacy.LastOpenChart == null);
+}
+
+static async Task<bool> UntilAsync(Func<bool> predicate, int milliseconds = 4000)
+{
+    var elapsed = Stopwatch.StartNew();
+    while (!predicate() && elapsed.ElapsedMilliseconds < milliseconds) await Task.Delay(25);
+    return predicate();
+}
+
+await using (var reconnect = new FakeBridge { BatchChildren = false })
+await using (var recovery = new ArcadeSession())
+{
+    await reconnect.StartAsync();
+    await recovery.ConnectAsync("127.0.0.1", reconnect.Port, default);
+    var service = new EditService(recovery);
+    reconnect.PrepareDualDockScenario();
+    await service.ApplyTransformAsync(TransformEditKind.ScaleTime, new Dictionary<string, double>(), default);
+    Check("未声明批量读取能力时逐父弧查询", reconnect.FilterQueryCount == 2);
+    Check("客户端请求携带到期时间", reconnect.Deadlines >= 5);
+    reconnect.SelectArcWithArctap();
+    using var alreadyCancelled = new CancellationTokenSource();
+    alreadyCancelled.Cancel();
+    try { await recovery.UndoAsync(alreadyCancelled.Token); }
+    catch (OperationCanceledException) { }
+    Check("发出前取消不会进入历史或查询回执", reconnect.HistoryCalls == 0 && reconnect.ReceiptReads == 0);
+
+    reconnect.FailAfterWrite = true;
+    var pasted = await recovery.PasteSelectionAsync(default);
+    Check("粘贴提交成功后刷新失败只暂停编辑", pasted.Count == 1 && recovery.IsSynchronizing && !recovery.CanEdit &&
+        await Rejected(() => recovery.UndoAsync(default)));
+    reconnect.FailSelection = false;
+    Check("轮询恢复后重新允许编辑", await UntilAsync(() => recovery.CanEdit && !recovery.IsSynchronizing));
+
+    int written = reconnect.TransactionCount;
+    reconnect.LoseReply = true;
+    var recovered = await service.ApplyTransformAsync(TransformEditKind.ScaleTime, new Dictionary<string, double>(), default);
+    Check("超时丢回包通过回执恢复且写入只有一次", recovered.Success &&
+        reconnect.ReceiptReads == 1 && reconnect.TransactionCount == written + 1 && reconnect.CommitAttempts == written + 1);
+    reconnect.RejectWrite = true;
+    try
+    {
+        await service.ApplyTransformAsync(TransformEditKind.ScaleTime, new Dictionary<string, double>(), default);
+        Check("丢失拒绝回包", false);
+    }
+    catch (BridgeException ex)
+    {
+        Check("回执明确拒绝时反馈真实原因", ex.Message == "rejected-by-host" &&
+            reconnect.ReceiptReads == 2 && reconnect.TransactionCount == written + 1);
+    }
+    var prior = recovery.CurrentChart!;
+    int reconnectCount = 0;
+    recovery.Reconnected += () => Interlocked.Increment(ref reconnectCount);
+    reconnect.DropConnection = true;
+    try { await recovery.UndoAsync(default); Check("撤销发送后断线", false); }
+    catch (UnknownEditResultException) { Check("撤销发送后断线明确提示尚未确认", true); }
+    Check("重连只核对回执，旧会话失效，撤销不再发送", await UntilAsync(() => reconnectCount == 1) &&
+        recovery.CanEdit && prior.Ended.IsCancellationRequested && recovery.CurrentChart != prior &&
+        reconnect.ReceiptReads == 3 && reconnect.HistoryCalls == 1 && reconnect.ClientCount == 2);
+    reconnect.DropConnection = true;
+    try { await recovery.RedoAsync(default); } catch (UnknownEditResultException) { }
+    reconnect.ChartId = "loaded-during-outage";
+    Check("断线期间换谱不会查询旧回执或重发原命令", await UntilAsync(() => reconnectCount == 2) &&
+        recovery.ChartId == reconnect.ChartId && reconnect.ReceiptReads == 3 && reconnect.HistoryCalls == 2);
+    reconnect.DropConnection = true;
+    try { await recovery.RedoAsync(default); } catch (UnknownEditResultException) { }
+    await UntilAsync(() => recovery.Connection == Ao.Core.ConnectionState.Reconnecting);
+    await recovery.DisconnectAsync();
+    await Task.Delay(800);
+    Check("手动断开取消待执行的重连", reconnect.ClientCount == 3 && recovery.CurrentChart == null &&
+        recovery.Connection == Ao.Core.ConnectionState.Disconnected);
+}
+
 Console.WriteLine();
 Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} TEST(S) FAILED");
 return failures == 0 ? 0 : 1;
@@ -378,7 +556,29 @@ return failures == 0 ? 0 : 1;
 
 internal sealed class FakeBridge : IAsyncDisposable
 {
-    public const string ChartId = "chart-test";
+    public string ChartId { get; set; } = "chart-test";
+    public bool SupportsIsolation { get; init; } = true;
+    public bool BatchChildren { get; init; } = true;
+    public bool LoseReply { get; set; }
+    public bool DropConnection { get; set; }
+    public bool FailAfterWrite { get; set; }
+    public bool FailSelection { get; set; }
+    public bool BadCursor { get; set; }
+    public bool RejectWrite { get; set; }
+    public int ReceiptReads { get; private set; }
+    public int HistoryCalls { get; private set; }
+    public int ClientCount { get; private set; }
+    public int Deadlines { get; private set; }
+    private string? _lastId;
+    private object? _lastResult;
+    public bool Loading { get; set; }
+    public int Difficulty { get; set; } = 2;
+    public int CommitAttempts { get; private set; }
+    public int ChildPageLimit { get; set; } = 10000;
+    public string? AdvanceOnRead { get; set; }
+    public string? ReloadOnRead { get; set; }
+    public string? OldEventId { get; set; }
+    public string? LastActionChart { get; private set; }
 
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _cts = new();
@@ -493,16 +693,25 @@ internal sealed class FakeBridge : IAsyncDisposable
 
     private async Task AcceptLoopAsync()
     {
-        _client = await _listener.AcceptTcpClientAsync(_cts.Token);
-        NetworkStream stream = _client.GetStream();
-        _writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-        using var reader = new StreamReader(stream, new UTF8Encoding(false));
-
-        string? line;
-        while ((line = await reader.ReadLineAsync(_cts.Token)) != null)
+        while (!_cts.IsCancellationRequested)
         {
-            if (line.Length == 0) continue;
-            Handle(line);
+            using var client = await _listener.AcceptTcpClientAsync(_cts.Token);
+            ClientCount++;
+            _client = client;
+            NetworkStream stream = client.GetStream();
+            _writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+            using var reader = new StreamReader(stream, new UTF8Encoding(false));
+            try
+            {
+                while (await reader.ReadLineAsync(_cts.Token) is { } line)
+                {
+                    if (line.Length == 0) continue;
+                    Handle(line);
+                    if (!client.Connected) break;
+                }
+            }
+            catch (IOException) { }
+            catch (ObjectDisposedException) { }
         }
     }
 
@@ -514,8 +723,42 @@ internal sealed class FakeBridge : IAsyncDisposable
         string method = root.GetProperty("Method").GetString() ?? "";
         JsonElement parameters = root.TryGetProperty("Params", out JsonElement p) ? p : default;
 
+        if (root.TryGetProperty("DeadlineUtcMs", out var deadline) && deadline.GetInt64() > 0) Deadlines++;
+        if (AdvanceOnRead == method)
+        {
+            AdvanceOnRead = null;
+            _revision++;
+        }
+        if (ReloadOnRead == method)
+        {
+            ReloadOnRead = null;
+            ChartId = Guid.NewGuid().ToString("N");
+        }
+        if (OldEventId is { } oldId && method == "selection.get")
+        {
+            OldEventId = null;
+            Write(new { Event = "chart.reloaded", Data = new { ChartId = oldId, Revision = 9999 } });
+            Write(new { Event = "shortcut.invoked", Data = new { ChartId = oldId, Action = "old" } });
+        }
         switch (method)
         {
+            case "undo":
+            case "redo":
+            case "clipboard.copy":
+            case "clipboard.paste":
+                LastActionChart = parameters.GetProperty("ChartId").GetString();
+                if (method is "undo" or "redo") { HistoryCalls++; _revision++; }
+                if (method == "clipboard.copy") Respond(id, new { Count = 1 });
+                else Commit(id, parameters.GetProperty("TransactionId").GetString()!, new { Count = 1 });
+                break;
+            case "edit.status":
+                ReceiptReads++;
+                string? receiptId = parameters.GetProperty("TransactionId").GetString();
+                bool found = receiptId == _lastId && parameters.GetProperty("ChartId").GetString() == ChartId;
+                Respond(id, new { ChartId, TransactionId = receiptId,
+                    State = !found ? "unknown" : _lastResult == null ? "rejected" : "committed",
+                    Error = _lastResult == null ? "rejected-by-host" : null, Result = found ? _lastResult : null });
+                break;
             case "ping":
                 if (_pingDelay > TimeSpan.Zero && !_pingDelayApplied)
                 {
@@ -527,6 +770,9 @@ internal sealed class FakeBridge : IAsyncDisposable
             case "chart.info":
                 Respond(id, new AffChartInfo
                 {
+                    SessionIsolation = SupportsIsolation,
+                    TransactionReceipts = SupportsIsolation,
+                    BatchChildren = BatchChildren,
                     ChartId = ChartId,
                     Revision = _revision,
                     ChartLoaded = true,
@@ -535,12 +781,18 @@ internal sealed class FakeBridge : IAsyncDisposable
                 });
                 break;
             case "selection.get":
+                if (FailSelection)
+                {
+                    Write(new { Id = id, Ok = false, Error = "injected selection error" });
+                    break;
+                }
                 Respond(id, new Ao.Bridge.V5.SelectionSnapshot
                 {
                     ChartId = ChartId,
                     Revision = _revision,
-                    AffPath = @"D:\chart\2.aff",
-                    Difficulty = 2,
+                    Loading = Loading, ChartLoaded = !Loading,
+                    AffPath = $@"D:\chart\{Difficulty}.aff",
+                    Difficulty = Difficulty,
                     Ids = _selection.ToList(),
                     Objects = _selection.Select(key => _objects[key]).ToList()
                 });
@@ -573,7 +825,7 @@ internal sealed class FakeBridge : IAsyncDisposable
                 LastOpenChart = JsonSerializer.Deserialize<OpenChartRequest>(parameters.GetRawText(), Wire.Options);
                 Respond(id, new OpenChartResult
                 {
-                    Accepted = true,
+                    Accepted = true, Loading = Loading,
                     Folder = LastOpenChart?.Folder,
                     Difficulty = LastOpenChart?.Difficulty ?? -1,
                     AffPath = LastOpenChart == null
@@ -596,8 +848,11 @@ internal sealed class FakeBridge : IAsyncDisposable
         }
 
         long? parentId = parameters.TryGetProperty("ParentId", out JsonElement parentEl) ? parentEl.GetInt64() : null;
+        var parents = parameters.TryGetProperty("ParentIds", out var parentIds)
+            ? parentIds.EnumerateArray().Select(p => p.GetInt64()).ToHashSet() : null;
         List<AffObjectDto> objects = _objects.Values
             .Where(obj => kinds == null || kinds.Contains(obj.Kind))
+            .Where(obj => parents == null || obj.ParentId.HasValue && parents.Contains(obj.ParentId.Value))
             .Where(obj => !parentId.HasValue || obj.ParentId == parentId)
             .OrderBy(obj => obj.Timing)
             .ThenBy(obj => obj.Id)
@@ -614,6 +869,7 @@ internal sealed class FakeBridge : IAsyncDisposable
             objects = objects.Where(obj => obj.Timing > timing || obj.Timing == timing && obj.Id > objectId).ToList();
         }
         int limit = parameters.TryGetProperty("Limit", out var limitValue) ? limitValue.GetInt32() : 2000;
+        if (parentId.HasValue || parents != null) limit = Math.Min(limit, ChildPageLimit);
         bool hasMore = objects.Count > limit;
         objects = objects.Take(limit).ToList();
         FilterQueryCount++;
@@ -628,7 +884,7 @@ internal sealed class FakeBridge : IAsyncDisposable
             ChartId = ChartId,
             Revision = _revision,
             Objects = objects,
-            Next = hasMore ? new QueryCursor { Timing = objects[^1].Timing!.Value, Id = objects[^1].Id } : null
+            Next = hasMore ? new QueryCursor { Timing = objects[^1].Timing!.Value, Id = BadCursor ? -1 : objects[^1].Id, KindRank = 4 } : null
         });
     }
 
@@ -650,6 +906,14 @@ internal sealed class FakeBridge : IAsyncDisposable
 
     private void SetSelection(long id, JsonElement parameters)
     {
+        if (parameters.GetProperty("ChartId").GetString() != ChartId ||
+            parameters.GetProperty("BaseRevision").GetInt64() != _revision ||
+            parameters.TryGetProperty("ExpectedIds", out var expected) &&
+            !_selection.ToHashSet().SetEquals(expected.EnumerateArray().Select(v => v.GetInt64())))
+        {
+            Write(new { Id = id, Ok = false, Error = "选择已变化" });
+            return;
+        }
         _selection.Clear();
         if (parameters.TryGetProperty("Ids", out JsonElement ids))
         {
@@ -671,7 +935,15 @@ internal sealed class FakeBridge : IAsyncDisposable
     private void Transaction(long requestId, JsonElement parameters)
     {
         EditTransactionRequest request = parameters.Deserialize<EditTransactionRequest>(Wire.Options)!;
+        CommitAttempts++;
         LastTransaction = request;
+        if (RejectWrite)
+        {
+            RejectWrite = false;
+            _lastId = request.TransactionId;
+            _lastResult = null;
+            return;
+        }
 
         if (request.ChartId != ChartId)
         {
@@ -756,7 +1028,7 @@ internal sealed class FakeBridge : IAsyncDisposable
             _selection.RemoveAll(key => !_objects.ContainsKey(key));
         }
 
-        Respond(requestId, new EditTransactionResult
+        Commit(requestId, request.TransactionId, new EditTransactionResult
         {
             ChartId = ChartId,
             Revision = _revision,
@@ -765,6 +1037,16 @@ internal sealed class FakeBridge : IAsyncDisposable
             DeletedIds = deleted,
             SelectionIds = _selection.ToList()
         });
+    }
+
+    private void Commit(long id, string transactionId, object result)
+    {
+        _lastId = transactionId;
+        _lastResult = result;
+        if (FailAfterWrite) { FailAfterWrite = false; FailSelection = true; }
+        if (DropConnection) { DropConnection = false; _client!.Close(); return; }
+        if (LoseReply) { LoseReply = false; return; }
+        Respond(id, result);
     }
 
     private void Respond(long id, object result)

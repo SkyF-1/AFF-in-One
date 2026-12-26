@@ -99,7 +99,8 @@ public sealed class EditContentViewModel : ObservableObject
     /// <summary>当前已连接。</summary>
     public bool Connected { get; private set; }
     /// <summary>执行期间锁定参数。</summary>
-    public bool CanEdit => Connected && !_busy;
+    public bool CanEdit => Connected && !_busy && _unavailable == null;
+    private string? _unavailable;
     /// <summary>当前操作的目标数。</summary>
     public string ApplyLabel
     {
@@ -118,6 +119,7 @@ public sealed class EditContentViewModel : ObservableObject
         get
         {
             if (!Connected || _busy) return "";
+            if (_unavailable != null) return _unavailable;
             if (_failed) return _feedback;
             if (_arcCount == 0) return "请在 A+ 中选择 Arc";
             if (CurrentContent == Dock)
@@ -143,9 +145,10 @@ public sealed class EditContentViewModel : ObservableObject
         OnPropertyChanged(nameof(ApplyLabel));
     }
 
-    internal void SetContext(bool connected, bool busy, int arcCount)
+    internal void SetContext(bool connected, bool busy, int arcCount, string? unavailable)
     {
-        if (Connected == connected && _busy == busy && _arcCount == arcCount) return;
+        if (Connected == connected && _busy == busy && _arcCount == arcCount && _unavailable == unavailable) return;
+        _unavailable = unavailable;
         if (Connected != connected || busy || _arcCount != arcCount)
         {
             _feedback = "";
@@ -589,6 +592,13 @@ public sealed class DockEditorViewModel : ObservableObject
 
     /// <summary>下一个基准组的默认名称。</summary>
     public string NextReferenceName => $"基准 {_nextReferenceNumber++}";
+
+    internal void ClearReferences()
+    {
+        SelectedReference = ReferenceA = ReferenceB = null;
+        ReferenceGroups.Clear();
+        _nextReferenceNumber = 1;
+    }
 
     /// <summary>把新建的基准组加入列表。</summary>
     public void AddReference(DockReferenceGroupViewModel group)

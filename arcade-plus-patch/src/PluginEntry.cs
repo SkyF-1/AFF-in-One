@@ -10,7 +10,7 @@ namespace AFFinOne.AoBridge
 	/// BepInEx 插件入口：创建并驱动 <see cref="BridgeCore"/>。
 	/// </summary>
 	/// <remarks>
-	/// 这里只做三件事：创建核心、在 <c>Update</c> 里驱动它、在销毁时停掉它。
+	/// 负责创建核心、转发 Unity 更新和焦点事件、在销毁时停掉它。
 	/// 所有业务逻辑都在 <see cref="BridgeCore"/> 中，因此核心不依赖 BepInEx，便于单独测试与复用。
 	/// <para>启动参数（可选）：<c>--ao-bridge=40513</c> 指定端口（默认 40513）。</para>
 	/// </remarks>
@@ -24,7 +24,7 @@ namespace AFFinOne.AoBridge
 		public const string PluginName = "AFF in One — AO Bridge";
 
 		/// <summary>插件版本。</summary>
-		public const string PluginVersion = "1.10.0";
+		public const string PluginVersion = "1.16.0";
 
 		private BridgeCore core;
 
@@ -39,6 +39,11 @@ namespace AFFinOne.AoBridge
 		private void Update()
 		{
 			if (core != null) core.Tick();
+		}
+
+		private void OnApplicationFocus(bool focused)
+		{
+			core?.OnFocus(focused);
 		}
 
 		/// <summary>退出时尽早停止桥线程，避免 Mono 关闭域时仍有后台线程在运行。</summary>

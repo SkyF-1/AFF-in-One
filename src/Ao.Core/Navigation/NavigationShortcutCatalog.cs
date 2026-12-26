@@ -45,7 +45,11 @@ public enum NavigationScope
     /// <summary>滑块外的轨道。</summary>
     Track,
     /// <summary>可视区域滑块。</summary>
-    Slider
+    Slider,
+    /// <summary>左侧时间尺。</summary>
+    Ruler,
+    /// <summary>轨道与滑块，排除时间尺。</summary>
+    Lanes
 }
 /// <summary>导航操作及其默认绑定。</summary>
 public sealed record NavigationShortcutDefinition(string Id, string DisplayName, NavigationTrigger Trigger, NavigationScope Scope, string DefaultGesture);
@@ -93,6 +97,12 @@ public static class NavigationShortcutCatalog
     public const string ScrollTime = "scrollTime";
     /// <summary>改变音符流速。</summary>
     public const string ChangeVelocity = "changeVelocity";
+    /// <summary>时间尺定位与划定范围。</summary>
+    public const string TimeRange = "timeRange";
+    /// <summary>按 A+ 段落选择规则替换选择。</summary>
+    public const string SelectRange = "selectRange";
+    /// <summary>将段落中的物件追加到当前选择。</summary>
+    public const string AppendRange = "appendRange";
     /// <summary>所有导航操作。</summary>
     public static IReadOnlyList<NavigationShortcutDefinition> All { get; } = new[]
     {
@@ -102,7 +112,10 @@ public static class NavigationShortcutCatalog
         new NavigationShortcutDefinition(SummonSlider, "双击呼叫滑块", NavigationTrigger.DoubleClick, NavigationScope.Canvas, "Left"),
         new NavigationShortcutDefinition(ZoomView, "纵向缩放视图", NavigationTrigger.Wheel, NavigationScope.Canvas, "Wheel"),
         new NavigationShortcutDefinition(ScrollTime, "滚动 A+ 时间", NavigationTrigger.Wheel, NavigationScope.Canvas, "Shift+Wheel"),
-        new NavigationShortcutDefinition(ChangeVelocity, "调整音符流速", NavigationTrigger.Wheel, NavigationScope.Canvas, "Ctrl+Wheel")
+        new NavigationShortcutDefinition(ChangeVelocity, "调整音符流速", NavigationTrigger.Wheel, NavigationScope.Canvas, "Ctrl+Wheel"),
+        new NavigationShortcutDefinition(TimeRange, "时间尺定位 / 划定范围", NavigationTrigger.Drag, NavigationScope.Ruler, "Left"),
+        new NavigationShortcutDefinition(SelectRange, "框选段落物件", NavigationTrigger.Drag, NavigationScope.Lanes, "Shift+Left"),
+        new NavigationShortcutDefinition(AppendRange, "追加段落物件", NavigationTrigger.Drag, NavigationScope.Lanes, "Ctrl+Shift+Left")
     };
     /// <summary>补齐旧设置并规范化有效组合，保留显式禁用。</summary>
     public static Dictionary<string, string> Normalize(IReadOnlyDictionary<string, string>? bindings)
@@ -115,8 +128,18 @@ public static class NavigationShortcutCatalog
                 gesture.Input != NavigationInput.None && (gesture.Input == NavigationInput.Wheel) != (action.Trigger == NavigationTrigger.Wheel)) text = action.DefaultGesture;
             NavigationGesture.TryParse(text, out var parsed); result[action.Id] = parsed.ToString();
         }
+        // 升级时已有自定义手势优先，避免新增默认值覆盖用户的拖动操作。
+        if (bindings != null)
+            foreach (var action in All.Where(a => a.Scope is NavigationScope.Ruler or NavigationScope.Lanes))
+                if (!bindings.ContainsKey(action.Id) && All.Any(b => bindings.ContainsKey(b.Id) &&
+                    Overlaps(action, b) && result[action.Id] == result[b.Id])) result[action.Id] = "";
         return result;
     }
+
+    private static bool Overlaps(NavigationShortcutDefinition a, NavigationShortcutDefinition b)
+        => a.Trigger == b.Trigger && (a.Scope == b.Scope || a.Scope == NavigationScope.Canvas || b.Scope == NavigationScope.Canvas ||
+            a.Scope != NavigationScope.Ruler && b.Scope != NavigationScope.Ruler &&
+            (a.Scope == NavigationScope.Lanes || b.Scope == NavigationScope.Lanes));
     /// <summary>同类输入与重叠命中范围的冲突；轨道与滑块可共用左键。</summary>
     public static string? FindConflict(IReadOnlyDictionary<string, string> bindings)
     {
@@ -125,8 +148,8 @@ public static class NavigationShortcutCatalog
         for (int j = i + 1; j < All.Count; j++)
         {
             var a = All[i]; var b = All[j];
-            if (a.Trigger != b.Trigger || a.Scope != b.Scope && a.Scope != NavigationScope.Canvas && b.Scope != NavigationScope.Canvas) continue;
-            if (normalized[a.Id].Length > 0 && normalized[a.Id] == normalized[b.Id]) return $"“{a.DisplayName}”与“{b.DisplayName}”的导航绑定冲突。";
+            if (!Overlaps(a, b)) continue;
+            if (normalized[a.Id].Length > 0 && normalized[a.Id] == normalized[b.Id]) return $"“{a.DisplayName}”与“{b.DisplayName}”的谱面导览快捷键冲突。";
         }
         return null;
     }

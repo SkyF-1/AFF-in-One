@@ -56,15 +56,17 @@ internal static class WindowLifecycleSmoke
         var columns = selection.FindControl<Panel>("ColumnHeaders")!.Children;
         check("宽表格显示全部列", columns.Count == 8 && columns.All(c => c.IsVisible));
         void Toggle(string name) => main.FindControl<Button>(name)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Toggle("ProjectButton");
+        LibrarySmoke.Run(main, model, desktop, check);
+        var project = model.Panels.Single(p => p.Id == "project");
+        model.TogglePanelCommand.Execute(project);
         Toggle("LogButton");
         Dispatcher.UIThread.RunJobs();
         main.UpdateLayout();
-        check("工具栏展开工程和日志，表格按可用宽度收起次要列", model.HasLeftPanel && model.HasBottomPanel &&
+        check("菜单展开工程、工具栏展开日志后，表格按可用宽度收起次要列", model.HasLeftPanel && model.HasBottomPanel &&
             columns[0].IsVisible && columns[1].IsVisible && !columns[7].IsVisible &&
             columns.Last(c => c.IsVisible).Bounds.Right >= selection.Bounds.Width - 6);
-        Toggle("ProjectButton");
-        check("再次点击收起工程", !model.HasLeftPanel);
+        model.TogglePanelCommand.Execute(project);
+        check("再次点击窗口菜单收起工程", !model.HasLeftPanel);
         LogPanelSmoke.Check(main, model, check);
         var edit = model.RightPanel!;
         var log = model.BottomPanel!;
@@ -147,7 +149,7 @@ internal static class WindowLifecycleSmoke
         check("重新读取工作区保留位置、置顶和贴边", Restored(Floating(edit)) &&
             Floating(overview).IsRightSnapped && Floating(overview).Topmost);
 
-        using var bridge = new SelectionFilterBridge { HoldEdits = true };
+        using var bridge = new SelectionFilterBridge { HoldEdits = true, Chart = LibrarySmoke.ActiveChart() };
         model.Preferences.Connection.Host = "127.0.0.1";
         model.Preferences.Connection.Port = bridge.Port;
         model.ConnectCommand.Execute(null);
@@ -160,6 +162,22 @@ internal static class WindowLifecycleSmoke
             table.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Arc" && t.IsEffectivelyVisible) &&
             model.Project.DisplayName.Contains("Aurora") && model.Project.DisplayName.Contains("Future"));
         Preview(main, "workspace-connected");
+        LibrarySmoke.CheckActive(main, desktop, check);
+        var expand = main.GetVisualDescendants().OfType<OverviewView>().Single().FindControl<Button>("ExpandChart")!;
+        check("谱面导览右上角提供展开入口", expand.IsEffectivelyVisible && expand.IsEffectivelyEnabled &&
+            expand.Command == model.Overview.OpenFullChartCommand);
+        // 从按钮的输入处理进入 OnClick，单独广播 Click 事件不会执行绑定命令。
+        void Expand() => expand.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        Expand();
+        Dispatcher.UIThread.RunJobs();
+        var full = desktop.Windows.OfType<FullChartWindow>().Single();
+        full.UpdateLayout();
+        TitleBarSmoke.Check(full, check);
+        Expand();
+        Dispatcher.UIThread.RunJobs();
+        check("重复展开只激活已有窗口并共享同一谱面", full.Title == "完整谱面" &&
+            desktop.Windows.OfType<FullChartWindow>().Single() == full &&
+            full.FindControl<FullChartCanvas>("Chart")!.Scene == model.Overview.Scene);
         model.PreviewTheme(ThemePreference.Dark);
         ControlStyleSmoke.CheckEditor(main, check);
         model.PreviewTheme(ThemePreference.Light);
@@ -184,7 +202,7 @@ internal static class WindowLifecycleSmoke
         PumpUntil(() => exits == 1 && bridge.Disconnected, 4000);
         check("退出时取消在途编辑，断开桥接，重复关闭只退出一次",
             !model.IsConnected && !model.Busy && model.DisposeAsync().IsCompletedSuccessfully && exits == 1);
-        check("主窗口退出无残留浮窗或统计窗口", desktop.Windows.Count == 0);
+        check("主窗口退出无残留浮窗、全谱或统计窗口", desktop.Windows.Count == 0 && !full.IsVisible);
 
         var workspace = WorkspaceStore.Load(SettingsPaths.WorkspaceFile, out var warning);
         check("退出自动保存保留自定义布局", workspace.Layouts.ContainsKey("多窗"));
@@ -227,7 +245,7 @@ internal static class WindowLifecycleSmoke
         disposed.GetAwaiter().GetResult();
     }
 
-    private static void PumpUntil(Func<bool> condition, int timeoutMs = 8000)
+    internal static void PumpUntil(Func<bool> condition, int timeoutMs = 8000)
     {
         var timeout = Environment.TickCount64 + timeoutMs;
         while (!condition() && Environment.TickCount64 < timeout)

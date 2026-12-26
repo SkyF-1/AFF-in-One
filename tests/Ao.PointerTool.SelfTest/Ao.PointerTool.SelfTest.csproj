@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="../../arcade-plus-patch/src/AoPointerTool.cs" Link="AoPointerTool.cs" />
     <Compile Include="../../arcade-plus-patch/src/AoEndpointTool.cs" Link="AoEndpointTool.cs" />
+    <Compile Include="../../arcade-plus-patch/src/EndpointGrid.cs" Link="EndpointGrid.cs" />
     <Compile Include="../../arcade-plus-patch/src/EndpointGlow.cs" Link="EndpointGlow.cs" />
     <Reference Include="Newtonsoft.Json">
       <HintPath>$(GameDir)/Arcade-plus_Data/Managed/Newtonsoft.Json.dll</HintPath>

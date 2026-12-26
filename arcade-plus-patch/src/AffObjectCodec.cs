@@ -67,10 +67,18 @@ namespace AFFinOne.AoBridge
 			foreach (ArcArc arc in chart.Arcs)
 			{
 				yield return arc;
-				foreach (ArcArcTap arctap in arc.ArcTaps) yield return arctap;
+				foreach (ArcArcTap arctap in arc.ArcTaps)
+					if (arctap.Arc == arc) yield return arctap;
 			}
 			foreach (ArcCamera camera in chart.Cameras) yield return camera;
 			foreach (ArcSceneControl sceneControl in chart.SceneControl) yield return sceneControl;
+		}
+
+		// 短查询避免建表，大批量请求只扫描一次当前谱面。索引绝不跨主线程操作复用。
+		public static Func<object, bool> Membership(ArcChart chart, int count)
+		{
+			if (count <= 8) return value => IsAlive(value, chart);
+			return new HashSet<object>(AllObjects(chart)).Contains;
 		}
 
 		public static bool IsAlive(object value, ArcChart chart)
@@ -78,7 +86,7 @@ namespace AFFinOne.AoBridge
 			if (value == null || chart == null) return false;
 
 			ArcArcTap arctap = value as ArcArcTap;
-			if (arctap != null) return arctap.Arc != null && arctap.Arc.ArcTaps.Contains(arctap);
+			if (arctap != null) return arctap.Arc != null && chart.Arcs.Contains(arctap.Arc) && arctap.Arc.ArcTaps.Contains(arctap);
 			if (value is ArcArc) return chart.Arcs.Contains((ArcArc)value);
 			if (value is ArcTap) return chart.Taps.Contains((ArcTap)value);
 			if (value is ArcHold) return chart.Holds.Contains((ArcHold)value);
@@ -105,9 +113,26 @@ namespace AFFinOne.AoBridge
 			return arctap != null && arctap.Arc != null ? (long?)ids.EnsureId(arctap.Arc) : null;
 		}
 
-		public static long? TimingGroupIdOf(object value, ArcChart chart, ObjectIdentityMap ids)
+		// ArcTiming 不持有组引用。按本次请求延迟建立反向索引，批量序列化时避免逐个搜索所有组。
+		internal sealed class TimingIndex
 		{
-			ArcTimingGroup group = TimingGroupOf(value, chart);
+			private Dictionary<ArcTiming, ArcTimingGroup> owners;
+			public ArcTimingGroup Find(ArcChart chart, ArcTiming timing)
+			{
+				if (owners == null)
+				{
+					owners = new Dictionary<ArcTiming, ArcTimingGroup>();
+					foreach (var group in chart.TimingGroups)
+						foreach (var item in group.Timings) owners[item] = group;
+				}
+				owners.TryGetValue(timing, out var owner);
+				return owner;
+			}
+		}
+
+		public static long? TimingGroupIdOf(object value, ArcChart chart, ObjectIdentityMap ids, TimingIndex index = null)
+		{
+			ArcTimingGroup group = value is ArcTiming timing && index != null ? index.Find(chart, timing) : TimingGroupOf(value, chart);
 			return group != null ? (long?)ids.EnsureId(group) : null;
 		}
 
@@ -131,7 +156,7 @@ namespace AFFinOne.AoBridge
 			return null;
 		}
 
-		public static JObject ToJson(object value, ArcChart chart, ObjectIdentityMap ids)
+		public static JObject ToJson(object value, ArcChart chart, ObjectIdentityMap ids, TimingIndex index = null)
 		{
 			string kind = KindOf(value);
 			if (kind == null) throw new Exception("unsupported object type: " + value.GetType().Name);
@@ -151,7 +176,7 @@ namespace AFFinOne.AoBridge
 			long? parentId = ParentIdOf(value, ids);
 			if (parentId.HasValue) json["ParentId"] = parentId.Value;
 
-			long? timingGroupId = TimingGroupIdOf(value, chart, ids);
+			long? timingGroupId = TimingGroupIdOf(value, chart, ids, index);
 			if (timingGroupId.HasValue) json["TimingGroupId"] = timingGroupId.Value;
 
 			json["Data"] = DataOf(value);

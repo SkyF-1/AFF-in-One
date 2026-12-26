@@ -24,7 +24,7 @@ namespace AFFinOne.AoBridge
 	/// </summary>
 	/// <remarks>
 	/// <para>
-	/// 它不做任何 Harmony 补丁，也不改写 aff 文件；只用 <c>Arcade.dll</c> 的 public API：
+	/// 它不做任何 Harmony 补丁，也不改写 aff 文件。打开工程需调用 A+ 的私有加载步骤。
 	/// 读取选择集、读取 <c>Chart.Arcs</c>、通过命令系统执行修改。
 	/// </para>
 	/// <para>
@@ -43,16 +43,16 @@ namespace AFFinOne.AoBridge
 		private readonly Action<string> log;
 		private readonly int port;
 		private readonly ObjectIdentityMap objectIds = new ObjectIdentityMap();
+		private readonly NativeShortcuts nativeShortcuts = new NativeShortcuts();
+		private readonly FocusModifiers focusModifiers = new FocusModifiers();
         private readonly NavigationBuilder navigation = new NavigationBuilder();
 
 		// A+ 没有公开“按路径打开谱面”的 API；加载流程是私有的，只能反射调用。
 		// 版本不匹配时这些字段为 null，chart.open 会给出明确错误。
-		private static readonly MethodInfo LoadProjectMethod = typeof(AdeProjectManager).GetMethod(
-			"LoadProject",
-			BindingFlags.Instance | BindingFlags.NonPublic,
-			null,
-			new[] { typeof(string) },
-			null);
+		private static readonly MethodInfo CreateDirectoriesMethod = typeof(AdeProjectManager).GetMethod(
+			"CreateArcadeDirectories", BindingFlags.Instance | BindingFlags.NonPublic, null, new[] { typeof(string) }, null);
+		private static readonly MethodInfo LoadMetadataMethod = typeof(AdeProjectManager).GetMethod(
+			"LoadMetadata", BindingFlags.Instance | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
 		private static readonly MethodInfo LoadDifficultyMethod = typeof(AdeProjectManager).GetMethod(
 			"LoadDifficulty",
 			BindingFlags.Instance | BindingFlags.NonPublic,
@@ -71,12 +71,19 @@ namespace AFFinOne.AoBridge
 
 		private string chartId = Guid.NewGuid().ToString("N");
 		private long revision;
+		private ArcChart sessionChart;
+		private bool chartLoadObserved;
+		private bool wasLoading;
+		private int sessionDifficulty = -1;
+		private string sessionFolder;
+		private bool Loading => AdeProjectManager.Instance != null &&
+			LoadingCoroutineField?.GetValue(AdeProjectManager.Instance) != null;
 		private long lastPublishedRevision = -1;
 		private long tickCount;
 		private ArcGameplayManager subscribedManager;
 		private AdeCommandManager subscribedCommandManager;
-		private string lastTransactionId;
-		private JObject lastTransactionResult;
+		private readonly TransactionReceipts receipts = new TransactionReceipts();
+		private int queued;
 
 		/// <summary>创建桥核心。</summary>
 		/// <param name="log">日志输出回调（通常转发到 BepInEx 日志）。</param>
@@ -108,7 +115,10 @@ namespace AFFinOne.AoBridge
 		/// <summary>停止监听并关闭所有客户端会话。</summary>
 		public void Stop()
 		{
+			focusModifiers.Stop();
+			nativeShortcuts.Reset();
 			if (AoPointerTool.Instance != null) AoPointerTool.Instance.Shutdown();
+			AoClipboard.Clear();
 			if (!running && listener == null) return;
 			running = false;
 
@@ -146,6 +156,7 @@ namespace AFFinOne.AoBridge
 			Action pending;
 			while (mainThreadQueue.TryDequeue(out pending))
 			{
+				Interlocked.Decrement(ref queued);
 			}
 
 			if (subscribedManager != null)
@@ -176,28 +187,39 @@ namespace AFFinOne.AoBridge
 			log("[AO] bridge stopped");
 		}
 
+		internal void OnFocus(bool focused)
+		{
+			focusModifiers.OnFocus(focused && running && HasClients && sessionChart != null && !Loading && !chartLoadObserved);
+		}
+
 		/// <summary>每帧由插件在主线程调用：处理排队请求并推送谱面变化。</summary>
 		public void Tick()
 		{
 			if (!running) return;
 
 			tickCount++;
-			AoPointerTool.Ensure(() => HasClients, SelectionSnapshot, () => revision, () => chartId, Broadcast);
+			EnsureSubscribed();
+			EnsureCommandSubscription();
+			SyncChartSession();
+			AoPointerTool.Ensure(() => HasClients && !Loading && !chartLoadObserved, SelectionSnapshot, () => revision, () => chartId, Broadcast);
 			if (AoPointerTool.Instance != null) AoPointerTool.Instance.Poll();
-			if (AoPointerTool.Instance == null || !AoPointerTool.Instance.DraggingEndpoint)
+			if (!Loading && (AoPointerTool.Instance == null || !AoPointerTool.Instance.DraggingEndpoint))
 			{
-				AoClipboard.Tick();
-				AoShortcuts.Tick(HasClients, action => Broadcast("shortcut.invoked", new JObject
+				bool connected = HasClients;
+				if (!connected) focusModifiers.Stop();
+				AoClipboard.Tick(connected);
+				AoShortcuts.Tick(connected, action => Broadcast("shortcut.invoked", new JObject
 				{
 					["Action"] = action
 				}));
 			}
-			EnsureSubscribed();
-			EnsureCommandSubscription();
 
 			Action action;
-			while (mainThreadQueue.TryDequeue(out action))
+			// 单条命令不可拆分，帧预算只限制相邻请求之间的调度。
+			var budget = System.Diagnostics.Stopwatch.StartNew();
+			for (int i = 0; i < 8 && budget.ElapsedMilliseconds < 4 && mainThreadQueue.TryDequeue(out action); i++)
 			{
+				Interlocked.Decrement(ref queued);
 				try
 				{
 					action();
@@ -208,7 +230,8 @@ namespace AFFinOne.AoBridge
 				}
 			}
 
-			if (revision == lastPublishedRevision) return;
+			nativeShortcuts.Tick(Loading || chartLoadObserved ? null : chartId);
+			if (Loading || revision == lastPublishedRevision) return;
 			long from = lastPublishedRevision;
 			lastPublishedRevision = revision;
 			Broadcast("chart.delta", new JObject
@@ -240,31 +263,64 @@ namespace AFFinOne.AoBridge
 
 			subscribedManager = manager;
 			manager.OnChartLoad.AddListener(OnChartLoad);
-			BeginChartSession();
+			chartLoadObserved = true;
 			log("[AO] attached to Arcade-plus chart manager");
 		}
 
 		private void OnChartLoad()
 		{
-			BeginChartSession();
+			// LoadChart 在事件返回后才更新 CurrentDifficulty，不能在回调内发布路径。
+			chartLoadObserved = true;
+			focusModifiers.Stop();
+			AoClipboard.Clear();
+			if (AoPointerTool.Instance != null) AoPointerTool.Instance.Shutdown();
 		}
 
-		private void BeginChartSession()
+		private void SyncChartSession()
 		{
-			if (AoPointerTool.Instance != null) AoPointerTool.Instance.Shutdown();
+			if (Loading)
+			{
+				if (!wasLoading)
+				{
+					wasLoading = true;
+					if (AoPointerTool.Instance != null) AoPointerTool.Instance.Shutdown();
+					Broadcast("chart.loading", new JObject { ["ChartId"] = chartId });
+				}
+				return;
+			}
+
+			AdeProjectManager manager = AdeProjectManager.Instance;
+			ArcChart current = IsChartLoaded ? ArcGameplayManager.Instance.Chart : null;
+			bool changed = chartLoadObserved || !ReferenceEquals(current, sessionChart);
+			if (!changed && !wasLoading) return;
+			wasLoading = false;
+			if (changed)
+			{
+				if (AoPointerTool.Instance != null) AoPointerTool.Instance.Shutdown();
+				AoClipboard.Clear();
+				chartLoadObserved = false;
+				sessionChart = current;
+				sessionFolder = manager != null ? manager.CurrentProjectFolder : null;
+				sessionDifficulty = manager != null ? manager.CurrentDifficulty : -1;
+				chartId = Guid.NewGuid().ToString("N");
+				revision++;
+				lastPublishedRevision = revision;
+				objectIds.Reset();
+				receipts.Clear();
+			}
+			else if (current != null && manager != null && manager.CurrentProjectFolder == sessionFolder &&
+				manager.CurrentDifficulty != sessionDifficulty)
+			{
+				// A+ 原生切难度解析失败时可能只改了难度字段，保留原谱对应的保存目标。
+				manager.CurrentDifficulty = sessionDifficulty;
+			}
 			Broadcast("pointer.tool", new JObject { ["Splitting"] = false, ["EditingEndpoints"] = false });
-			chartId = Guid.NewGuid().ToString("N");
-			revision++;
-			lastPublishedRevision = revision;
-			objectIds.Reset();
-			lastTransactionId = null;
-			lastTransactionResult = null;
 			Broadcast("chart.reloaded", new JObject
 			{
 				["ChartId"] = chartId,
 				["Revision"] = revision,
-				["AffPath"] = CurrentAffPath(),
-				["Difficulty"] = AdeProjectManager.Instance != null ? AdeProjectManager.Instance.CurrentDifficulty : -1
+				["AffPath"] = current != null ? CurrentAffPath() : null,
+				["Difficulty"] = current != null ? sessionDifficulty : -1
 			});
 		}
 
@@ -337,11 +393,20 @@ namespace AFFinOne.AoBridge
 			string method = request.Value<string>("Method") ?? "";
 			JObject parameters = request["Params"] as JObject ?? new JObject();
 
+			long? deadline = request.Value<long?>("DeadlineUtcMs");
+			if (Interlocked.Increment(ref queued) > 128)
+			{
+				Interlocked.Decrement(ref queued);
+				session.Send(ErrorJson(id, "bridge_busy: 请求队列已满，本次请求未执行"));
+				return;
+			}
 			mainThreadQueue.Enqueue(() =>
 			{
 				try
 				{
-					JObject result = Dispatch(method, parameters);
+					if (session.IsClosed) return;
+					bool expired = deadline.HasValue && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= deadline.Value;
+					JObject result = Dispatch(session, method, parameters, expired);
 					session.Send(ResponseJson(id, result));
 				}
 				catch (Exception ex)
@@ -351,13 +416,38 @@ namespace AFFinOne.AoBridge
 			});
 		}
 
-		private JObject Dispatch(string method, JObject parameters)
+		private JObject Dispatch(Session session, string method, JObject parameters, bool expired)
 		{
+			JObject Run()
+			{
+				if (expired) throw new Exception("request_expired: 请求排队超时，未执行");
+				return DispatchCore(session, method, parameters);
+			}
+			if (method == "edit.transaction" || method == "clipboard.cut" || method == "clipboard.paste" ||
+				method == "undo" || method == "redo")
+			{
+				RequireChartId(parameters);
+				return receipts.Execute(method, parameters, Run);
+			}
+			return Run();
+		}
+
+		private JObject DispatchCore(Session session, string method, JObject parameters)
+		{
+			if (method == "edit.status")
+			{
+				RequireChartId(parameters);
+				return receipts.Status(chartId, (string)parameters["TransactionId"]);
+			}
+			if (Loading && method != "ping" && method != "chart.info" && method != "selection.get" &&
+				method != "clipboard.configure" && method != "shortcuts.configure")
+				throw new Exception("chart_loading: 正在加载谱面，请稍后再试");
+
 			// 拖动期间 A+ 正在预备同一条撤销命令，不让其他写入读到中间坐标再提交。
 			if (AoPointerTool.Instance != null && AoPointerTool.Instance.DraggingEndpoint &&
 				(method == "edit.transaction" || method == "chart.open" || method == "undo" || method == "redo" ||
 				 method == "clipboard.cut" || method == "clipboard.paste" || method == "clipboard.nativeCut" ||
-				 method == "clipboard.nativeCopy"))
+				 method == "clipboard.nativeCopy" || method == "selection.range"))
 				throw new Exception("请先完成或取消端点拖动");
 
 			switch (method)
@@ -393,6 +483,9 @@ namespace AFFinOne.AoBridge
 
 				case "selection.set":
 					return SetSelection(parameters);
+
+				case "selection.range":
+					return SelectRange(parameters);
 
 				case "edit.transaction":
 					return EditTransaction(parameters);
@@ -435,8 +528,17 @@ namespace AFFinOne.AoBridge
 
 				case "shortcuts.configure":
 					return ConfigureShortcuts(parameters);
+
+				case "shortcuts.native":
+					return new JObject { ["NativeShortcuts"] = NativeShortcuts.Bindings() };
+
+				case "shortcuts.forward":
+					RequireChartId(parameters);
+					RequireChart();
+					return nativeShortcuts.Forward(session, () => session.IsClosed, chartId, parameters);
 				case "pointer.tool":
 				case "pointer.endpoint":
+					RequireChartId(parameters);
 					RequireChart();
 					if (AoPointerTool.Instance == null) throw new Exception("鼠标工具尚未就绪");
 					if (AdeOperationManager.Instance.HasOngoingOperation) throw new Exception("请先结束当前操作");
@@ -444,21 +546,20 @@ namespace AFFinOne.AoBridge
 						parameters.Value<bool>("Splitting") ? MouseTool.Split : MouseTool.Select);
 					return new JObject { ["Ok"] = true };
 				case "pointer.complete":
+					RequireChartId(parameters);
 					if (AoPointerTool.Instance != null)
 						AoPointerTool.Instance.Complete((string)parameters["RequestId"], (string)parameters["Error"]);
 					return new JObject { ["Ok"] = true };
 
 				case "undo":
-					RequireChart();
-					EnsureCommandCallbacks();
-					AdeCommandManager.Instance.Undo();
-					return new JObject { ["Ok"] = true };
-
 				case "redo":
+					RequireChartId(parameters);
 					RequireChart();
 					EnsureCommandCallbacks();
-					AdeCommandManager.Instance.Redo();
-					return new JObject { ["Ok"] = true };
+					if (AdeOperationManager.Instance != null && AdeOperationManager.Instance.HasOngoingOperation)
+						throw new Exception("operation_busy: 请先结束当前操作");
+					AffEditCommand.NavigateHistory(method == "undo");
+					return new JObject { ["Ok"] = true, ["ChartId"] = chartId, ["Revision"] = revision };
 
 				default:
 					throw new Exception("unknown method: " + method);
@@ -543,7 +644,7 @@ namespace AFFinOne.AoBridge
 			string affPath = Path.Combine(folder, difficulty + ".aff");
 			if (!File.Exists(affPath)) throw new Exception("谱面文件不存在: " + affPath);
 
-			if (LoadProjectMethod == null || LoadDifficultyMethod == null || LoadingCoroutineField == null)
+			if (CreateDirectoriesMethod == null || LoadMetadataMethod == null || LoadDifficultyMethod == null || LoadingCoroutineField == null)
 			{
 				throw new Exception("当前 Arcade-plus 版本不支持从外部打开谱面");
 			}
@@ -553,92 +654,137 @@ namespace AFFinOne.AoBridge
 				throw new Exception("Arcade-plus 正在加载谱面，请稍后再试");
 			}
 
-			IEnumerator routine = OpenChartRoutine(manager, folder, difficulty);
-			Coroutine coroutine = manager.StartCoroutine(routine);
+			RequireChartId(parameters);
+			if (AdeOperationManager.Instance != null && AdeOperationManager.Instance.HasOngoingOperation)
+				throw new Exception("请先完成或取消 A+ 当前操作。");
+			Coroutine coroutine = manager.StartCoroutine(OpenChartRoutine(manager, folder, difficulty, chartId, parameters));
+			if (coroutine == null) throw new Exception("无法启动谱面加载。");
 			LoadingCoroutineField.SetValue(manager, coroutine);
+			SyncChartSession();
 
 			log("[AO] chart.open requested: " + affPath);
 			return new JObject
 			{
+				["SupportsBaseBpm"] = true,
 				["Accepted"] = true,
+				["Loading"] = true,
 				["Folder"] = folder,
 				["Difficulty"] = difficulty,
 				["AffPath"] = affPath
 			};
 		}
 
-		/// <summary>
-		/// 与 <c>AdeProjectManager.OpenProject</c> 相同的加载顺序：关闭遮罩 → 载入工程 →
-		/// 切到目标难度 → 打开遮罩。私有的 <c>LoadProject</c> 会按工程记录的
-		/// <c>LastWorkingDifficulty</c> 先载入一次，因此目标难度不同时再切一次。
-		/// </summary>
-		private IEnumerator OpenChartRoutine(AdeProjectManager manager, string folder, int difficulty)
+		private IEnumerator OpenChartRoutine(AdeProjectManager manager, string folder, int difficulty, string sourceId, JObject request)
 		{
-			// 先让出一帧，确保 OpenChart 已经把返回值写进 loadingCoroutine 字段。
-			yield return null;
-
+			yield return null; // 等待 StartCoroutine 返回并设置 loadingCoroutine。
 			AdeShutterManager shutter = AdeShutterManager.Instance;
-			if (shutter != null) yield return shutter.CloseCoroutine();
-
 			string error = null;
 			try
 			{
-				// 先指向目标难度：LoadProject 内部会按 LastWorkingDifficulty 载入一次，
-				// 这样中途产生的 chart.reloaded 也会报告目标 aff 路径。
-				manager.CurrentDifficulty = difficulty;
-				LoadProjectMethod.Invoke(manager, new object[] { folder });
-
-				// LoadProject 先按工程记录的 LastWorkingDifficulty 载入。目标难度不同，
-				// 或该难度没有音频导致首次载入失败时，都再显式载入一次目标难度。
-				bool targetLoaded = ArcGameplayManager.Instance != null &&
-					ArcGameplayManager.Instance.IsLoaded &&
-					manager.CurrentDifficulty == difficulty;
-				if (!targetLoaded &&
-					manager.CurrentProjectMetadata != null &&
-					string.Equals(manager.CurrentProjectFolder, folder, StringComparison.OrdinalIgnoreCase))
+				if (shutter != null) yield return shutter.CloseCoroutine();
+				try
 				{
-					LoadDifficultyMethod.Invoke(manager, new object[] { difficulty });
+					if (chartId != sourceId || chartLoadObserved || ArcGameplayManager.Instance == null ||
+						!ReferenceEquals(ArcGameplayManager.Instance.Chart, sessionChart))
+						throw new Exception("等待加载期间谱面已变化，请重新打开。");
+					LoadTarget(manager, folder, difficulty);
+					// 可选的工程设置失败时保持已载入的谱面，不执行半加载清理。
+					try { ApplyLibraryBpm(manager, difficulty, request); }
+					catch (Exception ex) { log("[AO] 基准 BPM 未同步: " + ex.GetBaseException().Message); }
+				}
+				catch (Exception ex)
+				{
+					error = ex.GetBaseException().Message;
+				}
+				if (shutter != null) yield return shutter.OpenCoroutine();
+			}
+			finally
+			{
+				LoadingCoroutineField.SetValue(manager, null);
+				SyncChartSession();
+				if (error != null)
+				{
+					log("[AO] chart.open failed: " + error);
+					Broadcast("chart.open.failed", new JObject
+					{
+						["Folder"] = folder, ["Difficulty"] = difficulty, ["Error"] = error
+					});
 				}
 			}
-			catch (TargetInvocationException ex)
-			{
-				error = (ex.InnerException ?? ex).Message;
-			}
-			catch (Exception ex)
-			{
-				error = ex.Message;
-			}
+		}
 
-			bool loaded = ArcGameplayManager.Instance != null &&
-				ArcGameplayManager.Instance.IsLoaded &&
-				manager.CurrentDifficulty == difficulty;
-			if (!loaded && error == null)
-			{
-				error = "Arcade-plus 未能加载该谱面（请检查 aff 格式与音频文件）";
-			}
+		private static readonly FieldInfo OverrideAudio = typeof(AdeProjectManager).GetField("audioOverrided",
+			BindingFlags.Instance | BindingFlags.NonPublic);
 
-			if (shutter != null) yield return shutter.OpenCoroutine();
-			LoadingCoroutineField.SetValue(manager, null);
-
-			if (!loaded)
+		private void ApplyLibraryBpm(AdeProjectManager manager, int difficulty, JObject request)
+		{
+			float bpm = request.Value<float?>("BaseBpm") ?? 0;
+			if (!(bpm > 0) || float.IsInfinity(bpm) || OverrideAudio == null) return;
+			var project = manager.CurrentProjectMetadata;
+			bool separate = (bool)OverrideAudio.GetValue(manager);
+			float saved = separate ? project.Difficulties[difficulty]?.BaseBpm ?? 0 : project.BaseBpm;
+			if (saved == bpm) return;
+			float? replace = request.Value<float?>("ReplaceBpm");
+			if (replace.HasValue)
 			{
-				log("[AO] chart.open failed: " + error);
-				Broadcast("chart.open.failed", new JObject
+				if (saved != replace.Value || separate != request.Value<bool>("SeparateAudio"))
 				{
-					["Folder"] = folder,
-					["Difficulty"] = difficulty,
-					["Error"] = error
-				});
+					log("[AO] 工程 BPM 或音频已更改，跳过替换。");
+					return;
+				}
 			}
-			else
+			else if (saved != 0) return;
+			manager.BaseBpm.text = bpm.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+			manager.OnBaseBpmEdited();
+			log("[AO] SLST BPM " + bpm + (separate ? " / difficulty " + difficulty : " / project"));
+		}
+
+		private void LoadTarget(AdeProjectManager manager, string folder, int difficulty)
+		{
+			ArcGameplayManager gameplay = ArcGameplayManager.Instance;
+			if (AdeOperationManager.Instance != null && AdeOperationManager.Instance.HasOngoingOperation)
+				throw new Exception("请先结束 A+ 当前操作。");
+
+			// 校验和实际加载在同一主线程步骤内完成，期间禁止目标文件被替换、改写或删除。
+			using (File.Open(Path.Combine(folder, difficulty + ".aff"), FileMode.Open, FileAccess.Read, FileShare.Read))
 			{
-				log("[AO] chart.open loaded: " + Path.Combine(folder, difficulty + ".aff"));
+				ChartOpenGuard.ValidateTarget(folder, difficulty);
+				ChartOpenGuard.RequireSaved(gameplay.Chart, gameplay.ChartAudioOffset, CurrentAffPath());
+
+				// 仅执行 LoadProject 的工程初始化步骤，跳过 LastWorkingDifficulty 的隐式加载。
+				// 旧谱还在内存时绝不切换保存路径。
+				manager.CleanProject();
+				if (gameplay.Chart != null) throw new Exception("无法安全关闭当前谱面。");
+				try
+				{
+					manager.CurrentProjectMetadata = null;
+					manager.CurrentProjectFolder = folder;
+					CreateDirectoriesMethod.Invoke(manager, new object[] { folder });
+					LoadMetadataMethod.Invoke(manager, null);
+					manager.CurrentDifficulty = difficulty;
+					LoadDifficultyMethod.Invoke(manager, new object[] { difficulty });
+					if (!chartLoadObserved || gameplay.Chart == null || ReferenceEquals(gameplay.Chart, sessionChart) ||
+						manager.CurrentProjectFolder != folder || manager.CurrentDifficulty != difficulty)
+						throw new Exception("目标谱面未能载入，请检查谱面格式和音频。");
+				}
+				catch
+				{
+					// A+ 退出时会保存。加载中途出错时必须解除半成品与目标路径的关联。
+					try { manager.CleanProject(); }
+					finally
+					{
+						gameplay.Chart = null;
+						manager.CurrentProjectMetadata = null;
+						manager.CurrentProjectFolder = null;
+					}
+					throw;
+				}
 			}
 		}
 
 		private JObject ChartInfo()
 		{
-			ArcChart chart = ArcGameplayManager.Instance != null ? ArcGameplayManager.Instance.Chart : null;
+			ArcChart chart = !Loading && IsChartLoaded ? ArcGameplayManager.Instance.Chart : null;
 			AdeProjectManager project = AdeProjectManager.Instance;
 			JObject metadata = new JObject();
 			if (chart != null && chart.AdditionalMetadata != null)
@@ -653,12 +799,19 @@ namespace AFFinOne.AoBridge
 			{
 				["ChartId"] = chartId,
 				["Revision"] = revision,
-				["AffPath"] = CurrentAffPath(),
-				["Difficulty"] = project != null ? project.CurrentDifficulty : -1,
-				["ChartLoaded"] = IsChartLoaded,
-				["AudioOffset"] = chart != null ? chart.AudioOffset : 0,
+				["SessionIsolation"] = true,
+				["TransactionReceipts"] = true,
+				["BatchChildren"] = true,
+				["NativeShortcuts"] = NativeShortcuts.Bindings(),
+				["Loading"] = Loading,
+				["AffPath"] = chart != null ? CurrentAffPath() : null,
+				["Difficulty"] = chart != null && project != null ? project.CurrentDifficulty : -1,
+				["ChartLoaded"] = chart != null,
+				["AudioOffset"] = chart != null ? ArcGameplayManager.Instance.ChartAudioOffset : 0,
+				["SeparateAudio"] = chart != null && project != null && OverrideAudio != null
+					? (JToken)(bool)OverrideAudio.GetValue(project) : null,
 				["TimingPointDensityFactor"] = chart != null ? chart.TimingPointDensityFactor : 1f,
-				["ChartLength"] = ArcGameplayManager.Instance != null ? ArcGameplayManager.Instance.Length : 0,
+				["ChartLength"] = chart != null ? ArcGameplayManager.Instance.Length : 0,
 				["AdditionalMetadata"] = metadata
 			};
 		}
@@ -695,13 +848,14 @@ namespace AFFinOne.AoBridge
 			JArray ids = new JArray();
 			JArray objects = new JArray();
 			AdeSelectionManager selection = AdeSelectionManager.Instance;
-			ArcChart chart = ArcGameplayManager.Instance != null ? ArcGameplayManager.Instance.Chart : null;
-			if (selection != null)
+			ArcChart chart = !Loading && IsChartLoaded ? ArcGameplayManager.Instance.Chart : null;
+			if (selection != null && chart != null)
 			{
+				var alive = AffObjectCodec.Membership(chart, selection.SelectedNotes.Count);
 				for (int i = 0; i < selection.SelectedNotes.Count; i++)
 				{
 					ArcNote note = selection.SelectedNotes[i];
-					if (!AffObjectCodec.IsAlive(note, chart)) continue;
+					if (!alive(note)) continue;
 					long objectId = objectIds.EnsureId(note);
 					ids.Add(objectId);
 					objects.Add(AffObjectCodec.ToJson(note, chart, objectIds));
@@ -713,8 +867,10 @@ namespace AFFinOne.AoBridge
 			{
 				["ChartId"] = chartId,
 				["Revision"] = revision,
-				["AffPath"] = CurrentAffPath(),
-				["Difficulty"] = project != null ? project.CurrentDifficulty : -1,
+				["Loading"] = Loading,
+				["ChartLoaded"] = chart != null,
+				["AffPath"] = chart != null ? CurrentAffPath() : null,
+				["Difficulty"] = chart != null && project != null ? project.CurrentDifficulty : -1,
 				["Ids"] = ids,
 				["Objects"] = objects
 			};
@@ -728,19 +884,21 @@ namespace AFFinOne.AoBridge
 			JArray requested = parameters["Ids"] as JArray ?? new JArray();
 			JArray objects = new JArray();
 			JArray missing = new JArray();
+			var timings = new AffObjectCodec.TimingIndex();
 			ArcChart chart = ArcGameplayManager.Instance.Chart;
 
+			var alive = AffObjectCodec.Membership(chart, requested.Count);
 			foreach (JToken token in requested)
 			{
 				long id = (long)token;
 				object value;
-				if (!objectIds.TryGetObject(id, out value) || !AffObjectCodec.IsAlive(value, chart))
+				if (!objectIds.TryGetObject(id, out value) || !alive(value))
 				{
 					missing.Add(id);
 					continue;
 				}
 
-				objects.Add(AffObjectCodec.ToJson(value, chart, objectIds));
+				objects.Add(AffObjectCodec.ToJson(value, chart, objectIds, timings));
 			}
 
 			return new JObject
@@ -757,7 +915,11 @@ namespace AFFinOne.AoBridge
 			RequireChartId(parameters);
 			RequireChart();
 
-			ArcChart chart = ArcGameplayManager.Instance.Chart;
+			return BuildQueryPage(ArcGameplayManager.Instance.Chart, parameters);
+		}
+
+		private JObject BuildQueryPage(ArcChart chart, JObject parameters)
+		{
 			List<string> kinds = null;
 			JArray kindArray = parameters["Kinds"] as JArray;
 			if (kindArray != null && kindArray.Count > 0)
@@ -778,10 +940,27 @@ namespace AFFinOne.AoBridge
 			long afterId = after != null ? (long)after["Id"] : long.MinValue;
 			bool hasAfter = after != null;
 
+			var timings = new AffObjectCodec.TimingIndex();
 			List<QueryEntry> entries = new List<QueryEntry>();
-			foreach (object value in AffObjectCodec.AllObjects(chart))
+			IEnumerable<object> candidates = AffObjectCodec.AllObjects(chart);
+			if (parameters["ParentIds"] != null && (parentId.HasValue || !(parameters["ParentIds"] is JArray)))
+				throw new Exception("invalid ParentIds");
+			if (parameters["ParentIds"] is JArray || parentId.HasValue)
 			{
-				if (!AffObjectCodec.IsAlive(value, chart)) continue;
+				var requestedParents = parentId.HasValue ? new[] { parentId.Value } :
+					((JArray)parameters["ParentIds"]).Values<long>().Distinct().ToArray();
+				var arcs = new List<ArcArc>(requestedParents.Length);
+				var live = new HashSet<ArcArc>(chart.Arcs);
+				foreach (long id in requestedParents)
+				{
+					if (!objectIds.TryGetObject(id, out var value) || !(value is ArcArc arc) || !live.Contains(arc))
+						throw new Exception("父弧已失效，请重新选择");
+					arcs.Add(arc);
+				}
+				candidates = arcs.SelectMany(arc => arc.ArcTaps.Where(tap => tap.Arc == arc));
+			}
+			foreach (object value in candidates)
+			{
 				string kind = AffObjectCodec.KindOf(value);
 				if (kinds != null && !kinds.Contains(kind)) continue;
 
@@ -793,18 +972,19 @@ namespace AFFinOne.AoBridge
 					if (timingTo.HasValue && timing.Value > timingTo.Value) continue;
 				}
 
-				long? objectParentId = AffObjectCodec.ParentIdOf(value, objectIds);
-				if (parentId.HasValue && objectParentId != parentId) continue;
+				if (timingGroupId.HasValue && AffObjectCodec.TimingGroupIdOf(value, chart, objectIds, timings) != timingGroupId) continue;
 
-				long? objectGroupId = AffObjectCodec.TimingGroupIdOf(value, chart, objectIds);
-				if (timingGroupId.HasValue && objectGroupId != timingGroupId) continue;
-
+				int time = timing ?? int.MinValue;
+				int rank = AffObjectCodec.SortRank(value);
+				if (hasAfter && (time < afterTiming || (time == afterTiming && rank < afterRank))) continue;
+				long id = objectIds.EnsureId(value);
+				if (hasAfter && time == afterTiming && rank == afterRank && id <= afterId) continue;
 				entries.Add(new QueryEntry
 				{
 					Value = value,
-					Timing = timing ?? int.MinValue,
-					Rank = AffObjectCodec.SortRank(value),
-					Id = objectIds.EnsureId(value)
+					Timing = time,
+					Rank = rank,
+					Id = id
 				});
 			}
 
@@ -816,20 +996,12 @@ namespace AFFinOne.AoBridge
 				return result != 0 ? result : a.Id.CompareTo(b.Id);
 			});
 
-			if (hasAfter)
-			{
-				entries = entries.Where(e =>
-					e.Timing > afterTiming ||
-					(e.Timing == afterTiming && e.Rank > afterRank) ||
-					(e.Timing == afterTiming && e.Rank == afterRank && e.Id > afterId)).ToList();
-			}
-
 			bool hasMore = entries.Count > limit;
 			List<QueryEntry> page = entries.Take(limit).ToList();
 			JArray objects = new JArray();
 			foreach (QueryEntry entry in page)
 			{
-				objects.Add(AffObjectCodec.ToJson(entry.Value, chart, objectIds));
+				objects.Add(AffObjectCodec.ToJson(entry.Value, chart, objectIds, timings));
 			}
 
 			JObject result = new JObject
@@ -852,7 +1024,7 @@ namespace AFFinOne.AoBridge
 			return result;
 		}
 
-		private sealed class QueryEntry
+		private struct QueryEntry
 		{
 			public object Value;
 			public int Timing;
@@ -917,6 +1089,7 @@ namespace AFFinOne.AoBridge
 				["Revision"] = revision,
 				["TimingGroupId"] = group != null ? objectIds.EnsureId(group) : (long?)null,
 				["Density"] = density,
+				["ScrollGroup"] = NavigationBuilder.ScrollGroupId(group),
 				["ChartLength"] = chartLength,
 				["Markers"] = resultMarkers
 			};
@@ -1019,6 +1192,27 @@ namespace AFFinOne.AoBridge
 			return 5;
 		}
 
+		private JObject SelectRange(JObject parameters)
+		{
+			RequireChartId(parameters);
+			RequireChart();
+			if (parameters.Value<long?>("BaseRevision") != revision)
+				throw new Exception("谱面已变化，请重新框选。");
+			if (AdeOperationManager.Instance != null && AdeOperationManager.Instance.HasOngoingOperation)
+				throw new Exception("请先结束 A+ 中的编辑操作。");
+			AdeSelectionManager selection = AdeSelectionManager.Instance;
+			if (selection == null) throw new Exception("A+ 选择工具尚未就绪");
+			int from = parameters.Value<int?>("From") ?? throw new Exception("缺少起点");
+			int to = parameters.Value<int?>("To") ?? throw new Exception("缺少终点");
+			if (from >= to) throw new Exception("请选择非空的时间范围。");
+			return ChangeSelection(selection, () =>
+			{
+				if (parameters.Value<bool?>("Append") != true) selection.DeselectAllNotes();
+				selection.RangeSelectNote(from, to);
+				return SelectionSnapshot();
+			});
+		}
+
 		private JObject SetSelection(JObject parameters)
 		{
 			RequireChartId(parameters);
@@ -1028,36 +1222,65 @@ namespace AFFinOne.AoBridge
 			ArcChart chart = ArcGameplayManager.Instance.Chart;
 			if (selection == null) throw new Exception("A+ 选择管理器尚未就绪");
 
+			if (parameters.Value<long?>("BaseRevision") != revision)
+				throw new Exception("stale_revision: 谱面已变化，请重新选择。");
+			if (parameters["ExpectedIds"] is JArray expected &&
+				!new HashSet<long>(SelectionIds().Values<long>()).SetEquals(expected.Values<long>()))
+				throw new Exception("选择已变化，请重新选择。");
+
 			JArray requested = parameters["Ids"] as JArray ?? new JArray();
 			List<ArcNote> notes = new List<ArcNote>();
+			var alive = AffObjectCodec.Membership(chart, requested.Count);
 			foreach (JToken token in requested)
 			{
 				long id = (long)token;
 				object value;
-				if (!objectIds.TryGetObject(id, out value) || !AffObjectCodec.IsAlive(value, chart))
+				if (!objectIds.TryGetObject(id, out value) || !alive(value))
 				{
-					continue;
+					throw new Exception("待选物件已失效，请重新选择。");
 				}
 
 				ArcNote note = value as ArcNote;
-				if (note != null) notes.Add(note);
+				if (note == null) throw new Exception("待选物件不是音符。");
+				notes.Add(note);
 			}
 
-			selection.DeselectAllNotes();
-			foreach (ArcNote note in notes) selection.SelectNote(note);
-
-			return new JObject
+			return ChangeSelection(selection, () =>
 			{
-				["ChartId"] = chartId,
-				["Revision"] = revision,
-				["SelectionIds"] = SelectionIds()
-			};
+				selection.DeselectAllNotes();
+				foreach (ArcNote note in notes) selection.SelectNote(note);
+				return new JObject
+				{
+					["ChartId"] = chartId,
+					["Revision"] = revision,
+					["SelectionIds"] = SelectionIds()
+				};
+			});
+		}
+
+		private static JObject ChangeSelection(AdeSelectionManager selection, Func<JObject> update)
+		{
+			var previous = selection.SelectedNotes.ToArray();
+			try { return update(); }
+			catch (Exception ex)
+			{
+				try
+				{
+					selection.DeselectAllNotes();
+					foreach (var note in previous) selection.SelectNote(note);
+				}
+				catch (Exception rollback)
+				{
+					throw new AggregateException("rollback_failed: 无法恢复原选择，请检查 A+ 当前选择", ex, rollback);
+				}
+				throw;
+			}
 		}
 
 		private void RequireChartId(JObject parameters)
 		{
 			string requested = (string)parameters["ChartId"];
-			if (!string.IsNullOrEmpty(requested) && requested != chartId)
+			if (requested != chartId)
 			{
 				throw new Exception("chart_changed: expected " + chartId);
 			}
@@ -1065,22 +1288,14 @@ namespace AFFinOne.AoBridge
 
 		private JObject EditTransaction(JObject parameters)
 		{
-			RequireChart();
 			RequireChartId(parameters);
+			RequireChart();
 			EnsureCommandCallbacks();
 
 			string pointerRequestId = (string)parameters["PointerRequestId"];
 			if (!string.IsNullOrEmpty(pointerRequestId) &&
 				(AoPointerTool.Instance == null || !AoPointerTool.Instance.IsPending(pointerRequestId)))
 				throw new Exception("本轮鼠标切分已取消");
-
-			string transactionId = (string)parameters["TransactionId"];
-			if (!string.IsNullOrEmpty(transactionId) &&
-				transactionId == lastTransactionId &&
-				lastTransactionResult != null)
-			{
-				return (JObject)lastTransactionResult.DeepClone();
-			}
 
 			long baseRevision = parameters["BaseRevision"] != null ? (long)parameters["BaseRevision"] : -1;
 			if (baseRevision != revision)
@@ -1099,8 +1314,18 @@ namespace AFFinOne.AoBridge
 				parameters["Operations"] as JArray,
 				parameters["Selection"] as JObject);
 
-			AdeCommandManager.Instance.Add(plan.Command);
+			plan.Command.Submit();
+			try { return TransactionResult(plan); }
+			catch (Exception ex)
+			{
+				// 执行和入栈均已完成。即使响应快照构建出错，也必须保留提交回执。
+				log("[AO] committed, failed to build result: " + ex);
+				return new JObject { ["ChartId"] = chartId, ["Revision"] = revision, ["RefreshRequired"] = true };
+			}
+		}
 
+		private JObject TransactionResult(AffTransactionPlan plan)
+		{
 			JArray created = new JArray();
 			foreach (KeyValuePair<string, object> pair in plan.CreatedByRef)
 			{
@@ -1113,11 +1338,13 @@ namespace AFFinOne.AoBridge
 
 			JArray upserted = new JArray();
 			ArcChart chart = ArcGameplayManager.Instance.Chart;
+			var deleted = new HashSet<long>(plan.DeletedIds);
+			var timings = new AffObjectCodec.TimingIndex();
 			foreach (long objectId in plan.UpsertedIds.Distinct())
 			{
 				object value;
-				if (!objectIds.TryGetObject(objectId, out value) || !AffObjectCodec.IsAlive(value, chart)) continue;
-				upserted.Add(AffObjectCodec.ToJson(value, chart, objectIds));
+				if (deleted.Contains(objectId) || !objectIds.TryGetObject(objectId, out value)) continue;
+				upserted.Add(AffObjectCodec.ToJson(value, chart, objectIds, timings));
 			}
 
 			JObject result = new JObject
@@ -1129,12 +1356,6 @@ namespace AFFinOne.AoBridge
 				["DeletedIds"] = new JArray(plan.DeletedIds.Distinct()),
 				["SelectionIds"] = SelectionIds()
 			};
-
-			if (!string.IsNullOrEmpty(transactionId))
-			{
-				lastTransactionId = transactionId;
-				lastTransactionResult = (JObject)result.DeepClone();
-			}
 
 			return result;
 		}
@@ -1163,8 +1384,8 @@ namespace AFFinOne.AoBridge
 
 		private JObject ClipboardCopy(JObject parameters)
 		{
-			RequireChart();
 			RequireChartId(parameters);
+			RequireChart();
 			EnsureCommandCallbacks();
 
 			return new JObject
@@ -1176,8 +1397,8 @@ namespace AFFinOne.AoBridge
 
 		private JObject ClipboardCut(JObject parameters)
 		{
-			RequireChart();
 			RequireChartId(parameters);
+			RequireChart();
 			EnsureCommandCallbacks();
 
 			return new JObject
@@ -1189,8 +1410,8 @@ namespace AFFinOne.AoBridge
 
 		private JObject ClipboardPaste(JObject parameters)
 		{
-			RequireChart();
 			RequireChartId(parameters);
+			RequireChart();
 			EnsureCommandCallbacks();
 
 			int timing;
@@ -1204,8 +1425,8 @@ namespace AFFinOne.AoBridge
 
 		private JObject ClipboardNativeCopy(JObject parameters)
 		{
-			RequireChart();
 			RequireChartId(parameters);
+			RequireChart();
 			EnsureCommandCallbacks();
 
 			AoClipboard.NativeCopy();
@@ -1214,8 +1435,8 @@ namespace AFFinOne.AoBridge
 
 		private JObject ClipboardNativeCut(JObject parameters)
 		{
-			RequireChart();
 			RequireChartId(parameters);
+			RequireChart();
 			EnsureCommandCallbacks();
 
 			AoClipboard.NativeCut();
@@ -1341,11 +1562,12 @@ namespace AFFinOne.AoBridge
 
 		private void Broadcast(string name, JObject data)
 		{
-			string json = new JObject
+			if (name == "pointer.tool" || name == "shortcut.invoked") data["ChartId"] = chartId;
+			var json = new JObject
 			{
 				["Event"] = name,
 				["Data"] = data
-			}.ToString(Newtonsoft.Json.Formatting.None);
+			};
 
 			Session[] snapshot;
 			lock (sessions) snapshot = sessions.ToArray();
@@ -1363,38 +1585,41 @@ namespace AFFinOne.AoBridge
 
 		// ------------------------------------------------------------ 编码
 
-		private static string ResponseJson(long id, JObject result)
+		private static JObject ResponseJson(long id, JObject result)
 		{
 			return new JObject
 			{
 				["Id"] = id,
 				["Ok"] = true,
 				["Result"] = result
-			}.ToString(Newtonsoft.Json.Formatting.None);
+			};
 		}
 
-		private static string ErrorJson(long id, string message)
+		private static JObject ErrorJson(long id, string message)
 		{
 			return new JObject
 			{
 				["Id"] = id,
 				["Ok"] = false,
 				["Error"] = message
-			}.ToString(Newtonsoft.Json.Formatting.None);
+			};
 		}
 
 		private sealed class Session
 		{
 			private readonly TcpClient client;
 			private readonly StreamWriter writer;
-			private readonly object writeLock = new object();
+			private readonly BlockingCollection<JObject> outgoing = new BlockingCollection<JObject>(32);
+			private Thread writingThread;
 			private volatile bool closed;
+			public bool IsClosed => closed;
 			private Thread readingThread;
 
 			public Session(TcpClient client)
 			{
 				this.client = client;
 				client.NoDelay = true;
+				client.SendTimeout = 5000;
 				writer = new StreamWriter(client.GetStream(), new UTF8Encoding(false))
 				{
 					AutoFlush = true,
@@ -1432,37 +1657,45 @@ namespace AFFinOne.AoBridge
 					Name = "AoBridgeClient"
 				};
 
+				writingThread = new Thread(() =>
+				{
+					try
+					{
+						foreach (var json in outgoing.GetConsumingEnumerable())
+						{
+							if (closed) break;
+							writer.WriteLine(json.ToString(Newtonsoft.Json.Formatting.None));
+						}
+					}
+					catch (Exception) { }
+					finally { Close(); }
+				}) { IsBackground = true, Name = "AoBridgeWriter" };
+				writingThread.Start();
 				readingThread = thread;
 				thread.Start();
 			}
 
 			public void Join(int millisecondsTimeout)
 			{
-				Thread thread = readingThread;
-				if (thread == null || thread == Thread.CurrentThread) return;
-
-				try
+				foreach (var thread in new[] { readingThread, writingThread })
 				{
-					thread.Join(millisecondsTimeout);
-				}
-				catch (Exception)
-				{
+					if (thread == null || thread == Thread.CurrentThread) continue;
+					try { thread.Join(millisecondsTimeout); } catch (Exception) { }
 				}
 			}
 
-			public void Send(string json)
+			// 队列中只允许已经脱离 Unity 的只读数据，慢客户端不得阻塞主线程。
+			public void Send(JObject json)
 			{
 				if (closed) return;
-
-				lock (writeLock)
-				{
-					writer.WriteLine(json);
-				}
+				try { if (!outgoing.TryAdd(json)) Close(); }
+				catch (InvalidOperationException) { Close(); }
 			}
 
 			public void Close()
 			{
 				closed = true;
+				outgoing.CompleteAdding();
 				try
 				{
 					client.Close();

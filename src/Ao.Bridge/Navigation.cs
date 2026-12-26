@@ -3,6 +3,10 @@ namespace Ao.Bridge.V5;
 /// <summary>导航的轻量运行状态；时间统一为 AFF 谱面时间，不是音频时间。</summary>
 public sealed class NavigationState
 {
+    /// <summary>当前 A+ 节拍吸附开关。</summary>
+    public bool BeatlineEnabled { get; set; }
+    /// <summary>当前细分密度，为零时不请求网格。</summary>
+    public double BeatlineDensity { get; set; }
     /// <summary>A+ 音符流速设置，30 对应 1.0；与播放倍率无关。</summary>
     public int NoteVelocity { get; set; }
     /// <summary>A+ 距离换算使用的基准 BPM。</summary>

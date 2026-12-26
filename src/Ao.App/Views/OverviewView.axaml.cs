@@ -8,7 +8,7 @@ using Avalonia.VisualTree;
 
 namespace Ao.App.Views;
 
-/// <summary>谱面总览视图，管理可见期间的订阅与播放动画。</summary>
+/// <summary>谱面导览视图，管理可见期间的订阅与播放动画。</summary>
 public partial class OverviewView : UserControl
 {
     private OverviewViewModel? _model;
@@ -16,7 +16,7 @@ public partial class OverviewView : UserControl
     private bool _updatingScroll;
     private readonly List<Visual> _visibilityAncestors = new();
     private readonly DispatcherTimer _animation = new() { Interval = TimeSpan.FromMilliseconds(16) };
-    /// <summary>谱面总览视图，管理可见期间的订阅与播放动画。</summary>
+    /// <summary>谱面导览视图，管理可见期间的订阅与播放动画。</summary>
     public OverviewView()
     {
         InitializeComponent();
@@ -25,7 +25,7 @@ public partial class OverviewView : UserControl
         {
             if (!_updatingScroll) _model?.SetScrollValue(ChartScroll.Value);
         };
-        ChartScroll.AddHandler(PointerPressedEvent, (_, _) => _model?.BeginViewDrag(), RoutingStrategies.Tunnel, true);
+        ChartScroll.AddHandler(PointerPressedEvent, (_, _) => { Canvas.Focus(); _model?.BeginViewDrag(); }, RoutingStrategies.Tunnel, true);
         ChartScroll.AddHandler(PointerReleasedEvent, (_, _) => _model?.EndViewDrag(), RoutingStrategies.Bubble, true);
         ChartScroll.PointerCaptureLost += (_, _) => _model?.EndViewDrag();
         _animation.Tick += (_, _) =>
@@ -69,6 +69,7 @@ public partial class OverviewView : UserControl
     }
     private void Unbind()
     {
+        Canvas.CancelRangeDrag();
         _animation.Stop();
         if (_subscribed && _model != null) { _model.Changed -= OnChanged; _model.Detach(); }
         _subscribed = false; _model = null; Canvas.Model = null;

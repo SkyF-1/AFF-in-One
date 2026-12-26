@@ -38,7 +38,7 @@ public sealed class SelectionFilterViewModel : ObservableObject
     /// <summary>Arc 的勾选状态。</summary>
     public bool ArcChecked => _state.Kinds.Contains("arc");
     /// <summary>当前是否可以执行筛选。</summary>
-    public bool CanFilter => _session.IsConnected && _state.HasRange && !_appBusy && !_applying;
+    public bool CanFilter => _session.CanEdit && _state.HasRange && !_appBusy && !_applying;
     /// <summary>切换 Tap 筛选。</summary>
     public AsyncRelayCommand ToggleTapCommand { get; }
     /// <summary>切换 Hold 筛选。</summary>
@@ -58,7 +58,7 @@ public sealed class SelectionFilterViewModel : ObservableObject
     public AsyncRelayCommand SelectSameTypesCommand { get; }
     /// <summary>取消选择。</summary>
     public AsyncRelayCommand ClearSelectionCommand { get; }
-    private bool CanSelect => _session.IsConnected && !_appBusy && !_applying;
+    private bool CanSelect => _session.CanEdit && !_appBusy && !_applying;
     private bool CanInvert => CanSelect && _state.Kinds.Count > 0;
     private bool CanExtend => CanInvert && _session.Selection.Any(n => SelectionFilterState.IsNote(n) && n.Timing.HasValue);
 
@@ -66,15 +66,15 @@ public sealed class SelectionFilterViewModel : ObservableObject
     public void Synchronize(bool appBusy)
     {
         _appBusy = appBusy;
-        if (!_applying || !_session.IsConnected || _state.ChartId != _session.ChartId)
-            _state.Observe(_session.IsConnected, _session.ChartId, _session.Selection);
+        if (!_applying || !_session.CanEdit || _state.ChartId != _session.ChartId)
+            _state.Observe(_session.CanEdit, _session.ChartId, _session.Selection);
         Notify();
     }
 
     /// <summary>打开菜单时立即拉取手动选择。</summary>
     public async Task RefreshAsync()
     {
-        if (!_session.IsConnected || _applying) return;
+        if (!_session.CanEdit || _applying) return;
         try
         {
             await _session.RefreshSelectionAsync(_stopping);
@@ -94,8 +94,10 @@ public sealed class SelectionFilterViewModel : ObservableObject
         try
         {
             // 点击前再读取一次，避免使用上一次轮询到的手动选择。
+            ChartSession? source = _session.CurrentChart;
             await _session.RefreshSelectionAsync(_stopping);
-            _state.Observe(_session.IsConnected, _session.ChartId, _session.Selection);
+            if (!_session.CanEdit || source != _session.CurrentChart) return;
+            _state.Observe(_session.CanEdit, _session.ChartId, _session.Selection);
             if (!_state.HasRange) return;
             var kinds = _state.Kinds.ToHashSet();
             if (!kinds.Remove(kind)) kinds.Add(kind);
@@ -103,7 +105,7 @@ public sealed class SelectionFilterViewModel : ObservableObject
             var selected = await _session.FilterSelectionAsync(chartId,
                 _state.TimingFrom!.Value, _state.TimingTo!.Value, kinds,
                 _session.Selection.ToList(), _stopping);
-            if (_session.IsConnected && _session.ChartId == chartId && _state.ChartId == chartId)
+            if (_session.CanEdit && _session.ChartId == chartId && _state.ChartId == chartId)
             {
                 _state.AcceptFilteredSelection(selected, kinds);
                 _log($"筛选：{_state.TimingFrom}–{_state.TimingTo} ms，选中 {selected.Count} 个物件。");
@@ -140,15 +142,17 @@ public sealed class SelectionFilterViewModel : ObservableObject
         };
         try
         {
+            ChartSession? source = _session.CurrentChart;
             await _session.RefreshSelectionAsync(_stopping);
-            _state.Observe(_session.IsConnected, _session.ChartId, _session.Selection);
+            if (!_session.CanEdit || source != _session.CurrentChart) return;
+            _state.Observe(_session.CanEdit, _session.ChartId, _session.Selection);
             if (_state.Kinds.Count == 0 && operation is not (SelectionOperation.All or SelectionOperation.Clear)) return;
             var kinds = operation == SelectionOperation.All
                 ? new[] { "tap", "hold", "arc" }.ToHashSet() : _state.Kinds.ToHashSet();
             string chartId = _state.ChartId;
             var selected = await _session.ChangeSelectionAsync(chartId, operation, kinds,
                 _session.Selection.ToList(), _stopping);
-            if (_session.IsConnected && _session.ChartId == chartId && _state.ChartId == chartId)
+            if (_session.CanEdit && _session.ChartId == chartId && _state.ChartId == chartId)
             {
                 if (operation == SelectionOperation.Clear) _state.AcceptFilteredSelection(selected, kinds);
                 else _state.AcceptOperationSelection(selected, kinds);
@@ -172,7 +176,7 @@ public sealed class SelectionFilterViewModel : ObservableObject
         if (_stopping.IsCancellationRequested) return;
         try { await _session.RefreshSelectionAsync(_stopping); }
         catch { /* 连接中断时由会话状态清理筛选范围。 */ }
-        _state.Observe(_session.IsConnected, _session.ChartId, _session.Selection);
+        _state.Observe(_session.CanEdit, _session.ChartId, _session.Selection);
     }
 
     private void Notify()

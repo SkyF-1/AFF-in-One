@@ -383,6 +383,11 @@ try
     Check("旧配置自动补齐导航默认绑定", partial.Shortcuts.Navigation[NavigationShortcutCatalog.PanView] == "Middle" &&
         partial.Shortcuts.Navigation[NavigationShortcutCatalog.DragTrack] == "Left" && partial.Shortcuts.Navigation[NavigationShortcutCatalog.ScrollTime] == "Shift+Wheel");
     Check("轨道和滑块共用左键不冲突", NavigationShortcutCatalog.FindConflict(partial.Shortcuts.Navigation) == null);
+    var migrated = NavigationShortcutCatalog.Normalize(new Dictionary<string, string> { [NavigationShortcutCatalog.DragSlider] = "Shift+Left" });
+    Check("新增段落绑定不覆盖用户已设置的滑块手势", migrated[NavigationShortcutCatalog.SelectRange] == "" &&
+        migrated[NavigationShortcutCatalog.DragSlider] == "Shift+Left" && NavigationShortcutCatalog.FindConflict(migrated) == null);
+    migrated[NavigationShortcutCatalog.SelectRange] = "Shift+Left";
+    Check("段落框选覆盖滑块，重复手势需要提示", NavigationShortcutCatalog.FindConflict(migrated) != null);
     var collision = NavigationShortcutCatalog.Normalize(null); collision[NavigationShortcutCatalog.PanView] = "Left";
     Check("覆盖整画布的重复拖动绑定会报告冲突", NavigationShortcutCatalog.FindConflict(collision) != null);
     collision = NavigationShortcutCatalog.Normalize(null); collision[NavigationShortcutCatalog.ZoomView] = "Shift+Wheel";
