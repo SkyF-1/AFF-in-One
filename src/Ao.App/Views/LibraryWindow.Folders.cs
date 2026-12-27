@@ -40,7 +40,7 @@ public partial class LibraryWindow
         if (!row.Song.Missing)
         {
             menu.Items.Add(ActionItem("在 A+ 打开", () => OnOpen(null, new RoutedEventArgs()), _host.IsConnected));
-            menu.Items.Add(ActionItem("编辑 SLST…", () => EditSlst(row.Song)));
+            menu.Items.Add(ActionItem("编辑…", () => EditSong(row.Song)));
             menu.Items.Add(ActionItem("导出单曲 ZIP…", () => ExportOne(row.Song, ExportKind.Zip)));
             menu.Items.Add(ActionItem("打开所在文件夹", () => Explore(row.Folder)));
             if (!row.External) menu.Items.Add(ActionItem("重命名文件夹…", () => Rename(row.Folder, false)));

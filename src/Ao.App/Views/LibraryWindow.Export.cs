@@ -8,12 +8,24 @@ namespace Ao.App.Views;
 
 public partial class LibraryWindow
 {
-    private void OnSlst(object? sender, RoutedEventArgs e)
+    private void OnEditSong(object? sender, RoutedEventArgs e)
     {
-        if (Selected is { } row) EditSlst(row.Song);
+        if (Selected is { } row) EditSong(row.Song);
     }
 
-    private void EditSlst(Song song, bool preview = false) => _ = RunAsync(() => EditSongAsync(song, preview));
+    private void EditSong(Song song, bool preview = false) => _ = RunAsync(() => EditSongAsync(song, preview));
+
+    private void EditCover(string? path)
+    {
+        if (Working || Songs.SelectedItems?.Count != 1 || Selected is not { Song: { Missing: false } song }) return;
+        _ = RunAsync(async () =>
+        {
+            var cover = await CoverCropWindow.PickAsync(this, song.Folder, path, saveDirectly: true);
+            if (cover == null) return;
+            await Task.Run(() => _library.SaveCover(song.Folder, cover), Token);
+            await ReloadAsync();
+        });
+    }
 
     internal Task ShowPreviewAsync(PreviewSource source) => RunAsync(async () =>
     {
@@ -27,15 +39,23 @@ public partial class LibraryWindow
 
     private async Task EditSongAsync(Song song, bool preview, PreviewSource? source = null)
     {
-        var edit = await new SlstWindow(song, preview, source).ShowDialog<SlstEdit?>(this);
-        if (edit == null) return;
-        if (source != null)
+        async Task SaveAsync(SongEdit edit)
         {
-            if (!_host.MatchesPreview(source)) throw new IOException("A+ 已切换谱面，未写入旧选区。");
-            await Task.Run(() => _library.Scan(imports: [song.Folder], ct: Token), Token);
+            if (source != null)
+            {
+                if (!_host.MatchesPreview(source)) throw new IOException("A+ 已切换谱面，未写入旧选区。");
+                await Task.Run(() => _library.Scan(imports: [song.Folder], ct: Token), Token);
+            }
+            await Task.Run(() =>
+            {
+                void SaveMetadata() => _library.SaveSlst(song.Folder, edit.Json, edit.Mapping);
+                if (edit.Cover is { } cover)
+                    _library.SaveCover(song.Folder, cover, edit.Json == null ? null : SaveMetadata);
+                else SaveMetadata();
+            }, Token);
         }
-        await Task.Run(() => _library.SaveSlst(song.Folder, edit.Json, edit.Mapping), Token);
-        await ReloadAsync(locate: source?.Folder);
+        if (await new SlstWindow(song, SaveAsync, preview, source).ShowDialog<bool>(this))
+            await ReloadAsync(locate: source?.Folder);
     }
 
     private void OnExport(object? sender, RoutedEventArgs e)

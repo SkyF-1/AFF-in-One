@@ -100,7 +100,13 @@ public partial class SlstWindow
             AudioStatus.Text = $"{clip.FileName}　{Stamp(clip.Duration)}";
             if (_source != null && _source.Range.End > clip.Duration && _source.Range.Start < clip.Duration)
                 SetFields(_source.Range with { End = clip.Duration });
-            if (Begin.Text == "0" && End.Text == "0") SetFields(new(0, Math.Min(15000, clip.Duration)));
+            if (Begin.Text == "0" && End.Text == "0")
+            {
+                // 浏览试听页填入的默认区间不应让单独换图变成修改 SLST。
+                bool pristine = _source == null && !Raw.IsVisible && !MetadataChanged;
+                SetFields(new(0, Math.Min(15000, clip.Duration)));
+                if (pristine) _initialFields = MetadataFields();
+            }
             ReflectFields();
             SetCursor(Wave.Range.Start);
             if (AudioPage.IsVisible && !Raw.IsVisible)

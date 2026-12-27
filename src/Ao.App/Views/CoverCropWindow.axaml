@@ -1,0 +1,44 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:Ao.App.Views" x:Class="Ao.App.Views.CoverCropWindow"
+        Title="裁剪共用曲绘" Width="674" Height="552" MinWidth="510" MinHeight="398"
+        ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="PreferSystemChrome"
+        ExtendClientAreaTitleBarHeightHint="34" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource PanelBackground}" ShowInTaskbar="False">
+  <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="{Binding $parent[Window].OffScreenMargin}">
+    <views:WindowHeading Glyph="{StaticResource LibraryIcon}"/>
+    <Grid Grid.Row="1" Name="Body" Margin="18,16,18,10" ColumnDefinitions="*,Auto" ColumnSpacing="20" IsEnabled="False">
+      <Grid RowDefinitions="*,Auto" RowSpacing="8">
+        <Border Background="#242529" CornerRadius="5" ClipToBounds="True">
+          <views:CoverCropCanvas Name="Crop" Cursor="SizeAll" Focusable="True" FocusAdorner="{x:Null}"
+                                 ClipToBounds="True" RenderOptions.BitmapInterpolationMode="HighQuality"
+                                 AutomationProperties.Name="裁剪区域" ToolTip.Tip="拖动移动图片，滚轮缩放"/>
+        </Border>
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,*,52" ColumnSpacing="10">
+          <TextBlock Text="缩放" VerticalAlignment="Center"/>
+          <Slider Name="Zoom" Grid.Column="1" Minimum="1" Maximum="8" Value="1" SmallChange="0.05" LargeChange="0.5"
+                  AutomationProperties.Name="缩放"/>
+          <TextBlock Name="Percentage" Grid.Column="2" Text="100%" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+        </Grid>
+      </Grid>
+      <StackPanel Grid.Column="1" Spacing="10">
+        <TextBlock Text="预览" FontWeight="SemiBold"/>
+        <Border Background="{DynamicResource FieldBackground}" Width="158" Height="158" CornerRadius="5" ClipToBounds="True">
+          <views:CoverCropPreview Name="Preview" RenderOptions.BitmapInterpolationMode="HighQuality"/>
+        </Border>
+        <TextBlock Text="512 × 512　·　256 × 256" HorizontalAlignment="Center" FontSize="12"
+                   Foreground="{DynamicResource SubtleForeground}"/>
+        <CheckBox Name="SyncHighResolution" Content="同步更新高清曲绘" IsChecked="True" IsVisible="False"
+                  ToolTip.Tip="同时替换已有的 1080_base.jpg 或 1080_base_256.jpg"/>
+      </StackPanel>
+    </Grid>
+    <TextBlock Name="Error" Grid.Row="2" Margin="18,0,18,10" Foreground="{DynamicResource ErrorForeground}"
+               TextWrapping="Wrap" IsVisible="False"/>
+    <Border Grid.Row="3" Classes="footer">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+        <Button Name="Reselect" Content="重新选择" Click="OnReselect"/>
+        <Button Name="Cancel" Grid.Column="2" Content="取消" IsCancel="True" Click="OnCancel"/>
+        <Button Name="Confirm" Grid.Column="3" Content="确定" IsDefault="True" Classes="accent" IsEnabled="False" Click="OnConfirm"/>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

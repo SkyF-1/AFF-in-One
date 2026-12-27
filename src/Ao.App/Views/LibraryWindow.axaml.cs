@@ -152,6 +152,8 @@ public partial class LibraryWindow : Window
             _folded = new(_settings.Folders.GetValueOrDefault(data.Root) ?? [], Comparer);
         }
         _browser.Load(data, _host.LibraryActiveFolder);
+        // 同名替换不会触发封面路径变化，详情栏跨刷新复用同一个控件。
+        DetailCover.ShowCover(null);
         RootPath.Text = data.Root;
         ToolTip.SetTip(RootPath, data.Root);
         string? focus = data.Focus ?? locate;

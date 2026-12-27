@@ -143,6 +143,7 @@ internal static class LibrarySmoke
     {
         CheckDisk(check);
         CheckPreview(check);
+        CoverSaveSmoke.Run(Temp, check);
         LibraryExportSmoke.Run(Temp, check);
         var shell = Path.Combine(Temp, "export", "shell");
         var backgrounds = Directory.CreateDirectory(Path.Combine(shell, "img", "bg")).FullName;
@@ -241,6 +242,7 @@ internal static class LibrarySmoke
         PumpUntil(() => !lib.Working);
         check("再次拖入直接定位，未弹出移动确认", songs.ItemCount == 5 &&
             !desktop.Windows.OfType<LibraryDialog>().Any() && ((LibraryRow)songs.SelectedItem!).Folder == x);
+        CoverEditorSmoke.Run(lib, desktop, x, check);
         Click(lib.FindControl<Button>("SlstButton")!);
         PumpUntil(() => desktop.Windows.OfType<SlstWindow>().Any() || !lib.Working);
         var editor = desktop.Windows.OfType<SlstWindow>().Single();

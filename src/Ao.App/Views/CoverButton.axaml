@@ -1,0 +1,37 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Ao.App.Views" x:Class="Ao.App.Views.CoverButton">
+  <UserControl.Styles>
+    <Style Selector="Button Border.overlay">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="Button.occupied:pointerover Border.overlay, Button.occupied:focus-visible Border.overlay, Button.occupied.selected Border.overlay">
+      <Setter Property="IsVisible" Value="True"/>
+    </Style>
+    <Style Selector="Button Border.frame">
+      <Setter Property="BorderBrush" Value="{DynamicResource PanelBorderBrush}"/>
+    </Style>
+    <Style Selector="Button:pointerover Border.frame, Button.selected Border.frame">
+      <Setter Property="BorderBrush" Value="{DynamicResource FocusBrush}"/>
+    </Style>
+  </UserControl.Styles>
+  <Button Name="Choose" Cursor="Hand" Click="OnChoose" Padding="0"
+          HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+    <Border Classes="frame" Background="{DynamicResource FieldBackground}" BorderThickness="1"
+            ClipToBounds="True" CornerRadius="6">
+      <Panel>
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6"
+                    IsVisible="{Binding #Current.Source, Converter={x:Static ObjectConverters.IsNull}}">
+          <Path Classes="glyph" Data="M2,8 H14 M8,2 V14" HorizontalAlignment="Center"/>
+          <TextBlock Text="添加曲绘" FontSize="12" Foreground="{DynamicResource SubtleForeground}"/>
+        </StackPanel>
+        <views:LibraryCover Name="Current" Stretch="UniformToFill"/>
+        <Image Name="Pending" Stretch="UniformToFill"/>
+        <Border Classes="overlay" Background="#A6000000">
+          <TextBlock Name="ActionLabel" Text="添加曲绘" FontWeight="Medium" FontSize="12"
+                     VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="White"/>
+        </Border>
+      </Panel>
+    </Border>
+  </Button>
+</UserControl>

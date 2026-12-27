@@ -16,6 +16,7 @@ internal sealed record Song(string Folder, string Title, string Artist, string I
 {
     public bool Missing => Levels.Length == 0;
     public string? Imported { get; init; }
+    public string? SharedCover { get; init; }
     public string? Slst { get; init; }
     public string Mapping { get; init; } = "01234";
     public string? BaseBpm { get; init; }
@@ -144,7 +145,7 @@ internal sealed class SongMetadata
             else if (rating != null && Field(source, "ratingPlus").ValueKind == JsonValueKind.True) rating += "+";
             rating ??= n < metadata.Length ? Text(metadata[n], "Rating") : null;
             string? designer = Text(source, "chartDesigner");
-            var coverPath = new[] { $"{n}_256.jpg", $"{n}.jpg", $"1080_{n}.jpg" }
+            var coverPath = new[] { $"{n}_256.jpg", $"{n}.jpg", $"1080_{n}.jpg", $"1080_{n}_256.jpg" }
                 .Select(file => Path.Combine(path, file)).FirstOrDefault(File.Exists);
             levels.Add(new(n, rating ?? "", designer, Text(source, "jacketDesigner"),
                 File.GetLastWriteTime(Path.Combine(path, $"{n}.aff")),
@@ -152,11 +153,12 @@ internal sealed class SongMetadata
                 new[] { "ogg", "mp3", "wav" }.Any(ext => File.Exists(Path.Combine(path, $"{n}.{ext}")))));
             search.Append(' ').Append(designer);
         }
-        string? cover = new[] { "base_256.jpg", "1080_base_256.jpg", "base.jpg", "1080_base.jpg", "base.png" }
-            .Concat(numbers.SelectMany(n => new[] { $"{n}_256.jpg", $"{n}.jpg" }))
+        string? sharedCover = new[] { "base_256.jpg", "1080_base_256.jpg", "base.jpg", "1080_base.jpg", "base.png" }
             .Select(file => Path.Combine(path, file)).FirstOrDefault(File.Exists);
+        string? cover = sharedCover ?? levels.Select(l => l.Cover).FirstOrDefault(p => p != null);
         return new(path, title, artist, id, levels.ToArray(), cover, Song.Fold(search.ToString()), entry.Favorite)
         {
+            SharedCover = sharedCover,
             Imported = imported, Slst = entry.Slst, Mapping = entry.Mapping, BaseBpm = Text(project, "BaseBpm"),
             SlstBpm = Text(song, "bpm_base"), Pack = Text(song, "set"), Background = Text(song, "bg"),
             PreviewStart = int.TryParse(Text(song, "audioPreview"), out var start) ? start : 0,

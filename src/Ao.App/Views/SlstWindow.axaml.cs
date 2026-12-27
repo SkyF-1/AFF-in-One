@@ -4,12 +4,13 @@ using Ao.App.Library;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Media.Imaging;
 
 namespace Ao.App.Views;
 
-internal sealed record SlstEdit(string? Json, string Mapping);
+internal sealed record SongEdit(string? Json, string Mapping, CoverEdit? Cover);
 
-/// <summary>编辑单曲导出信息和导出时的难度映射，源文件始终保持原样。</summary>
+/// <summary>编辑单曲信息、难度映射和工程共用曲绘。</summary>
 public partial class SlstWindow : Window
 {
     private sealed record LevelRow(int Source, ComboBox Target, TextBox Rating, TextBox Designer, TextBox Jacket);
@@ -17,6 +18,13 @@ public partial class SlstWindow : Window
     private Song _song = null!;
     private JsonObject _data = new();
     private string _mapping = "01234";
+    private readonly Func<SongEdit, Task> _save = null!;
+    private bool _saving;
+    private bool _coverChosen;
+    private CoverEdit? _cover;
+    private Bitmap? _coverPreview;
+    private bool _changedBeforeSwitch;
+    private object?[] _initialFields = [];
 
     /// <summary>创建配置编辑器。</summary>
     public SlstWindow() => InitializeComponent();
@@ -25,14 +33,19 @@ public partial class SlstWindow : Window
     private bool _rangeOnly;
     private int _request;
 
-    internal SlstWindow(Song song, bool preview = false, PreviewSource? source = null) : this()
+    internal SlstWindow(Song song, Func<SongEdit, Task> save, bool preview = false, PreviewSource? source = null) : this()
     {
-        Title = $"编辑 SLST · {song.Title}";
+        Title = $"编辑 · {song.Title}";
+        _save = save;
         _song = song;
         _mapping = song.Mapping;
         _data = Slst.For(song);
         _rangeOnly = preview;
         LoadForm();
+        _initialFields = MetadataFields();
+        SongCover.ShowCover(song.SharedCover);
+        SongCover.Requested += ChooseCover;
+        ToolTip.SetTip(CoverNotice, song.Folder);
         PrepareAudio(preview, source);
         Pages.SelectionChanged += (_, _) => SwitchPage();
         Pages.SelectedIndex = preview ? 2 : 0;
@@ -52,9 +65,42 @@ public partial class SlstWindow : Window
             catch (Exception ex) { ResourceStatus.Text = ex.Message; }
         };
         Opened += (_, _) => LoadShellList();
-        Closed += (_, _) => _request++;
+        Closing += (_, e) => { if (_saving) e.Cancel = true; };
+        Closed += (_, _) =>
+        {
+            _request++;
+            _coverPreview?.Dispose();
+        };
         UpdateBpm();
     }
+
+    private async void ChooseCover(string? path)
+    {
+        if (!SongCover.IsEnabled || _saving) return;
+        SongCover.IsEnabled = false;
+        try
+        {
+            var edit = await CoverCropWindow.PickAsync(this, _song.Folder, path);
+            if (edit == null || _closed.IsCancellationRequested) return;
+            SetCover(edit);
+            _coverChosen = true;
+        }
+        catch (Exception ex) { Error.Text = ex.Message; }
+        finally { SongCover.IsEnabled = true; }
+    }
+
+    private void SetCover(CoverEdit? edit)
+    {
+        using var stream = edit == null ? null : new MemoryStream(edit.Full, writable: false);
+        var preview = stream == null ? null : new Bitmap(stream);
+        SongCover.ShowCover(edit == null ? _song.SharedCover : null, pending: preview);
+        _coverPreview?.Dispose();
+        _coverPreview = preview;
+        _cover = edit;
+        UndoCover.IsVisible = edit != null;
+    }
+
+    private void OnUndoCover(object? sender, RoutedEventArgs e) => SetCover(null);
 
     private void SwitchPage()
     {
@@ -274,12 +320,23 @@ public partial class SlstWindow : Window
         _data = parsed;
     }
 
+    // 只换曲绘时跳过表单的默认值补全和难度映射，保留原有 SLST，允许未配置的工程直接换图。
+    private object?[] MetadataFields() => Raw.IsVisible ? [Raw.Text] :
+    [
+        SongTitle.Text, Artist.Text, SongId.Text, Pack.Text, DisplayBpm.Text, BaseBpm.Text, BackgroundId.Text,
+        Begin.Text, End.Text, Version.Text, Date.Text, Side.SelectedIndex,
+        .. _rows.Select(row => (object)(row.Source, row.Target.SelectedIndex, row.Rating.Text, row.Designer.Text, row.Jacket.Text))
+    ];
+
+    private bool MetadataChanged => _changedBeforeSwitch || !_initialFields.SequenceEqual(MetadataFields());
+
     private void OnMode(object? sender, RoutedEventArgs e)
     {
         _rangeOnly = false;
         try
         {
             Error.Text = "";
+            bool changed = MetadataChanged;
             if (Raw.IsVisible)
             {
                 ReadJson();
@@ -294,37 +351,56 @@ public partial class SlstWindow : Window
             }
             Form.IsVisible = Raw.IsVisible;
             Raw.IsVisible = !Raw.IsVisible;
+            _changedBeforeSwitch = changed;
+            _initialFields = MetadataFields();
             ChangeAudioPage();
         }
         catch (Exception ex) { Error.Text = ex.Message; }
     }
 
-    private void OnSave(object? sender, RoutedEventArgs e)
+    private async void OnSave(object? sender, RoutedEventArgs e)
     {
+        if (_saving || !SongCover.IsEnabled) return;
         try
         {
-            if (Raw.IsVisible) ReadJson();
-            else if (_rangeOnly)
-            {
-                // 只选段时不重新映射难度或填入默认值，保留暂时没有对应 AFF 的配置。
-                if ((_song.Slst ?? _song.Imported) is { } original)
-                {
-                    var existing = Slst.ParseOne(original);
-                    if (existing["difficulties"] is JsonArray { Count: > 0 } && existing["id"] != null)
-                        _data = existing;
-                }
-                ReadRange(_data);
-            }
-            else ReadForm();
-            Slst.Validate(_data, false);
-            ValidateAudio();
-            Close(new SlstEdit(_data.ToJsonString(Slst.Format), _mapping));
+            bool coverOnly = _coverChosen && !MetadataChanged;
+            if (coverOnly && _cover == null) { Close(false); return; }
+            var edit = coverOnly ? new SongEdit(null, _song.Mapping, _cover) : ReadEdit();
+            StopAudio();
+            _saving = true;
+            IsEnabled = false;
+            await _save(edit);
+            _saving = false;
+            Close(true);
         }
         catch (Exception ex) { Error.Text = ex.Message; }
+        finally { _saving = false; IsEnabled = true; }
+    }
+
+    private SongEdit ReadEdit()
+    {
+        if (Raw.IsVisible) ReadJson();
+        else if (_rangeOnly)
+        {
+            // 只选段时不重新映射难度或填入默认值，保留暂时没有对应 AFF 的配置。
+            if ((_song.Slst ?? _song.Imported) is { } original)
+            {
+                var existing = Slst.ParseOne(original);
+                if (existing["difficulties"] is JsonArray { Count: > 0 } && existing["id"] != null)
+                    _data = existing;
+            }
+            ReadRange(_data);
+        }
+        else ReadForm();
+        Slst.Validate(_data, false);
+        ValidateAudio();
+        return new SongEdit(_data.ToJsonString(Slst.Format), _mapping, _cover);
     }
 
     private void OnReset(object? sender, RoutedEventArgs e)
     {
+        SetCover(null);
+        _changedBeforeSwitch = true;
         _rangeOnly = false;
         _mapping = "01234";
         var original = new SongMetadata().Describe(new LibraryRecord(_song.Folder, Path.GetFileName(_song.Folder),
@@ -335,5 +411,5 @@ public partial class SlstWindow : Window
         Raw.Text = _data.ToJsonString(Slst.Format);
     }
 
-    private void OnCancel(object? sender, RoutedEventArgs e) => Close(null);
+    private void OnCancel(object? sender, RoutedEventArgs e) => Close(false);
 }

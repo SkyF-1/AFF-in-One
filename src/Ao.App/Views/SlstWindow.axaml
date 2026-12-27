@@ -1,6 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="using:Ao.App.Views" x:Class="Ao.App.Views.SlstWindow"
-        Title="编辑 SLST" Width="764" Height="562" MinHeight="420" MinWidth="666"
+        Title="编辑" Width="764" Height="562" MinHeight="420" MinWidth="666"
         ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="PreferSystemChrome"
         ExtendClientAreaTitleBarHeightHint="34" WindowStartupLocation="CenterOwner"
         Background="{DynamicResource PanelBackground}" ShowInTaskbar="False">
@@ -26,14 +26,16 @@
         <ScrollViewer HorizontalScrollBarVisibility="Disabled" Name="PageScroll">
           <Grid Margin="22,18">
             <StackPanel Name="SongPage" Spacing="16">
-              <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
-                <StackPanel Spacing="5"><TextBlock Classes="label" Text="曲名"/><TextBox Name="SongTitle"/></StackPanel>
-                <StackPanel Grid.Column="1" Spacing="5"><TextBlock Classes="label" Text="曲师"/><TextBox Name="Artist"/></StackPanel>
-              </Grid>
-              <StackPanel Spacing="5"><TextBlock Classes="label" Text="曲目 ID"/><TextBox Name="SongId"/></StackPanel>
-              <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
-                <StackPanel Spacing="5"><TextBlock Classes="label" Text="显示 BPM"/><TextBox Name="DisplayBpm" Watermark="如 120–180"/></StackPanel>
-                <StackPanel Grid.Column="1" Spacing="5"><TextBlock Classes="label" Text="基准 BPM"/><TextBox Name="BaseBpm" Watermark="如 180"/></StackPanel>
+              <Grid ColumnDefinitions="Auto,*,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="16" ColumnSpacing="16">
+                <StackPanel Grid.RowSpan="3" Spacing="5">
+                  <TextBlock Classes="label" Text="共用曲绘"/>
+                  <views:CoverButton Name="SongCover" Width="172" Height="172"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="5"><TextBlock Classes="label" Text="曲名"/><TextBox Name="SongTitle"/></StackPanel>
+                <StackPanel Grid.Column="2" Spacing="5"><TextBlock Classes="label" Text="曲师"/><TextBox Name="Artist"/></StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Spacing="5"><TextBlock Classes="label" Text="曲目 ID"/><TextBox Name="SongId"/></StackPanel>
+                <StackPanel Grid.Row="2" Grid.Column="1" Spacing="5"><TextBlock Classes="label" Text="显示 BPM"/><TextBox Name="DisplayBpm" Watermark="如 120–180"/></StackPanel>
+                <StackPanel Grid.Row="2" Grid.Column="2" Spacing="5"><TextBlock Classes="label" Text="基准 BPM"/><TextBox Name="BaseBpm" Watermark="如 180"/></StackPanel>
               </Grid>
               <TextBlock Name="BpmInfo" TextWrapping="Wrap" Foreground="{DynamicResource ToolActiveForeground}" FontSize="12"/>
               <Expander Header="高级" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="{DynamicResource MenuBackground}">
@@ -132,8 +134,11 @@
       <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
         <Button Name="Mode" Content="编辑 JSON" Click="OnMode" />
         <Button Grid.Column="1" Content="恢复原配置" Click="OnReset" />
+        <Button Grid.Column="2" Name="UndoCover" Content="撤销换图" Click="OnUndoCover" IsVisible="False"/>
+        <TextBlock Grid.Column="3" Name="CoverNotice" Text="曲绘将写入工程目录" Classes="label"
+                   IsVisible="{Binding #UndoCover.IsVisible}" TextTrimming="CharacterEllipsis"/>
         <Button Grid.Column="4" Content="取消" IsCancel="True" Click="OnCancel" />
-        <Button Grid.Column="5" Name="Save" Classes="accent" Content="保存到谱面库" Click="OnSave" />
+        <Button Grid.Column="5" Name="Save" Classes="accent" Content="保存" Click="OnSave" />
       </Grid>
     </Border>
   </Grid>

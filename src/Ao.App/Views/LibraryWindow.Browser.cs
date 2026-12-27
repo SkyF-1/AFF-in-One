@@ -49,6 +49,7 @@ public partial class LibraryWindow
         }, RoutingStrategies.Tunnel);
         Locations.AddHandler(KeyDownEvent, OnTreeKey, RoutingStrategies.Tunnel);
         LevelPicker.SelectionChanged += (_, _) => ShowLevel();
+        DetailCover.Requested += EditCover;
         SizeChanged += (_, _) => LayoutDetails();
         LayoutDetails();
         _hover.Tick += (_, _) =>
@@ -175,7 +176,7 @@ public partial class LibraryWindow
         MultiInfo.Text = many.Length == 0 ? "未选择谱面" :
             $"已选择 {many.Length} 首\n\n谱面目录　{many.Count(r => !r.External)}\n外部引用　{many.Count(r => r.External)}\n文件缺失　{many.Count(r => r.Song.Missing)}";
         LevelTabs.Children.Clear();
-        if (!single || row == null) { DetailCover.CoverPath = null; return; }
+        if (!single || row == null) { DetailCover.ShowCover(null); return; }
         var song = row.Song;
         var selected = LevelPicker.SelectedItem as Difficulty;
         foreach (var level in song.Levels)
@@ -187,7 +188,8 @@ public partial class LibraryWindow
         }
         DetailTitle.Text = song.Title;
         DetailArtist.Text = song.Artist;
-        DetailCover.CoverPath = selected?.Cover ?? song.Cover;
+        DetailCover.IsEnabled = !song.Missing;
+        DetailCover.ShowCover(selected?.Cover ?? song.SharedCover, selected?.Cover != null);
         ActiveInfo.IsVisible = row.Active;
         Designer.Text = selected?.Designer ?? "—";
         Illustrator.Text = selected?.Illustrator ?? "—";
@@ -224,6 +226,6 @@ public partial class LibraryWindow
 
     private void OnPreviewRange(object? sender, RoutedEventArgs e)
     {
-        if (Selected is { } row) EditSlst(row.Song, preview: true);
+        if (Selected is { } row) EditSong(row.Song, preview: true);
     }
 }
