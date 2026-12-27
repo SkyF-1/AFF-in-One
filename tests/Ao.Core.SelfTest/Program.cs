@@ -444,5 +444,7 @@ finally
 Console.WriteLine();
 OverviewChecks.Run((name, ok) => Check(name, ok));
 SkinChecks.Run((name, ok) => Check(name, ok));
+FingeringChecks.Run((name, ok) => Check(name, ok));
+FingeringOracleChecks.Run((name, ok) => Check(name, ok));
 Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} TEST(S) FAILED");
 return failures == 0 ? 0 : 1;

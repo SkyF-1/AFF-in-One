@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Ao.Bridge;
 using Ao.Bridge.V5;
+using Ao.Core.Analysis.Fingering;
 using Ao.Core.Editing;
 using Ao.Core.Session;
 using Ao.Core.Transforms;
@@ -425,6 +426,8 @@ Check("加载期间冻结编辑并清空旧数据", opening.Loading && session.I
     beforeOpen.Ended.IsCancellationRequested && session.Selection.Count == 0 && session.Project.AffPath == null &&
     await Rejected(() => session.PasteSelectionAsync(default)) && await Rejected(() => session.UndoAsync(default)) &&
     server.LastOpenChart?.ChartId == beforeOpen.ChartId);
+Check("加载期间不读取手序快照", await Rejected(() => new FingeringService(session).LoadAsync()) &&
+    server.FingeringSnapshots == 0);
 server.ChartId = "other-difficulty";
 server.Difficulty = 3;
 server.Loading = false;
@@ -466,6 +469,34 @@ catch (InvalidOperationException) { Check("异常分页时不提交", server.Com
 server.BadCursor = false;
 var mixed = await editService.ApplySplitAsync(SplitEditKind.ByParts, splitParameters, default);
 Check("混合切分跳过零时长 Arc", mixed.Success && mixed.Applied == 2 && server.LastTransaction!.Operations.All(op => op.Id != 8));
+var previewReport = FingeringAnalyzer.Analyze(new NavigationSnapshot
+{
+    ChartId = session.ChartId, Revision = session.Revision,
+    Notes = [
+        new() { Id = 1, Kind = "arc", Timing = 10, EndTiming = 100, HasHead = true },
+        new() { Id = 2, Kind = "arc", Timing = 100, EndTiming = 200 },
+        new() { Id = 3, Kind = "arc", Timing = 900, EndTiming = 1800, LineType = "true",
+            XStart = 0.5, XEnd = 0.5, ArcTaps = [1800, 900] },
+        new() { Id = 4, Kind = "tap", Track = 4, Timing = 1800 },
+        new() { Id = 5, Kind = "arc", Timing = 2500, EndTiming = 2500, Color = 3, XStart = 0, XEnd = 1 },
+        new() { Id = 6, Kind = "tap", Track = 1, Timing = 3000 },
+        new() { Id = 7, Kind = "tap", Track = 2, Timing = 3000 },
+        new() { Id = 8, Kind = "tap", Track = 3, Timing = 3000 }
+    ]
+});
+attempts = server.CommitAttempts;
+await session.SetFingeringPreviewAsync(previewReport, default);
+Check("手序预览展开连弧、保留原始天键序号，跳过冲突，只有单独可换手的天键双色",
+    server.PreviewNotes is [{ Id: 1, ArcTapIndex: -1, Color: 1 }, { Id: 2, ArcTapIndex: -1, Color: 1 },
+        { Id: 3, ArcTapIndex: 1, Color: 3 }, { Id: 3, ArcTapIndex: 0, Color: 1 },
+        { Id: 4, ArcTapIndex: -1, Color: 2 }, { Id: 5, ArcTapIndex: -1, Color: 3 }]);
+Check("手序预览拒绝过期和跨谱结果",
+    await Rejected(() => session.SetFingeringPreviewAsync(previewReport with { ChartId = "old" }, default)) &&
+    await Rejected(() => session.SetFingeringPreviewAsync(previewReport with { Revision = session.Revision - 1 }, default)) &&
+    server.PreviewRequests == 1);
+await session.SetFingeringPreviewAsync(null, default);
+Check("关闭手序预览不执行编辑事务", server.PreviewRequests == 2 && server.PreviewNotes == null &&
+    attempts == server.CommitAttempts && session.Revision == previewReport.Revision);
 var oldConnection = session.CurrentChart!;
 await session.DisconnectAsync();
 Check("断线结束会话并清空谱面信息", session.CurrentChart == null && oldConnection.Ended.IsCancellationRequested &&
@@ -477,6 +508,29 @@ await using (var legacy = new FakeBridge { SupportsIsolation = false })
     Check("重连旧插件仅浏览，不能打开或写入", session.IsConnected && !session.CanEdit && session.Selection.Count > 0 &&
         await Rejected(() => session.OpenChartAsync(@"D:\chart", 3, default)) &&
         await Rejected(() => session.PasteSelectionAsync(default)) && legacy.LastOpenChart == null);
+
+    var fingering = new FingeringService(session);
+    long lastRevision = session.Revision;
+    legacy.AdvanceOnRead = "navigation.snapshot";
+    var report = await fingering.LoadAsync();
+    Check("旧版可分析但不发送手序预览请求", await Rejected(() => session.SetFingeringPreviewAsync(report, default)) &&
+        legacy.PreviewRequests == 0);
+    Check("只读手序分析接受领先于轮询的单次快照", report.ChartId == legacy.ChartId &&
+        report.Revision == lastRevision + 1 && report.Decisions.Count() == 1 && legacy.FingeringSnapshots == 1 &&
+        legacy.CommitAttempts == 0 && session.Selection.Single().Id == 1);
+    legacy.AdvanceOnRead = "navigation.state";
+    Check("返回手序前发现改谱则丢弃结果", await Rejected(() => fingering.LoadAsync()));
+    try
+    {
+        await fingering.LoadAsync(ct: new CancellationToken(true));
+        Check("取消手序分析", false);
+    }
+    catch (OperationCanceledException)
+    {
+        Check("取消手序分析不再取谱", legacy.FingeringSnapshots == 2);
+    }
+    legacy.ReloadOnRead = "navigation.state";
+    Check("手序复核时拒绝同版本的另一张谱面", await Rejected(() => fingering.LoadAsync()));
 }
 
 static async Task<bool> UntilAsync(Func<bool> predicate, int milliseconds = 4000)
@@ -574,6 +628,9 @@ internal sealed class FakeBridge : IAsyncDisposable
     public bool Loading { get; set; }
     public int Difficulty { get; set; } = 2;
     public int CommitAttempts { get; private set; }
+    public int FingeringSnapshots { get; private set; }
+    public int PreviewRequests { get; private set; }
+    public FingeringPreviewNote[]? PreviewNotes { get; private set; }
     public int ChildPageLimit { get; set; } = 10000;
     public string? AdvanceOnRead { get; set; }
     public string? ReloadOnRead { get; set; }
@@ -773,6 +830,7 @@ internal sealed class FakeBridge : IAsyncDisposable
                     SessionIsolation = SupportsIsolation,
                     TransactionReceipts = SupportsIsolation,
                     BatchChildren = BatchChildren,
+                    FingeringPreview = SupportsIsolation,
                     ChartId = ChartId,
                     Revision = _revision,
                     ChartLoaded = true,
@@ -802,6 +860,29 @@ internal sealed class FakeBridge : IAsyncDisposable
                 break;
             case "objects.get":
                 Get(id, parameters);
+                break;
+            case "fingering.preview":
+                PreviewRequests++;
+                bool enabled = parameters.GetProperty("Enabled").GetBoolean();
+                if (parameters.GetProperty("ChartId").GetString() != ChartId ||
+                    enabled && parameters.GetProperty("BaseRevision").GetInt64() != _revision)
+                {
+                    Write(new { Id = id, Ok = false, Error = "谱面已改变" });
+                    break;
+                }
+                PreviewNotes = enabled ? parameters.GetProperty("Notes").Deserialize<FingeringPreviewNote[]>(Wire.Options) : null;
+                Respond(id, new { Enabled = enabled, Count = PreviewNotes?.Length ?? 0 });
+                break;
+            case "navigation.snapshot":
+                FingeringSnapshots++;
+                Respond(id, new NavigationSnapshot
+                {
+                    LayoutVersion = 4, ChartId = ChartId, Revision = _revision, Length = 1000,
+                    Notes = [new NavigationNote { Id = 1, Kind = "tap", Track = 1, Timing = 500, EndTiming = 500 }]
+                });
+                break;
+            case "navigation.state":
+                Respond(id, new NavigationState { ChartId = ChartId, Revision = _revision, ChartLoaded = !Loading });
                 break;
             case "grid.beatlines":
                 Respond(id, new BeatlineResult

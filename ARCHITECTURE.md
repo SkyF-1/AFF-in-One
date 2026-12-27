@@ -35,6 +35,12 @@ Arcade-plus 是谱面、保存目标和撤销历史的唯一持有者。AO 桌�
 
 原生 A+ 的打开流程仍由宿主控制。插件监听宿主的加载与卸载，并在观察到同一实例切换难度失败时恢复该实例已知的保存难度。不要依赖 AO 拦截所有宿主原生操作。
 
+## 手序预览
+
+`FingeringService` 读取 A+ 当前的 `navigation.snapshot`，在后台完成[双指分配与单颗换手复核](src/Ao.Core/Analysis/Fingering/README.md)。AO 只传递标记结果。地键、长条和实弧用物件 ID，连弧展开为每个子段，普通天键用父弧 ID 与快照中的原始下标，变宽天键用所属实弧 ID。
+
+补丁通过 `chart.info.FingeringPreview` 声明能力。每个预览只属于发起连接、当前谱面和修改版本。开启时校验成员和编号，再生成当前皮肤的临时贴图与材质。A+ 更新长按高亮后，插件在 `LateUpdate` 同步预览。关闭、编辑、换谱、断线或显示异常时释放临时资源，恢复宿主显示。此流程不调用编辑命令，不改预制件或原始弧色。
+
 ## 添加编辑功能
 
 1. 从 `ArcadeSession.CaptureEditAsync` 取得一次 `EditSnapshot`。计算期间保留来源 `ChartSession`、`ChartId` 和 `Revision`。
@@ -80,7 +86,10 @@ dotnet run --project tests/Ao.PointerTool.SelfTest
 pwsh -NoProfile -File .\tests\Ao.Plugin.SelfTest\ChartSession.ps1 -GameDir $env:AO_GAME_DIR
 pwsh -NoProfile -File .\tests\Ao.Plugin.SelfTest\QueryPerformance.ps1 -GameDir $env:AO_GAME_DIR
 pwsh -NoProfile -File .\tests\Ao.Plugin.SelfTest\UnitySession.ps1 -GameDir $env:AO_GAME_DIR
+pwsh -NoProfile -File .\tests\Ao.Plugin.SelfTest\UnitySession.ps1 -GameDir $env:AO_GAME_DIR -FingeringPreview
 ```
+
+`-FingeringPreview` 只运行手序预览测试，需要可用的图形设备。它在临时 A+ 副本中加载合成谱面，核对实际渲染对象、双色贴图、原生高亮、关闭与断线还原。测试驱动 `FingeringFixture` 仅编译到副本中。
 
 三个插件自检都需要 PowerShell 7.3 或以上版本。`QueryPerformance.ps1` 对比两种枚举方式并单独测量首屏查询，统计预热后九次运行的中位数。`ChartSession.ps1` 使用真实托管 DLL 离线检查。`UnitySession.ps1` 创建临时游戏副本和测试工程，使用独立端口无窗口启动 A+，验证打开、编辑、撤销、重做、换谱、回执、原生保存与退出自动保存。测试会在临时副本中注入选择回调和命令入栈回调异常。测试用的 `SaveFixture` 只编译到临时副本，禁止随正式插件发布。
 

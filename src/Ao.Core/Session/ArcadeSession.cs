@@ -184,6 +184,7 @@ public sealed partial class ArcadeSession : IAsyncDisposable
             _supportsIsolation = info.SessionIsolation;
             _supportsReceipts = info.TransactionReceipts;
             SupportsBatchChildren = info.BatchChildren;
+            _supportsFingeringPreview = info.FingeringPreview;
             NativeShortcuts = info.NativeShortcuts;
             SelectionSnapshot snapshot = await client.RequestAsync<SelectionSnapshot>("selection.get", null, ct).ConfigureAwait(false);
             if (!client.IsConnected) throw new BridgeException("连接已断开。");
@@ -242,6 +243,7 @@ public sealed partial class ArcadeSession : IAsyncDisposable
         IsSynchronizing = false;
         _supportsReceipts = false;
         SupportsBatchChildren = false;
+        _supportsFingeringPreview = false;
         _supportsIsolation = false;
         NativeShortcuts = null;
         IsLoading = false;
@@ -890,7 +892,15 @@ public sealed partial class ArcadeSession : IAsyncDisposable
         }
 
         ChartSession? chart = _chart;
-        if (chart == null || !CanEdit) return;
+        if (chart == null) return;
+        if (name == "fingering.failed")
+        {
+            if (data.TryGetProperty("ChartId", out var sourceId) && sourceId.GetString() == chart.ChartId &&
+                data.TryGetProperty("Error", out var error))
+                FingeringPreviewFailed?.Invoke(error.GetString() ?? "A+ 已停止手序预览。");
+            return;
+        }
+        if (!CanEdit) return;
         if (name == "pointer.split")
         {
             PointerSplitRequest? request = data.Deserialize<PointerSplitRequest>(Wire.Options);

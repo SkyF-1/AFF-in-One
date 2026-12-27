@@ -90,6 +90,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         _session.ShortcutInvoked += OnShortcutInvoked;
         _session.PointerSplitRequested += OnPointerSplitRequested;
         _session.PointerToolChanged += OnPointerToolChanged;
+        _session.FingeringPreviewFailed += OnFingeringPreviewFailed;
         _editService = new EditService(_session);
         _statisticsService = new ChartStatisticsService(_session);
         SelectionFilter = new SelectionFilterViewModel(_session, Log.Append, _stopping);
@@ -110,6 +111,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         OpenPreferencesCommand = new RelayCommand(RequestPreferences);
         OpenShortcutSettingsCommand = new RelayCommand(RequestShortcutSettings);
         OpenStatisticsCommand = new RelayCommand(RequestStatistics);
+        ToggleFingeringPreviewCommand = new RelayCommand(ToggleFingeringPreview, CanToggleFingeringPreview);
         SplitToolCommand = new AsyncRelayCommand(() => SetPointerToolAsync(PointerToolMode.Split), EditReady);
         SelectToolCommand = new AsyncRelayCommand(() => SetPointerToolAsync(PointerToolMode.Select), EditReady);
         EndpointToolCommand = new AsyncRelayCommand(() => SetPointerToolAsync(PointerToolMode.Endpoint), EditReady);
@@ -478,11 +480,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         _session.ShortcutInvoked -= OnShortcutInvoked;
         _session.PointerSplitRequested -= OnPointerSplitRequested;
         _session.PointerToolChanged -= OnPointerToolChanged;
+        _session.FingeringPreviewFailed -= OnFingeringPreviewFailed;
         _lifetime.Cancel();
+        ResetFingeringPreview();
         try
         {
             await Task.WhenAll(Overview.DisposeAsync().AsTask(), _startupTask ?? Task.CompletedTask,
-                ConnectCommand.Execution, DisconnectCommand.Execution, _editGate.WaitAsync());
+                ConnectCommand.Execution, DisconnectCommand.Execution, _fingeringTask, _editGate.WaitAsync());
         }
         finally
         {
@@ -1801,6 +1805,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             OnPropertyChanged(nameof(DisplayedChart));
         }
         if (!IsConnected) Tool = PointerToolMode.Select;
+        SynchronizeFingeringPreview();
         StatusText = _session.Connection switch
         {
             ConnectionState.Connecting => "连接中…",
@@ -1829,6 +1834,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         ConnectCommand.RaiseCanExecuteChanged();
         DisconnectCommand.RaiseCanExecuteChanged();
         RefreshCommand.RaiseCanExecuteChanged();
+        ToggleFingeringPreviewCommand.RaiseCanExecuteChanged();
         SplitToolCommand.RaiseCanExecuteChanged();
         EndpointToolCommand.RaiseCanExecuteChanged();
         SelectToolCommand.RaiseCanExecuteChanged();

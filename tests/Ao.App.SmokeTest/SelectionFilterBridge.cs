@@ -13,6 +13,20 @@ internal sealed class SelectionFilterBridge : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly object _gate = new();
     private string _chartId = "filter-ui";
+    private long _revision = 1;
+
+    public System.Collections.Concurrent.ConcurrentQueue<long> PreviewVersions { get; } = new();
+    public TaskCompletionSource? PausePreviewReply { get; set; }
+    public bool RejectPreview { get; set; }
+    public void AdvanceRevision()
+    {
+        lock (_gate) _revision++;
+    }
+
+    public Task FailPreviewAsync() => SendAsync(new
+    {
+        Event = "fingering.failed", Data = new { ChartId = _chartId, Error = "手序预览已停止，皮肤加载失败" }
+    });
 
     public void Reload()
     {
@@ -107,6 +121,11 @@ internal sealed class SelectionFilterBridge : IDisposable
                 using var document = JsonDocument.Parse(line);
                 var request = document.RootElement;
                 string method = request.GetProperty("Method").GetString()!;
+                if (RejectPreview && method == "fingering.preview")
+                {
+                    await SendAsync(new { Id = request.GetProperty("Id").GetInt64(), Ok = false, Error = "预览不可用" });
+                    continue;
+                }
                 if (method == "clipboard.paste" && PausePaste is { } pending)
                 {
                     pending.TrySetResult(request.GetProperty("Id").GetInt64());
@@ -128,12 +147,13 @@ internal sealed class SelectionFilterBridge : IDisposable
                     switch (method)
                     {
                         case "edit.transaction":
-                            result = new EditTransactionResult { ChartId = _chartId, Revision = 1,
+                            result = new EditTransactionResult { ChartId = _chartId, Revision = _revision,
                                 SelectionIds = _selected.ToList(), Upserted = _notes.Where(n => n.Id == 1).ToList() };
                             break;
                         case "shortcuts.native":
                         case "chart.info":
-                            result = new AffChartInfo { ChartId = _chartId, Revision = 1, ChartLoaded = true, SessionIsolation = true,
+                            result = new AffChartInfo { ChartId = _chartId, Revision = _revision, ChartLoaded = true, SessionIsolation = true,
+                                FingeringPreview = true,
                                 NativeShortcuts = NativeBindings, AffPath = Chart, Difficulty = 2, AudioOffset = 125, ChartLength = 12125 };
                             break;
                         case "shortcuts.forward":
@@ -145,13 +165,24 @@ internal sealed class SelectionFilterBridge : IDisposable
                             result = new { };
                             break;
                         case "navigation.state":
-                            result = new NavigationState { ChartId = _chartId, Revision = 1, ChartLoaded = true,
+                            result = new NavigationState { ChartId = _chartId, Revision = _revision, ChartLoaded = true,
                                 NoteVelocity = 150, Length = 12000, Timing = 100, VisibleFrom = 0, VisibleTo = 520 };
+                            break;
+                        case "fingering.preview":
+                            var preview = request.GetProperty("Params");
+                            bool enabled = preview.GetProperty("Enabled").GetBoolean();
+                            long version = enabled ? preview.GetProperty("BaseRevision").GetInt64() : 0;
+                            int count = enabled ? preview.GetProperty("Notes").GetArrayLength() : 0;
+                            if (preview.GetProperty("ChartId").GetString() != _chartId ||
+                                enabled && (version != _revision || count == 0))
+                                throw new InvalidOperationException("手序预览使用了错误的谱面、版本或物件。");
+                            PreviewVersions.Enqueue(version);
+                            result = new { Enabled = enabled, Count = count };
                             break;
                         case "navigation.snapshot":
                             result = new NavigationSnapshot
                             {
-                                ChartId = _chartId, Revision = 1, Length = 12000, LayoutVersion = 4,
+                                ChartId = _chartId, Revision = _revision, Length = 12000, LayoutVersion = 4,
                                 Timings = new() { new NavigationTiming { Timing = 0, Bpm = 180 } },
                                 Notes = _notes.Where(n => n.Kind != "arctap").Select(n => new NavigationNote
                                 {
@@ -162,19 +193,19 @@ internal sealed class SelectionFilterBridge : IDisposable
                             };
                             break;
                         case "selection.get":
-                            result = new SelectionSnapshot { ChartId = _chartId, Revision = 1, AffPath = Chart, Difficulty = 2,
+                            result = new SelectionSnapshot { ChartId = _chartId, Revision = _revision, AffPath = Chart, Difficulty = 2,
                                 Ids = _selected.ToList(), Objects = _notes.Where(n => _selected.Contains(n.Id)).ToList() };
                             break;
                         case "objects.query":
                             var kinds = request.GetProperty("Params").GetProperty("Kinds")
                                 .EnumerateArray().Select(k => k.GetString()).ToHashSet();
-                            result = new QueryObjectsResult { ChartId = _chartId, Revision = 1,
+                            result = new QueryObjectsResult { ChartId = _chartId, Revision = _revision,
                                 Objects = _notes.Where(n => kinds.Contains(n.Kind)).ToList() };
                             break;
                         case "selection.set":
                             _selected = request.GetProperty("Params").GetProperty("Ids")
                                 .EnumerateArray().Select(n => n.GetInt64()).ToList();
-                            result = new SelectionSetResult { ChartId = _chartId, Revision = 1, SelectionIds = _selected.ToList() };
+                            result = new SelectionSetResult { ChartId = _chartId, Revision = _revision, SelectionIds = _selected.ToList() };
                             break;
                         case "shortcuts.configure":
                             ShortcutBindings = request.GetProperty("Params")
@@ -189,6 +220,8 @@ internal sealed class SelectionFilterBridge : IDisposable
                             break;
                     }
                 }
+                if (method == "fingering.preview" && PausePreviewReply is { } barrier)
+                    await barrier.Task.WaitAsync(_stop.Token);
                 await SendAsync(new { Id = request.GetProperty("Id").GetInt64(), Ok = true, Result = result });
                 if (method is "pointer.tool" or "pointer.endpoint")
                     await SendAsync(new { Event = "pointer.tool", Data = new {

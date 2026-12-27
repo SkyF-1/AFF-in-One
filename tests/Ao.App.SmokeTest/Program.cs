@@ -630,6 +630,10 @@ Check("操作方式只在编辑菜单中出现并提供 V、C、D",
     window.FindControl<MenuItem>("EditMenuItem")!.Items.Contains(pointerTools) &&
     pointerTools.Items.OfType<MenuItem>().Select(item => item.InputGesture?.Key).SequenceEqual(new Key?[] { Key.V, Key.C, Key.D }));
 Check("主菜单包含分析", analysisMenu != null && analysisMenu.Header?.ToString() == "分析(_A)");
+var fingeringItem = window.FindControl<MenuItem>("FingeringPreviewMenuItem")!;
+Check("手序预览是分析菜单唯一勾选项，未连接时关闭且禁用",
+    analysisMenu!.Items.OfType<MenuItem>().Single(item => item.ToggleType == MenuItemToggleType.CheckBox) == fingeringItem &&
+    !fingeringItem.IsChecked && fingeringItem.Command?.CanExecute(null) == false);
 MenuItem? selectionMenu = window.FindControl<MenuItem>("SelectionMenuItem");
 Check("选择菜单使用不冲突的 S 访问符", selectionMenu?.Header?.ToString() == "选择(_S)");
 foreach (string name in new[] { "FilterTapMenuItem", "FilterHoldMenuItem", "FilterArcMenuItem" })
@@ -963,17 +967,55 @@ using (var filterBridge = new SelectionFilterBridge())
     var savedRefresh = filterSession.RefreshSelectionAsync(default);
     PumpUntil(() => savedRefresh.IsCompleted);
     Check("相同谱面刷新保留吸附基准", viewModel.DockEditor.ReferenceA != null && firstChart == filterSession.CurrentChart);
+
+    void TogglePreview() => fingeringItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    var previews = filterBridge.PreviewVersions;
+    Check("已连接后手序预览默认关闭", !fingeringItem.IsChecked && fingeringItem.Command!.CanExecute(null) && previews.IsEmpty);
+    filterBridge.PausePreviewReply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    TogglePreview();
+    PumpUntil(() => previews.Count == 1);
+    TogglePreview();
+    filterBridge.PausePreviewReply.SetResult();
+    PumpUntil(() => previews.Count == 2);
+    Check("等待启用回包时仍可关闭，迟到的回包不重新勾选",
+        !fingeringItem.IsChecked && previews.SequenceEqual(new long[] { 1, 0 }));
+    filterBridge.RejectPreview = true;
+    TogglePreview();
+    PumpUntil(() => !fingeringItem.IsChecked && viewModel.Log.Text.Contains("预览不可用"));
+    Check("A+ 拒绝手序预览后取消勾选并报告错误", !viewModel.IsFingeringPreview && previews.Count == 2);
+    filterBridge.RejectPreview = false;
+    TogglePreview();
+    PumpUntil(() => previews.Count == 3);
+    for (int i = 0; i < 2; i++)
+    {
+        filterBridge.AdvanceRevision();
+        var edited = filterSession.RefreshSelectionAsync(default);
+        PumpUntil(() => edited.IsCompleted);
+        edited.GetAwaiter().GetResult();
+    }
+    PumpUntil(() => previews.Contains(3));
+    Check("连续改谱只重算最后一版，保留当前选择",
+        fingeringItem.IsChecked && previews.SequenceEqual(new long[] { 1, 0, 1, 3 }) && filterSession.Selection.Single().Id == 1);
+    var previewFailure = filterBridge.FailPreviewAsync();
+    PumpUntil(() => previewFailure.IsCompleted && !fingeringItem.IsChecked);
+    Check("A+ 主动停止手序预览时同步菜单和日志", viewModel.Log.Text.Contains("皮肤加载失败"));
+    TogglePreview();
+    PumpUntil(() => previews.Count == 5);
     filterBridge.Reload();
     var reload = filterSession.RefreshSelectionAsync(default);
     PumpUntil(() => reload.IsCompleted && viewModel.DisplayedChart != firstChart);
+    Check("换谱关闭手序预览且不向新谱发送旧指令", !fingeringItem.IsChecked && previews.Count == 5);
     Check("重载清空基准组与引用并重建同号物件行", viewModel.DockEditor.ReferenceGroups.Count == 0 &&
         viewModel.DockEditor.ReferenceA == null && viewModel.DockEditor.ReferenceB == null &&
         viewModel.DockEditor.SelectedReference == null && viewModel.Selection.Rows.Single() != firstRow);
     Check("换谱保留工作区和当前工具参数面板", viewModel.Panels.Select(panel => panel.Id).SequenceEqual(originalLayout) &&
         viewModel.Edit.SelectedCategory == originalCategory);
+    TogglePreview();
+    PumpUntil(() => previews.Count == 6);
     var disconnect = filterSession.DisconnectAsync();
     PumpUntil(() => disconnect.IsCompleted);
     disconnect.GetAwaiter().GetResult();
+    Check("断线清除并禁用手序预览", !fingeringItem.IsChecked && fingeringItem.Command?.CanExecute(null) == false);
     Check("断开连接清除勾选并禁用筛选", !tapItem.IsChecked && !holdItem.IsChecked &&
         !arcItem.IsChecked && tapItem.Command?.CanExecute(null) == false);
     Check("断开后清空工具栏旧工程、选中物件和编辑反馈", viewModel.Project.DisplayName == "谱面库" &&

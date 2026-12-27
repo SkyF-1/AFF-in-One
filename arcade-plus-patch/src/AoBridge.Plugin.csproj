@@ -48,6 +48,8 @@
     <Compile Include="AffObjectCodec.cs" />
     <Compile Include="ChartStatisticsBuilder.cs" />
     <Compile Include="NavigationBuilder.cs" />
+    <Compile Include="FingeringPreview.cs" />
+    <Compile Include="FingeringTextures.cs" />
     <Compile Include="AffEditTransaction.cs" />
     <Compile Include="AffEditCommand.cs" />
     <Compile Include="PluginEntry.cs" />

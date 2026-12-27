@@ -16,6 +16,9 @@ public sealed class AffChartInfo
     /// <summary>objects.query 支持一次查询多条父弧。</summary>
     public bool BatchChildren { get; set; }
 
+    /// <summary>支持在当前连接内按物件显示临时手序配色。</summary>
+    public bool FingeringPreview { get; set; }
+
     /// <summary>宿主暂时禁止读写谱面。</summary>
     public bool Loading { get; set; }
 
@@ -49,6 +52,9 @@ public sealed class AffChartInfo
     /// <summary>aff 中除标准字段外的元信息。</summary>
     public Dictionary<string, string> AdditionalMetadata { get; set; } = new();
 }
+
+/// <summary>按快照的物件 ID 和子天键序号定位。主体序号 -1，颜色 1 蓝、2 红、3 双色。</summary>
+public sealed record FingeringPreviewNote(long Id, int ArcTapIndex, int Color);
 
 /// <summary>一个 AFF 物件的通用传输结构。</summary>
 public sealed class AffObjectDto

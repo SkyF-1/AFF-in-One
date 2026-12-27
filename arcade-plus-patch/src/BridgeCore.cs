@@ -46,6 +46,8 @@ namespace AFFinOne.AoBridge
 		private readonly NativeShortcuts nativeShortcuts = new NativeShortcuts();
 		private readonly FocusModifiers focusModifiers = new FocusModifiers();
         private readonly NavigationBuilder navigation = new NavigationBuilder();
+		private FingeringPreview fingering;
+		private Session previewOwner;
 
 		// A+ 没有公开“按路径打开谱面”的 API；加载流程是私有的，只能反射调用。
 		// 版本不匹配时这些字段为 null，chart.open 会给出明确错误。
@@ -115,6 +117,7 @@ namespace AFFinOne.AoBridge
 		/// <summary>停止监听并关闭所有客户端会话。</summary>
 		public void Stop()
 		{
+			ClearFingering();
 			focusModifiers.Stop();
 			nativeShortcuts.Reset();
 			if (AoPointerTool.Instance != null) AoPointerTool.Instance.Shutdown();
@@ -270,6 +273,7 @@ namespace AFFinOne.AoBridge
 		private void OnChartLoad()
 		{
 			// LoadChart 在事件返回后才更新 CurrentDifficulty，不能在回调内发布路径。
+			ClearFingering();
 			chartLoadObserved = true;
 			focusModifiers.Stop();
 			AoClipboard.Clear();
@@ -282,6 +286,7 @@ namespace AFFinOne.AoBridge
 			{
 				if (!wasLoading)
 				{
+					ClearFingering();
 					wasLoading = true;
 					if (AoPointerTool.Instance != null) AoPointerTool.Instance.Shutdown();
 					Broadcast("chart.loading", new JObject { ["ChartId"] = chartId });
@@ -296,6 +301,7 @@ namespace AFFinOne.AoBridge
 			wasLoading = false;
 			if (changed)
 			{
+				ClearFingering();
 				if (AoPointerTool.Instance != null) AoPointerTool.Instance.Shutdown();
 				AoClipboard.Clear();
 				chartLoadObserved = false;
@@ -347,6 +353,66 @@ namespace AFFinOne.AoBridge
 		private void OnCommandExecuted(ICommand command, bool undo)
 		{
 			revision++;
+			ClearFingering();
+		}
+
+		private void ClearFingering()
+		{
+			var previous = fingering;
+			fingering = null;
+			previewOwner = null;
+			try { previous?.Dispose(); }
+			catch (Exception ex) { log("[AO] 清除手序预览失败 " + ex); }
+		}
+
+		internal void RefreshFingering()
+		{
+			if (fingering == null) return;
+			if (previewOwner.IsClosed || chartLoadObserved || Loading)
+			{
+				ClearFingering();
+				return;
+			}
+			try { fingering.Refresh(); }
+			catch (Exception ex)
+			{
+				Session owner = previewOwner;
+				ClearFingering();
+				log("[AO] 手序预览已停止 " + ex);
+				owner.Send(new JObject
+				{
+					["Event"] = "fingering.failed",
+					["Data"] = new JObject { ["ChartId"] = chartId, ["Error"] = "手序预览已停止，" + ex.Message }
+				});
+			}
+		}
+
+		private JObject SetFingering(Session session, JObject parameters)
+		{
+			RequireChartId(parameters);
+			RequireChart();
+			bool enabled = (bool)parameters["Enabled"];
+			if (previewOwner != null && previewOwner != session && !previewOwner.IsClosed)
+				throw new Exception("另一个 AO 连接正在预览手序。");
+			if (enabled && parameters.Value<long?>("BaseRevision") != revision)
+				throw new Exception("stale_revision: 谱面已变化，请重新分析手序。");
+			ClearFingering();
+			if (enabled)
+			{
+				try
+				{
+					fingering = new FingeringPreview();
+					fingering.Apply(sessionChart, objectIds, parameters["Notes"] as JArray);
+					previewOwner = session;
+				}
+				catch (Exception ex)
+				{
+					ClearFingering();
+					log("[AO] 无法开启手序预览 " + ex);
+					throw new Exception("无法开启手序预览，" + ex.Message);
+				}
+			}
+			return new JObject { ["Enabled"] = enabled, ["Count"] = fingering?.Count ?? 0 };
 		}
 
 		// ------------------------------------------------------------ 传输
@@ -468,6 +534,9 @@ namespace AFFinOne.AoBridge
 
 				case "chart.statistics":
 					return ChartStatistics(parameters);
+
+				case "fingering.preview":
+					return SetFingering(session, parameters);
 
 				case "selection.get":
 					return SelectionSnapshot();
@@ -802,6 +871,7 @@ namespace AFFinOne.AoBridge
 				["SessionIsolation"] = true,
 				["TransactionReceipts"] = true,
 				["BatchChildren"] = true,
+				["FingeringPreview"] = true,
 				["NativeShortcuts"] = NativeShortcuts.Bindings(),
 				["Loading"] = Loading,
 				["AffPath"] = chart != null ? CurrentAffPath() : null,

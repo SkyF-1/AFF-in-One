@@ -1,8 +1,10 @@
 #requires -Version 7.3
 # 使用游戏副本、独立端口、合成谱面和四秒静音，不连接已运行的编辑器。
+# 加 -FingeringPreview 仅运行需要图形设备的手序预览测试。默认仍运行无图形会话测试。
 param(
     [Parameter(Mandatory)][string]$GameDir,
-    [string]$PluginPath = (Join-Path $PSScriptRoot '..\..\arcade-plus-patch\dist\AFFinOne.Bridge.BepInEx5.dll')
+    [string]$PluginPath = (Join-Path $PSScriptRoot '..\..\arcade-plus-patch\dist\AFFinOne.Bridge.BepInEx5.dll'),
+    [switch]$FingeringPreview
 )
 
 $ErrorActionPreference = 'Stop'
@@ -66,7 +68,8 @@ function Assert-LiveCheck([string]$Name,[bool]$Ok) {
 function Build-SaveFixture {
     $target = Join-Path $work 'save-test'
     [void](New-Item -ItemType Directory -Path $target)
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SaveFixture.cs') -Destination $target
+    $fixture = if ($FingeringPreview) { 'FingeringFixture.cs' } else { 'SaveFixture.cs' }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $fixture) -Destination $target
     $proj=@'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -98,6 +101,26 @@ try {
     Copy-Item -LiteralPath $pluginPath -Destination (Join-Path $work 'BepInEx\plugins')
     $chart = Join-Path $work 'chart'
     $affA="AudioOffset:0`n-`ntiming(0,120.00,4.00);`n(125,1);`ntiminggroup(noinput){timing(0,120.00,4.00);arc(250,1250,0.00,1.00,s,0.00,1.00,0,none,false);};`n"
+    if ($FingeringPreview) {
+        # 旧版 A+ 配置在启动时会被迁移并删除。避免本次副本触发用户旧配置迁移。
+        $legacyDir = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Arcade'
+        foreach ($legacyName in @('Preferences.json','Grid.json','Skin.json','Sound.json','OBS.json')) {
+            if (Test-Path -LiteralPath (Join-Path $legacyDir $legacyName)) {
+                throw "检测到 A+ 旧配置 $legacyName，为避免原生迁移而停止启动测试副本。"
+            }
+        }
+        $affA = @'
+AudioOffset:0
+-
+timing(0,120.00,4.00);
+(125,1);
+hold(400,900,4);
+arc(250,1350,0.25,0.75,s,0.60,0.60,0,none,true)[arctap(800),arctap(1100)];
+arc(1000,1450,0.25,0.75,s,0.20,0.80,0,none,false);
+arc(1650,1650,0.20,0.80,s,0.60,0.60,3,none,false);
+arc(1750,2150,0.50,0.50,s,0.50,0.50,0,base_wav,true)[arctap(1950)];
+'@
+    }
     $affB="AudioOffset:0`n-`ntiming(0,150.00,4.00);`n(155,2);`ntiminggroup(noinput){timing(0,150.00,4.00);arc(400,1000,1.00,0.00,s,1.00,0.00,1,none,false);};`n"
     [IO.File]::WriteAllText((Join-Path $chart '2.aff'),$affA)
     [IO.File]::WriteAllText((Join-Path $chart '3.aff'),$affB)
@@ -126,7 +149,25 @@ try {
     $reserve.Start()
     $port = $reserve.LocalEndpoint.Port
     $reserve.Stop()
-    $process=Start-Process -FilePath $exe -ArgumentList @('-batchmode','-nographics','-silent-crashes','-logFile','unity-test.log',"--ao-bridge=$port") -WorkingDirectory $work -WindowStyle Hidden -PassThru
+    $unityArgs = @('-batchmode','-silent-crashes','-logFile','unity-test.log',"--ao-bridge=$port")
+    if ($FingeringPreview) { $unityArgs += @('-screen-fullscreen','0','-screen-width','800','-screen-height','450') }
+    else { $unityArgs += '-nographics' }
+    $process=Start-Process -FilePath $exe -ArgumentList $unityArgs -WorkingDirectory $work -WindowStyle Hidden -PassThru
+
+    if ($FingeringPreview) {
+        # 端口预留与 Unity 启动之间存在空隙。只在副本自己的日志确认监听成功后才建立连接。
+        $bridgeLog = Join-Path $work 'BepInEx\LogOutput.log'
+        $listening = $false
+        for ($attempt=0; $attempt -lt 200 -and !$process.HasExited; $attempt++) {
+            if ((Test-Path -LiteralPath $bridgeLog) -and
+                (Select-String -LiteralPath $bridgeLog -Pattern "bridge listening on 127\.0\.0\.1:$port\s*$" -Quiet)) {
+                $listening = $true
+                break
+            }
+            Start-Sleep -Milliseconds 150
+        }
+        Assert-LiveCheck '本次图形测试副本已取得专用桥接端口' $listening
+    }
 
     for ($attempt=0;$attempt -lt 65;$attempt++) {
         if($process.HasExited){throw "测试实例已退出 $($process.ExitCode)"}
@@ -149,6 +190,12 @@ try {
     if (!$ping.Ready){throw 'Unity 尚未就绪'}
     $info=Invoke-ChartTestRequest 'chart.info'
     Assert-LiveCheck '隔离实例空载并声明会话保护' ($info.SessionIsolation -and !$info.ChartLoaded)
+    if ($FingeringPreview) {
+        . (Join-Path $PSScriptRoot 'FingeringPreview.ps1')
+        Invoke-FingeringPreviewChecks
+        # 交由 finally 结束本次副本，避免触发 A+ 原生退出时回写用户 PlayerPrefs。
+        return
+    }
 
     $hash = (Get-FileHash -LiteralPath (Join-Path $chart '4.aff')).Hash
     $first = Open-ChartTestFile 2 $info.ChartId 100
