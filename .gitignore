@@ -36,6 +36,9 @@ arcade-plus-patch/BepInEx_win_x86_*/
 # 包管理产物
 *.nupkg
 *.snupkg
+docs/node_modules/
+docs/.vitepress/cache/
+docs/.vitepress/dist/
 
 # 内部资料（如需随仓库公开，删除下面两行）
 AFF in One（AO）设计草案 v0.3.md
