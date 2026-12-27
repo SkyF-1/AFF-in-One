@@ -4,6 +4,9 @@
              xmlns:vm="using:Ao.App.ViewModels"
              x:Class="Ao.App.Views.SelectionView" x:DataType="vm:SelectionContentViewModel">
   <UserControl.Styles>
+    <Style Selector="ListBoxItem">
+      <Setter Property="Background" Value="{DynamicResource PanelBackground}" />
+    </Style>
     <Style Selector="UniformGrid.cells TextBlock">
       <Setter Property="FontSize" Value="12" />
       <Setter Property="VerticalAlignment" Value="Center" />
@@ -36,6 +39,7 @@
       <TextBlock Classes="objectId" Text="ID" />
       <TextBlock Classes="state" Text="可变换" />
     </UniformGrid>
+    <Border Grid.Row="2" Background="{DynamicResource SkinCornerArt}" IsHitTestVisible="False" />
     <ListBox Grid.Row="2" ItemsSource="{Binding Rows}" Background="Transparent" BorderThickness="0"
              Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
       <ListBox.ItemTemplate>

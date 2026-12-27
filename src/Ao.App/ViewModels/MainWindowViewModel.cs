@@ -80,6 +80,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         _recentCharts = RecentChartsStore.Load(SettingsPaths.RecentChartsFile, out string? recentWarning);
 
         Log = new LogContentViewModel(_preferences.Logs.MaxLines);
+        if (!ApplySkin(_preferences.Appearance.Skin))
+            _preferences.Appearance.Skin = string.Empty;
 
         _session = new ArcadeSession(PostWhileRunning);
         _session.StateChanged += OnSessionStateChanged;
@@ -677,6 +679,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         _preferences = updated;
         Overview.ConfigureNavigation(updated.Shortcuts.Navigation);
         ApplyTheme(updated.Appearance.Theme);
+        ApplySkin(updated.Appearance.Skin);
         Log.MaxLines = updated.Logs.MaxLines;
         Project.SetConnection(updated.Connection.Host, updated.Connection.Port);
         OnPropertyChanged(nameof(ThemeLabel));
@@ -692,6 +695,27 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
     /// <summary>即时预览主题，不写入配置。</summary>
     /// <param name="theme">主题。</param>
     public void PreviewTheme(ThemePreference theme) => ApplyTheme(theme);
+
+    // 同 ID 的包也可能刚刚被用户更新。
+    internal void PreviewSkin(string id) => ApplySkin(id, reload: true);
+
+    // 文件移除立即生效，只清理已提交的皮肤选择，保留对话框内其他尚未应用的编辑。
+    internal string? ForgetRemovedSkin(string id)
+    {
+        if (_preferences.Appearance.Skin != id) return null;
+        _preferences.Appearance.Skin = "";
+        OnPropertyChanged(nameof(Preferences));
+        return _preferencesStore.Save(_preferences.Clone());
+    }
+
+    private bool ApplySkin(string id, bool reload = false)
+    {
+        if (Application.Current is not App app) return true;
+        string? warning = app.InterfaceSkins.Apply(id, reload);
+        if (warning == null) return true;
+        Log.Append(warning);
+        return false;
+    }
 
     private static void ApplyTheme(ThemePreference theme)
     {

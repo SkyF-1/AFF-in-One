@@ -1,7 +1,17 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <!-- AO 直芒标志，与 Assets/AO.ico 使用同一份 128 × 128 轮廓。 -->
-  <StreamGeometry x:Key="AppIcon">M7 109 55 12H70L99 70Q85 66 72 66L59 34 34 86Q74 62 109 85L121 112C75 85 46 95 7 109Z M64 101L67.8 108.2 76 112 67.8 115.8 64 123 60.2 115.8 52 112 60.2 108.2Z</StreamGeometry>
+  <!-- AO 悬弧 R01C，折面明暗 40%，S02 直芒。透明画布保持与 AO.ico 相同的边距。 -->
+  <DrawingImage x:Key="AppIcon">
+    <DrawingImage.Drawing>
+      <DrawingGroup>
+        <GeometryDrawing Brush="Transparent" Geometry="M0 0H128V128H0Z" />
+        <GeometryDrawing Brush="#9770B0" Geometry="M7 109 55 12H70L99 70Q85 66 72 66L59 34 34 86Q74 62 109 85L121 112C75 85 46 95 7 109Z" />
+        <GeometryDrawing Brush="#A582BF" Geometry="M55 12H70L99 70Q85 66 72 66L59 34Z" />
+        <GeometryDrawing Brush="#8564A1" Geometry="M7 109 34 86Q42 81.2 49.8 78.28L34.8 99.77C25.23 102.38 16.75 105.5 7 109Z" />
+        <GeometryDrawing Brush="#9770B0" Geometry="M64 101L67.8 108.2 76 112 67.8 115.8 64 123 60.2 115.8 52 112 60.2 108.2Z" />
+      </DrawingGroup>
+    </DrawingImage.Drawing>
+  </DrawingImage>
   <!-- 16 × 16 逻辑像素，颜色及描边在 Controls.axaml 中统一设置。 -->
   <StreamGeometry x:Key="LibraryIcon">M2,2.5 V13.5 M5.5,2.5 V13.5 M8.5,3 L11,2.25 14.5,13 12,13.75 Z</StreamGeometry>
   <StreamGeometry x:Key="LibraryLinkIcon">M6,10 L10,6 M7,4 L8.5,2.5 A3.5,3.5 0 0 1 13.5,7.5 L12,9 M4,7 L2.5,8.5 A3.5,3.5 0 0 0 7.5,13.5 L9,12</StreamGeometry>

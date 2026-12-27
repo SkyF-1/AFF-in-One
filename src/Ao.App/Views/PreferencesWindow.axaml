@@ -7,7 +7,7 @@
         Title="首选项"
         ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="PreferSystemChrome"
         ExtendClientAreaTitleBarHeightHint="34"
-        Width="560" Height="638" CanResize="False"
+        Width="560" Height="662" CanResize="False"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
         Background="{DynamicResource PanelBackground}">
   <Window.Styles>
@@ -28,15 +28,41 @@
       <TabItem Header="常规">
         <ScrollViewer>
           <StackPanel Margin="16,14" Spacing="9">
-            <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
+            <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8">
               <TextBlock Text="主题" Classes="label" />
               <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="主题"
                         ItemsSource="{Binding ThemeOptions}" SelectedIndex="{Binding ThemeIndex, Mode=TwoWay}" />
-              <TextBlock Grid.Row="1" Text="日志保留行数" Classes="label" />
-              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding MaxLinesText, Mode=TwoWay}"
+              <TextBlock Grid.Row="1" Text="界面皮肤" Classes="label" VerticalAlignment="Top" Margin="0,8,0,0" />
+              <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6" IsEnabled="{Binding !HasSkinConfirmation}">
+                  <ComboBox x:Name="SkinPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="界面皮肤"
+                            ItemsSource="{Binding SkinOptions}" SelectedIndex="{Binding SkinIndex, Mode=TwoWay}"
+                            ToolTip.Tip="{Binding SkinDetails}" />
+                  <Button x:Name="ImportSkinButton" Grid.Column="1" Content="导入…" Click="OnImportSkin"
+                          ToolTip.Tip="立即安装 .aoskin 皮肤包，取消首选项仅还原外观选择" />
+                  <Button x:Name="RemoveSkinButton" Grid.Column="2" Content="移除" Click="OnRemoveSkin"
+                          IsEnabled="{Binding CanRemoveSkin}" ToolTip.Tip="仅移除用户目录中的皮肤包" />
+                  <Button x:Name="RefreshSkinsButton" Grid.Column="3" Click="OnRefreshSkins" Padding="8,5"
+                          ToolTip.Tip="刷新皮肤列表" AutomationProperties.Name="刷新皮肤列表">
+                    <Path Classes="glyph" Data="{StaticResource RefreshIcon}" />
+                  </Button>
+                </Grid>
+                <Border IsVisible="{Binding HasSkinConfirmation}" Background="{DynamicResource FieldBackground}"
+                        Padding="10" CornerRadius="5">
+                  <StackPanel Spacing="8">
+                    <TextBlock Text="{Binding SkinConfirmation}" TextWrapping="Wrap" FontSize="13" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+                      <Button Content="放弃" Click="OnCancelSkinAction" />
+                      <Button x:Name="ConfirmSkinButton" Content="{Binding SkinActionLabel}" Click="OnConfirmSkinAction" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+              <TextBlock Grid.Row="2" Text="日志保留行数" Classes="label" />
+              <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding MaxLinesText, Mode=TwoWay}"
                        Watermark="100 – 10000" ToolTip.Tip="保留最近 100 到 10000 行日志" />
-              <TextBlock Grid.Row="2" Text="粘贴偏好" Classes="label" />
-              <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="18">
+              <TextBlock Grid.Row="3" Text="粘贴偏好" Classes="label" />
+              <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="18">
                 <RadioButton GroupName="PastePreference" Content="原版" IsChecked="{Binding PasteNative, Mode=TwoWay}"
                              ToolTip.Tip="使用 A+ 的副本预览，点击时间线放置" />
                 <RadioButton GroupName="PastePreference" Content="剪贴版" IsChecked="{Binding PasteClipboard, Mode=TwoWay}"
@@ -58,7 +84,7 @@
             </Grid>
             <Separator />
             <StackPanel Orientation="Horizontal" Spacing="8">
-              <Path Classes="glyph appLogo" Data="{StaticResource AppIcon}" />
+              <Image Classes="appLogo" />
               <TextBlock Classes="caption" Text="启动" />
             </StackPanel>
             <Grid ColumnDefinitions="140,*,Auto">

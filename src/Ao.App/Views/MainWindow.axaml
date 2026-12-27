@@ -62,7 +62,7 @@
     </Style>
   </Window.Styles>
   <DockPanel Background="{DynamicResource AppBackground}" Margin="{Binding $parent[Window].OffScreenMargin}">
-    <views:WindowHeading DockPanel.Dock="Top" Classes="appLogo" Glyph="{StaticResource AppIcon}" />
+    <views:WindowHeading DockPanel.Dock="Top" />
 
     <!-- 顶部菜单栏 -->
     <Border DockPanel.Dock="Top" Background="{DynamicResource MenuBackground}">

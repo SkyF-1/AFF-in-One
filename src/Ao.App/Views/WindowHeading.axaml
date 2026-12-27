@@ -5,10 +5,21 @@
              IsVisible="{Binding $parent[Window].IsExtendedIntoWindowDecorations}">
   <Panel>
     <Border Background="{DynamicResource PanelHeaderBackground}" IsHitTestVisible="False" />
+    <Border Background="{DynamicResource SkinTitleArt}" Margin="140,0,148,0" IsHitTestVisible="False">
+      <Border.OpacityMask>
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+          <GradientStop Offset="0" Color="Transparent" />
+          <GradientStop Offset="0.1" Color="Black" />
+          <GradientStop Offset="0.9" Color="Black" />
+          <GradientStop Offset="1" Color="Transparent" />
+        </LinearGradientBrush>
+      </Border.OpacityMask>
+    </Border>
     <!-- 只在标题区接收按下事件，右侧三个系统按钮仍由窗口管理器处理。 -->
     <Border x:Name="DragArea" Background="Transparent" Margin="0,0,148,0" Padding="12,0,0,0"
             PointerPressed="OnTitlePressed">
       <Grid ColumnDefinitions="16,*" ColumnSpacing="8" IsHitTestVisible="False">
+        <Image Classes="appLogo" IsVisible="{Binding Glyph, ElementName=Heading, Converter={x:Static ObjectConverters.IsNull}}" />
         <Path Classes="glyph" Data="{Binding Glyph, ElementName=Heading}" />
         <TextBlock Grid.Column="1" Text="{Binding $parent[Window].Title}" Classes="caption"
                    TextTrimming="CharacterEllipsis" />

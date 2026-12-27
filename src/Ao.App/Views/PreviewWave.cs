@@ -19,8 +19,6 @@ public sealed class PreviewWave : Control
     private PreviewAudio? _audio;
     private int _left, _span;
     private IPointer? _pointer;
-    private static readonly IBrush Mask = new SolidColorBrush(Color.Parse("#3029AFBE"));
-    private static readonly IBrush Edge = new SolidColorBrush(Color.Parse("#2299AC"));
     private static readonly IBrush Head = new SolidColorBrush(Color.Parse("#EBA043"));
 
     internal event Action<PreviewRange>? RangeChanged;
@@ -67,7 +65,7 @@ public sealed class PreviewWave : Control
         var accent = Brush("ToolActiveForeground");
         var data = _audio.Peaks;
         double a = X(_range.Start), b = X(_range.End);
-        if (b > a) context.FillRectangle(Mask, new Rect(a, 0, b - a, h).Intersect(new Rect(0, 0, w, h)));
+        if (b > a) context.FillRectangle(Brush("WaveMask"), new Rect(a, 0, b - a, h).Intersect(new Rect(0, 0, w, h)));
         int bars = (int)((w - 20) / 3);
         for (int i = 0; i < bars; i++)
         {
@@ -90,8 +88,9 @@ public sealed class PreviewWave : Control
         foreach (double x in new[] { a, b })
         {
             if (x < 0 || x > w) continue;
-            context.FillRectangle(Edge, new Rect(x - 1, 0, 2, h));
-            context.DrawRectangle(Edge, null, new Rect(x - 7, h / 2 - 17, 14, 34), 3, 3);
+            var edge = Brush("WaveEdge");
+            context.FillRectangle(edge, new Rect(x - 1, 0, 2, h));
+            context.DrawRectangle(edge, null, new Rect(x - 7, h / 2 - 17, 14, 34), 3, 3);
             context.FillRectangle(Brushes.White, new Rect(x - 2, h / 2 - 6, 1, 12));
             context.FillRectangle(Brushes.White, new Rect(x + 1, h / 2 - 6, 1, 12));
         }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Ao.Core.Preferences;
+using Ao.Core.Skins;
 
 namespace Ao.App.ViewModels;
 
@@ -7,10 +8,10 @@ namespace Ao.App.ViewModels;
 /// 首选项对话框：编辑一份副本，点“确定/应用”后才提交。
 /// </summary>
 /// <remarks>
-/// 主题在修改时即时预览；取消或直接关闭窗口会恢复到上次提交的主题。
-/// 其余设置只在提交成功后生效。
+/// 主题和皮肤选择即时预览，取消或关闭会恢复到上次提交的外观。
+/// 皮肤文件的安装、更新和移除独立于首选项的提交。
 /// </remarks>
-public sealed class PreferencesViewModel : ObservableObject
+public sealed partial class PreferencesViewModel : ObservableObject
 {
     private readonly Func<AoPreferences, string?> _commit;
     private readonly Action<ThemePreference> _previewTheme;
@@ -42,13 +43,22 @@ public sealed class PreferencesViewModel : ObservableObject
     /// <param name="current">当前生效的首选项。</param>
     /// <param name="commit">提交首选项；返回 <c>null</c> 表示成功，否则为错误说明。</param>
     /// <param name="previewTheme">即时预览主题。</param>
+    /// <param name="previewSkin">即时预览界面皮肤，空标识表示默认外观。</param>
+    /// <param name="skinCatalog">可选的皮肤包目录。</param>
+    /// <param name="forgetSkin">移除当前使用的最后一个副本时，清除已保存的皮肤标识。</param>
     public PreferencesViewModel(
         AoPreferences current,
         Func<AoPreferences, string?> commit,
-        Action<ThemePreference> previewTheme)
+        Action<ThemePreference> previewTheme,
+        Action<string>? previewSkin = null,
+        SkinCatalog? skinCatalog = null,
+        Func<string, string?>? forgetSkin = null)
     {
         _commit = commit;
         _previewTheme = previewTheme;
+        _previewSkin = previewSkin;
+        _forgetSkin = forgetSkin;
+        _skinCatalog = skinCatalog ?? new SkinCatalog();
         _shortcuts = new ShortcutPreferences
         {
             Edit = new Dictionary<string, string>(current.Shortcuts.Edit, StringComparer.Ordinal),
@@ -80,6 +90,8 @@ public sealed class PreferencesViewModel : ObservableObject
         ApplyCommand = new RelayCommand(Apply, () => CanSave);
         CancelCommand = new RelayCommand(Cancel);
         ResetDefaultsCommand = new RelayCommand(ResetDefaults);
+        LoadSkinOptions(current.Appearance.Skin, preview: false);
+        _baselineSkin = SkinId;
     }
 
     /// <summary>请求关闭对话框。</summary>
@@ -300,7 +312,7 @@ public sealed class PreferencesViewModel : ObservableObject
     /// <summary>把所有字段恢复为默认值（仍需点确定才会保存）。</summary>
     public RelayCommand ResetDefaultsCommand { get; }
 
-    /// <summary>窗口正在关闭时调用；未提交的主题改动会被还原。</summary>
+    /// <summary>窗口正在关闭时调用，还原未提交的外观预览。</summary>
     public void OnWindowClosing() => RevertPreview();
 
     private void Ok()
@@ -316,10 +328,15 @@ public sealed class PreferencesViewModel : ObservableObject
         CloseRequested?.Invoke(this, EventArgs.Empty);
     }
 
-    private void RevertPreview() => _previewTheme(_baselineTheme);
+    private void RevertPreview()
+    {
+        _previewTheme(_baselineTheme);
+        _previewSkin?.Invoke(_baselineSkin);
+    }
 
     private bool TryApply()
     {
+        if (HasSkinConfirmation) return false;
         if (!TryBuild(out AoPreferences preferences, out string? error))
         {
             ErrorMessage = error ?? "输入无效。";
@@ -334,6 +351,7 @@ public sealed class PreferencesViewModel : ObservableObject
         }
 
         _baselineTheme = preferences.Appearance.Theme;
+        _baselineSkin = preferences.Appearance.Skin;
         ErrorMessage = "";
         return true;
     }
@@ -341,6 +359,8 @@ public sealed class PreferencesViewModel : ObservableObject
     private void ResetDefaults()
     {
         AoPreferences defaults = AoPreferences.CreateDefault();
+        CancelSkinAction();
+        SkinIndex = 0;
         _themeIndex = (int)defaults.Appearance.Theme;
         _host = defaults.Connection.Host;
         _portText = defaults.Connection.Port.ToString(CultureInfo.InvariantCulture);
@@ -388,7 +408,7 @@ public sealed class PreferencesViewModel : ObservableObject
     private void Validate()
     {
         bool valid = TryBuild(out _, out string? error);
-        CanSave = valid;
+        CanSave = valid && !HasSkinConfirmation;
         ErrorMessage = valid ? "" : error ?? "输入无效。";
     }
 
@@ -472,6 +492,7 @@ public sealed class PreferencesViewModel : ObservableObject
         preferences.Appearance.Theme = ThemeIndex is >= 0 and <= 2
             ? (ThemePreference)ThemeIndex
             : ThemePreference.System;
+        preferences.Appearance.Skin = SkinId;
         preferences.Connection.Host = Host.Trim();
         preferences.Connection.Port = port;
         preferences.Connection.AutoConnect = AutoConnect || LaunchArcadeOnStartup;

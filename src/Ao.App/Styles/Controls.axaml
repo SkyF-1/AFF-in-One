@@ -15,10 +15,12 @@
     <Setter Property="StrokeJoin" Value="Round" />
     <Setter Property="IsHitTestVisible" Value="False" />
   </Style>
-  <Style Selector="Path.glyph.appLogo, .appLogo Path.glyph">
-    <Setter Property="Stroke" Value="{x:Null}" />
-    <Setter Property="Fill" Value="#9976AF" />
-    <Setter Property="Stretch" Value="Uniform" />
+  <Style Selector="Image.appLogo">
+    <Setter Property="Source" Value="{StaticResource AppIcon}" />
+    <Setter Property="Width" Value="16" />
+    <Setter Property="Height" Value="16" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="IsHitTestVisible" Value="False" />
   </Style>
   <Style Selector="TextBlock.caption">
     <Setter Property="FontSize" Value="12" />
@@ -94,18 +96,18 @@
   </Style>
   <Style Selector="Button.accent">
     <Setter Property="Background" Value="{DynamicResource PrimaryBrush}" />
-    <Setter Property="Foreground" Value="White" />
+    <Setter Property="Foreground" Value="{DynamicResource PrimaryForeground}" />
     <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="MinHeight" Value="32" />
     <Setter Property="MinWidth" Value="68" />
   </Style>
   <Style Selector="Button.accent:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource PrimaryHover}" />
-    <Setter Property="Foreground" Value="White" />
+    <Setter Property="Foreground" Value="{DynamicResource PrimaryForeground}" />
   </Style>
   <Style Selector="Button.accent:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource PrimaryBrush}" />
-    <Setter Property="Foreground" Value="White" />
+    <Setter Property="Foreground" Value="{DynamicResource PrimaryForeground}" />
     <Setter Property="Opacity" Value="0.85" />
   </Style>
 
@@ -119,7 +121,7 @@
     <Setter Property="Padding" Value="10,5" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="SelectionBrush" Value="{DynamicResource PrimaryBrush}" />
-    <Setter Property="SelectionForegroundBrush" Value="White" />
+    <Setter Property="SelectionForegroundBrush" Value="{DynamicResource PrimaryForeground}" />
   </Style>
   <Style Selector="TextBox:not(.log):pointerover /template/ Border#PART_BorderElement">
     <Setter Property="BorderBrush" Value="{DynamicResource SubtleForeground}" />

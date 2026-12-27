@@ -1,6 +1,7 @@
 using Ao.Bridge;
 using Ao.Core.Editing;
 using Ao.Core.Navigation;
+using Ao.Core.Skins;
 
 namespace Ao.Core.Preferences;
 
@@ -52,7 +53,7 @@ public sealed class AoPreferences
     public AoPreferences Clone() => new()
     {
         SchemaVersion = SchemaVersion,
-        Appearance = new AppearancePreferences { Theme = Appearance.Theme },
+        Appearance = new AppearancePreferences { Theme = Appearance.Theme, Skin = Appearance.Skin },
         Connection = new ConnectionPreferences
         {
             Host = Connection.Host,
@@ -95,6 +96,7 @@ public sealed class AoPreferences
         Logs ??= new LogPreferences();
 
         if (!Enum.IsDefined(Appearance.Theme)) Appearance.Theme = ThemePreference.System;
+        if (!SkinCatalog.IsValidId(Appearance.Skin)) Appearance.Skin = "";
         if (!Enum.IsDefined(Clipboard.PasteMode)) Clipboard.PasteMode = PastePreference.Native;
 
         Shortcuts.Edit ??= new Dictionary<string, string>(StringComparer.Ordinal);
@@ -138,6 +140,9 @@ public sealed class AppearancePreferences
 {
     /// <summary>主题。</summary>
     public ThemePreference Theme { get; set; } = ThemePreference.System;
+
+    /// <summary>界面皮肤包的稳定标识。空字符串使用默认外观，不影响谱面导览的 A+ 皮肤。</summary>
+    public string Skin { get; set; } = "";
 }
 
 /// <summary>连接偏好。AO 通常只连本机唯一的 Arcade-plus，因此不再提供会话级覆盖。</summary>

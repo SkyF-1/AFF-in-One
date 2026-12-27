@@ -26,11 +26,14 @@
       <StackPanel Spacing="8">
         <TextBlock Text="{Binding Hint}" IsVisible="{Binding Hint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Classes.failed="{Binding Failed}"
                    TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" FontSize="12" ToolTip.Tip="{Binding Hint}" />
-        <Button x:Name="ApplyEditButton" Classes="accent" Command="{Binding CurrentContent.ApplyCommand}"
-                IsVisible="{Binding Connected}" Content="{Binding ApplyLabel}"
-                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-        <Button Classes="accent" Content="连接 Arcade-plus" Command="{Binding ConnectCommand}" IsVisible="{Binding !Connected}"
-                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+        <Grid>
+          <Button x:Name="ApplyEditButton" Classes="accent" Command="{Binding CurrentContent.ApplyCommand}"
+                  IsVisible="{Binding Connected}" Content="{Binding ApplyLabel}"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          <Button Classes="accent" Content="连接 Arcade-plus" Command="{Binding ConnectCommand}" IsVisible="{Binding !Connected}"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          <Border Background="{DynamicResource SkinActionArt}" IsHitTestVisible="False" />
+        </Grid>
       </StackPanel>
     </Border>
   </Grid>

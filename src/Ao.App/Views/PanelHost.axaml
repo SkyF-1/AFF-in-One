@@ -25,7 +25,7 @@
     </Style>
   </UserControl.Styles>
   <Border Background="{DynamicResource PanelBackground}"
-          CornerRadius="9" ClipToBounds="True"
+          CornerRadius="{DynamicResource PanelRadius}" ClipToBounds="True"
           BorderBrush="{DynamicResource PanelBorderBrush}"
           BorderThickness="1">
     <Grid>
@@ -36,10 +36,18 @@
               Background="{DynamicResource PanelHeaderBackground}"
               Cursor="SizeAll">
 
-          <Grid Margin="12,0,4,0" ColumnDefinitions="16,*" ColumnSpacing="8"
-                ToolTip.Tip="拖动标题栏移动面板，双击切换浮动和停靠">
-            <Path x:Name="HeaderIcon" Classes="glyph" />
-            <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" Classes="caption" />
+          <Border Grid.ColumnSpan="5" Background="{DynamicResource SkinPanelArt}" IsHitTestVisible="False" />
+          <Grid HorizontalAlignment="Left" ToolTip.Tip="拖动标题栏移动面板，双击切换浮动和停靠">
+            <Border Margin="0,0,20,0" Background="{DynamicResource RibbonBackground}" />
+            <Canvas Width="20" HorizontalAlignment="Right" ClipToBounds="True" IsHitTestVisible="False">
+              <Path Data="M0 0H14L0 34Z" Fill="{DynamicResource RibbonBackground}" />
+              <Path Data="M17 0H20L6 34H3Z" Fill="{DynamicResource RibbonAccent}" />
+            </Canvas>
+            <Grid Margin="{DynamicResource RibbonPadding}" ColumnDefinitions="16,*" ColumnSpacing="8">
+              <Path x:Name="HeaderIcon" Classes="glyph" Stroke="{DynamicResource RibbonIcon}" />
+              <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" Classes="caption"
+                         Foreground="{DynamicResource RibbonForeground}" />
+            </Grid>
           </Grid>
 
           <Button x:Name="CopyLogButton" Grid.Column="1" Classes="panelButton copyLog"

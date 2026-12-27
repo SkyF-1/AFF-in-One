@@ -9,68 +9,85 @@
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries>
         <ResourceInclude Source="/Styles/Icons.axaml" />
+        <!-- 默认外观与外部皮肤在同一级合并；移除覆盖层后恢复默认资源。 -->
+        <ResourceDictionary>
+          <SolidColorBrush x:Key="PrimaryForeground" Color="White" />
+          <SolidColorBrush x:Key="RibbonBackground" Color="Transparent" />
+          <SolidColorBrush x:Key="RibbonAccent" Color="Transparent" />
+          <SolidColorBrush x:Key="SkinTitleArt" Color="Transparent" />
+          <SolidColorBrush x:Key="SkinPanelArt" Color="Transparent" />
+          <SolidColorBrush x:Key="SkinCornerArt" Color="Transparent" />
+          <SolidColorBrush x:Key="SkinActionArt" Color="Transparent" />
+          <SolidColorBrush x:Key="WaveEdge" Color="#2299AC" />
+          <SolidColorBrush x:Key="WaveMask" Color="#3029AFBE" />
+          <CornerRadius x:Key="PanelRadius">9</CornerRadius>
+          <Thickness x:Key="RibbonPadding">12,0,4,0</Thickness>
+          <BoxShadows x:Key="FocusShadow">0 0 0 2 #2246AFC0</BoxShadows>
+          <ResourceDictionary.ThemeDictionaries>
+            <ResourceDictionary x:Key="Dark">
+              <SolidColorBrush x:Key="RibbonForeground" Color="#E8E8EB" />
+              <SolidColorBrush x:Key="RibbonIcon" Color="#B1B3BC" />
+              <SolidColorBrush x:Key="FieldBackground" Color="#333337" />
+              <SolidColorBrush x:Key="ButtonSurface" Color="#414145" />
+              <SolidColorBrush x:Key="PopupBackground" Color="#303034" />
+              <SolidColorBrush x:Key="FocusBrush" Color="#55BECD" />
+              <SolidColorBrush x:Key="PrimaryBrush" Color="#1A7785" />
+              <SolidColorBrush x:Key="PrimaryHover" Color="#208391" />
+              <SolidColorBrush x:Key="ToolActiveBackground" Color="#23444C" />
+              <SolidColorBrush x:Key="ToolActiveForeground" Color="#92E4ED" />
+              <SolidColorBrush x:Key="ConnectedBrush" Color="#68D5A7" />
+              <SolidColorBrush x:Key="ErrorForeground" Color="#FFA197" />
+              <SolidColorBrush x:Key="AppBackground" Color="#1E1E1E" />
+              <SolidColorBrush x:Key="MenuBackground" Color="#2D2D30" />
+              <SolidColorBrush x:Key="PanelBackground" Color="#252526" />
+              <SolidColorBrush x:Key="PanelHeaderBackground" Color="#2D2D30" />
+              <SolidColorBrush x:Key="HoverBackground" Color="#46464D" />
+              <SolidColorBrush x:Key="PanelBorderBrush" Color="#414146" />
+              <SolidColorBrush x:Key="StrongForeground" Color="#E8E8EB" />
+              <SolidColorBrush x:Key="SubtleForeground" Color="#B1B3BC" />
+              <SolidColorBrush x:Key="MutedForeground" Color="#8A8A8A" />
+              <SolidColorBrush x:Key="TableHeaderForeground" Color="#BDBDBD" />
+              <SolidColorBrush x:Key="DropHighlight" Color="#302AABBD" />
+              <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#2D2D30" />
+              <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#414146" />
+              <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#E8E8EB" />
+              <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#46464D" />
+              <SolidColorBrush x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" Color="#8A8A8A" />
+            </ResourceDictionary>
+
+            <ResourceDictionary x:Key="Light">
+              <SolidColorBrush x:Key="RibbonForeground" Color="#202124" />
+              <SolidColorBrush x:Key="RibbonIcon" Color="#5C6069" />
+              <SolidColorBrush x:Key="FieldBackground" Color="#F1F2F5" />
+              <SolidColorBrush x:Key="ButtonSurface" Color="#E9EAEE" />
+              <SolidColorBrush x:Key="PopupBackground" Color="#FFFFFF" />
+              <SolidColorBrush x:Key="FocusBrush" Color="#118194" />
+              <SolidColorBrush x:Key="PrimaryBrush" Color="#087888" />
+              <SolidColorBrush x:Key="PrimaryHover" Color="#086877" />
+              <SolidColorBrush x:Key="ToolActiveBackground" Color="#DDF1F4" />
+              <SolidColorBrush x:Key="ToolActiveForeground" Color="#046271" />
+              <SolidColorBrush x:Key="ConnectedBrush" Color="#008557" />
+              <SolidColorBrush x:Key="ErrorForeground" Color="#B52A23" />
+              <SolidColorBrush x:Key="AppBackground" Color="#F3F3F3" />
+              <SolidColorBrush x:Key="MenuBackground" Color="#F5F5F7" />
+              <SolidColorBrush x:Key="PanelBackground" Color="#FFFFFF" />
+              <SolidColorBrush x:Key="PanelHeaderBackground" Color="#F5F5F7" />
+              <SolidColorBrush x:Key="HoverBackground" Color="#E5E7ED" />
+              <SolidColorBrush x:Key="PanelBorderBrush" Color="#D6D8DE" />
+              <SolidColorBrush x:Key="StrongForeground" Color="#202124" />
+              <SolidColorBrush x:Key="SubtleForeground" Color="#5C6069" />
+              <SolidColorBrush x:Key="MutedForeground" Color="#777777" />
+              <SolidColorBrush x:Key="TableHeaderForeground" Color="#444444" />
+              <SolidColorBrush x:Key="DropHighlight" Color="#302AABBD" />
+              <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#F5F5F7" />
+              <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#D6D8DE" />
+              <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#202124" />
+              <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#E5E7ED" />
+              <SolidColorBrush x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" Color="#777777" />
+            </ResourceDictionary>
+          </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
       </ResourceDictionary.MergedDictionaries>
-      <ResourceDictionary.ThemeDictionaries>
-
-        <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="FieldBackground" Color="#333337" />
-          <SolidColorBrush x:Key="ButtonSurface" Color="#414145" />
-          <SolidColorBrush x:Key="PopupBackground" Color="#303034" />
-          <SolidColorBrush x:Key="FocusBrush" Color="#55BECD" />
-          <SolidColorBrush x:Key="PrimaryBrush" Color="#1A7785" />
-          <SolidColorBrush x:Key="PrimaryHover" Color="#208391" />
-          <SolidColorBrush x:Key="ToolActiveBackground" Color="#23444C" />
-          <SolidColorBrush x:Key="ToolActiveForeground" Color="#92E4ED" />
-          <SolidColorBrush x:Key="ConnectedBrush" Color="#68D5A7" />
-          <SolidColorBrush x:Key="ErrorForeground" Color="#FFA197" />
-          <SolidColorBrush x:Key="AppBackground" Color="#1E1E1E" />
-          <SolidColorBrush x:Key="MenuBackground" Color="#2D2D30" />
-          <SolidColorBrush x:Key="PanelBackground" Color="#252526" />
-          <SolidColorBrush x:Key="PanelHeaderBackground" Color="#2D2D30" />
-          <SolidColorBrush x:Key="HoverBackground" Color="#46464D" />
-          <SolidColorBrush x:Key="PanelBorderBrush" Color="#414146" />
-          <SolidColorBrush x:Key="StrongForeground" Color="#E8E8EB" />
-          <SolidColorBrush x:Key="SubtleForeground" Color="#B1B3BC" />
-          <SolidColorBrush x:Key="MutedForeground" Color="#8A8A8A" />
-          <SolidColorBrush x:Key="TableHeaderForeground" Color="#BDBDBD" />
-          <SolidColorBrush x:Key="DropHighlight" Color="#302AABBD" />
-          <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#2D2D30" />
-          <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#414146" />
-          <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#E8E8EB" />
-          <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#46464D" />
-          <SolidColorBrush x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" Color="#8A8A8A" />
-        </ResourceDictionary>
-
-        <ResourceDictionary x:Key="Light">
-          <SolidColorBrush x:Key="FieldBackground" Color="#F1F2F5" />
-          <SolidColorBrush x:Key="ButtonSurface" Color="#E9EAEE" />
-          <SolidColorBrush x:Key="PopupBackground" Color="#FFFFFF" />
-          <SolidColorBrush x:Key="FocusBrush" Color="#118194" />
-          <SolidColorBrush x:Key="PrimaryBrush" Color="#087888" />
-          <SolidColorBrush x:Key="PrimaryHover" Color="#086877" />
-          <SolidColorBrush x:Key="ToolActiveBackground" Color="#DDF1F4" />
-          <SolidColorBrush x:Key="ToolActiveForeground" Color="#046271" />
-          <SolidColorBrush x:Key="ConnectedBrush" Color="#008557" />
-          <SolidColorBrush x:Key="ErrorForeground" Color="#B52A23" />
-          <SolidColorBrush x:Key="AppBackground" Color="#F3F3F3" />
-          <SolidColorBrush x:Key="MenuBackground" Color="#F5F5F7" />
-          <SolidColorBrush x:Key="PanelBackground" Color="#FFFFFF" />
-          <SolidColorBrush x:Key="PanelHeaderBackground" Color="#F5F5F7" />
-          <SolidColorBrush x:Key="HoverBackground" Color="#E5E7ED" />
-          <SolidColorBrush x:Key="PanelBorderBrush" Color="#D6D8DE" />
-          <SolidColorBrush x:Key="StrongForeground" Color="#202124" />
-          <SolidColorBrush x:Key="SubtleForeground" Color="#5C6069" />
-          <SolidColorBrush x:Key="MutedForeground" Color="#777777" />
-          <SolidColorBrush x:Key="TableHeaderForeground" Color="#444444" />
-          <SolidColorBrush x:Key="DropHighlight" Color="#302AABBD" />
-          <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#F5F5F7" />
-          <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#D6D8DE" />
-          <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#202124" />
-          <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#E5E7ED" />
-          <SolidColorBrush x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" Color="#777777" />
-        </ResourceDictionary>
-
-      </ResourceDictionary.ThemeDictionaries>
     </ResourceDictionary>
   </Application.Resources>
 

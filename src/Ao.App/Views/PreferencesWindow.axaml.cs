@@ -5,7 +5,7 @@ using Avalonia.Platform.Storage;
 
 namespace Ao.App.Views;
 
-/// <summary>首选项对话框；关闭时还原未提交的主题预览。</summary>
+/// <summary>首选项对话框，关闭时还原未提交的外观预览。</summary>
 public partial class PreferencesWindow : Window
 {
     /// <summary>创建窗口。</summary>
@@ -20,6 +20,40 @@ public partial class PreferencesWindow : Window
         if (DataContext is PreferencesViewModel viewModel) viewModel.OnWindowClosing();
         base.OnClosing(e);
     }
+
+    private async void OnImportSkin(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not PreferencesViewModel vm) return;
+        try
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "导入并安装界面皮肤",
+                AllowMultiple = false,
+                FileTypeFilter = new[] { new FilePickerFileType("AO 皮肤包") { Patterns = new[] { "*.aoskin" } } }
+            });
+            if (!IsVisible || files.Count == 0) return;
+            using var selected = files[0];
+            if (selected.TryGetLocalPath() is { Length: > 0 } path) vm.RequestSkinImport(path);
+            else vm.ReportSkinImportError("请选择本地 .aoskin 文件。");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            vm.ReportSkinImportError(ex.Message);
+        }
+    }
+
+    private void OnRemoveSkin(object? sender, RoutedEventArgs e)
+        => (DataContext as PreferencesViewModel)?.RequestSkinRemoval();
+
+    private void OnRefreshSkins(object? sender, RoutedEventArgs e)
+        => (DataContext as PreferencesViewModel)?.RefreshSkins();
+
+    private void OnConfirmSkinAction(object? sender, RoutedEventArgs e)
+        => (DataContext as PreferencesViewModel)?.ConfirmSkinAction();
+
+    private void OnCancelSkinAction(object? sender, RoutedEventArgs e)
+        => (DataContext as PreferencesViewModel)?.CancelSkinAction();
 
     private async void OnBrowseArcadePlus(object? sender, RoutedEventArgs e)
     {

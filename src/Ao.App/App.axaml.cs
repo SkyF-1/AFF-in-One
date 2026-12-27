@@ -10,6 +10,9 @@ namespace Ao.App;
 /// <summary>Avalonia 应用入口：创建主窗口并注入视图模型。</summary>
 public partial class App : Application
 {
+    private InterfaceSkins? _interfaceSkins;
+    internal InterfaceSkins InterfaceSkins => _interfaceSkins ??= new InterfaceSkins(Resources, new());
+
     /// <inheritdoc />
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 

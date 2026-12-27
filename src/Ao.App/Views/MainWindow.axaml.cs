@@ -218,7 +218,9 @@ public partial class MainWindow : Window
         var dialogViewModel = new PreferencesViewModel(
             _viewModel.Preferences,
             _viewModel.CommitPreferences,
-            _viewModel.PreviewTheme);
+            _viewModel.PreviewTheme,
+            _viewModel.PreviewSkin,
+            forgetSkin: _viewModel.ForgetRemovedSkin);
         var window = new PreferencesWindow { DataContext = dialogViewModel };
         dialogViewModel.CloseRequested += (_, _) => window.Close();
 

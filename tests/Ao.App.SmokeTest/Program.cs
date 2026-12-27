@@ -35,6 +35,11 @@ void Check(string name, bool ok)
 Check("测试配置目录已隔离",
     Ao.Core.Preferences.SettingsPaths.ConfigDirectory == Path.GetFullPath(smokeConfig));
 
+if (args is ["--skin-only", var package])
+{
+    SkinSmoke.Run(Check, Path.GetFullPath(package));
+    return FinishTests(skinOnly: true);
+}
 if (args.Contains("--windows-only")) return FinishTests();
 var viewModel = new MainWindowViewModel();
 
@@ -1017,9 +1022,9 @@ OverviewSmoke.Run(Check, viewModel);
 WindowLifecycleSmoke.DisposeModel(viewModel);
 return FinishTests();
 
-int FinishTests()
+int FinishTests(bool skinOnly = false)
 {
-    WindowLifecycleSmoke.Run(Check, args.Contains("--menu-exit"));
+    if (!skinOnly) WindowLifecycleSmoke.Run(Check, args.Contains("--menu-exit"));
     try
     {
         Directory.Delete(smokeConfig, recursive: true);
