@@ -1,6 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 using Ao.Core.Editing;
 using Ao.Core.Preferences;
 using Ao.Core.Transforms;
@@ -15,16 +15,19 @@ public sealed class EditCategoryViewModel : ObservableObject
     /// <param name="content">标签内容。</param>
     public EditCategoryViewModel(string title, object content)
     {
-        Title = title;
+        _titleKey = title;
         Content = content;
     }
 
     /// <summary>标签文字。</summary>
-    public string Title { get; }
+    public string Title => Loc.Get(_titleKey);
+    private readonly string _titleKey;
 
     /// <summary>标签内容。</summary>
     public object Content { get; }
 }
+
+internal enum EditBlockReason { None, Disconnected, Synchronizing, Loading, NoChart }
 
 /// <summary>
 /// “编辑”面板：变换、批量细分、批量吸附共用同一套标签框架。
@@ -34,7 +37,7 @@ public sealed class EditContentViewModel : ObservableObject
     private EditCategoryViewModel? _selectedCategory;
     private bool _busy;
     private int _arcCount;
-    private string _feedback = "";
+    private Func<string>? _feedback;
     private bool _failed;
 
     /// <summary>创建编辑面板。</summary>
@@ -54,15 +57,15 @@ public sealed class EditContentViewModel : ObservableObject
         Dock = dock;
         Categories = new ObservableCollection<EditCategoryViewModel>
         {
-            new("变换", transform),
-            new("批量细分", split),
-            new("批量吸附", dock)
+            new("Edit.Transform", transform),
+            new("Edit.Split", split),
+            new("Edit.Snap", dock)
         };
         SelectedCategory = Categories[0];
         foreach (var editor in new ObservableObject[] { Transform, Split, Dock })
             editor.PropertyChanged += (_, e) =>
             {
-                if (e.PropertyName == nameof(Transform.SelectedOperation)) Report("", false);
+                if (e.PropertyName == nameof(Transform.SelectedOperation)) Report(null, false);
             };
         Dock.ApplyCommand.CanExecuteChanged += (_, _) => OnPropertyChanged(nameof(Hint));
     }
@@ -87,7 +90,7 @@ public sealed class EditContentViewModel : ObservableObject
         {
             if (!Set(ref _selectedCategory, value)) return;
             OnPropertyChanged(nameof(CurrentContent));
-            Report("", false);
+            Report(null, false);
         }
     }
 
@@ -97,19 +100,19 @@ public sealed class EditContentViewModel : ObservableObject
     /// <summary>连接到 A+。</summary>
     public AsyncRelayCommand ConnectCommand { get; }
     /// <summary>当前已连接。</summary>
-    public bool Connected { get; private set; }
+    public bool Connected => _blockReason != EditBlockReason.Disconnected;
     /// <summary>执行期间锁定参数。</summary>
-    public bool CanEdit => Connected && !_busy && _unavailable == null;
-    private string? _unavailable;
+    public bool CanEdit => !_busy && _blockReason == EditBlockReason.None;
+    private EditBlockReason _blockReason = EditBlockReason.Disconnected;
     /// <summary>当前操作的目标数。</summary>
     public string ApplyLabel
     {
         get
         {
-            if (_busy) return "处理中…";
-            var verb = CurrentContent == Transform ? $"应用{Transform.SelectedOperation?.DisplayName}" :
-                CurrentContent == Split ? "执行细分" : "执行吸附";
-            return _arcCount == 0 ? verb : $"{verb}（{_arcCount}）";
+            if (_busy) return Loc.Get("Common.Working");
+            var verb = CurrentContent == Transform ? Loc.Format("Edit.Apply", Transform.SelectedOperation?.DisplayName) :
+                CurrentContent == Split ? Loc.Get("Edit.ApplySplit") : Loc.Get("Edit.ApplySnap");
+            return _arcCount == 0 ? verb : Loc.Format("Edit.ActionWithCount", verb, _arcCount);
         }
     }
 
@@ -119,24 +122,29 @@ public sealed class EditContentViewModel : ObservableObject
         get
         {
             if (!Connected || _busy) return "";
-            if (_unavailable != null) return _unavailable;
-            if (_failed) return _feedback;
-            if (_arcCount == 0) return "请在 A+ 中选择 Arc";
+            if (_blockReason != EditBlockReason.None) return _blockReason switch
+            {
+                EditBlockReason.Synchronizing => Loc.Get("Edit.WaitingForChartSync"),
+                EditBlockReason.Loading => Loc.Get("Edit.LoadingChart"),
+                _ => Loc.Get("Edit.OpenChartHint")
+            };
+            if (_failed) return _feedback?.Invoke() ?? "";
+            if (_arcCount == 0) return Loc.Get("Edit.SelectArcsHint");
             if (CurrentContent == Dock)
             {
-                if (Dock.ReferenceA == null) return "请添加或选择第一基准";
-                if (Dock.IsDual && Dock.ReferenceB == null) return "请选择第二基准";
+                if (Dock.ReferenceA == null) return Loc.Get("Edit.AddOrSelectTheFirstReference");
+                if (Dock.IsDual && Dock.ReferenceB == null) return Loc.Get("Edit.SelectTheSecondReference");
                 if (!Dock.IsDual && Dock.Parameters.Any(p => p.Key == "endpoints" && p.ToDouble() == 0))
-                    return "请选择要吸附的端点";
+                    return Loc.Get("Edit.SelectTheEndpointsToSnap");
             }
-            return _feedback;
+            return _feedback?.Invoke() ?? "";
         }
     }
 
     /// <summary>以错误颜色显示反馈。</summary>
     public bool Failed => _failed;
 
-    internal void Report(string message, bool failed)
+    internal void Report(Func<string>? message, bool failed)
     {
         _feedback = message;
         _failed = failed;
@@ -145,16 +153,16 @@ public sealed class EditContentViewModel : ObservableObject
         OnPropertyChanged(nameof(ApplyLabel));
     }
 
-    internal void SetContext(bool connected, bool busy, int arcCount, string? unavailable)
+    internal void SetContext(bool busy, int arcCount, EditBlockReason reason)
     {
-        if (Connected == connected && _busy == busy && _arcCount == arcCount && _unavailable == unavailable) return;
-        _unavailable = unavailable;
-        if (Connected != connected || busy || _arcCount != arcCount)
+        if (_busy == busy && _arcCount == arcCount && _blockReason == reason) return;
+        bool wasConnected = Connected;
+        _blockReason = reason;
+        if (Connected != wasConnected || busy || _arcCount != arcCount)
         {
-            _feedback = "";
+            _feedback = null;
             _failed = false;
         }
-        Connected = connected;
         _busy = busy;
         _arcCount = arcCount;
         Transform.SetConnected(CanEdit && arcCount > 0);
@@ -167,15 +175,18 @@ public sealed class EditContentViewModel : ObservableObject
 }
 
 /// <summary>一个可选的编辑子操作。</summary>
-/// <param name="DisplayName">显示名称。</param>
-/// <param name="Description">效果说明。</param>
-/// <param name="Kind">业务枚举值。</param>
-/// <param name="Parameters">该子操作的参数定义。</param>
-public sealed record EditOperationOption(
-    string DisplayName,
-    string Description,
-    object Kind,
-    IReadOnlyList<TransformParameter> Parameters);
+public sealed class EditOperationOption(string nameKey, string descriptionKey, object kind,
+    IReadOnlyList<TransformParameter> parameters) : ObservableObject
+{
+    /// <summary>显示名称。</summary>
+    public string DisplayName => Loc.Get(nameKey);
+    /// <summary>效果说明。</summary>
+    public string Description => Loc.Get(descriptionKey);
+    /// <summary>业务枚举值。</summary>
+    public object Kind => kind;
+    /// <summary>参数定义。</summary>
+    public IReadOnlyList<TransformParameter> Parameters => parameters;
+}
 
 /// <summary>变换编辑器。</summary>
 public sealed class TransformEditorViewModel : ObservableObject
@@ -197,22 +208,22 @@ public sealed class TransformEditorViewModel : ObservableObject
         Operations = new ObservableCollection<EditOperationOption>
         {
             new(
-                "平移",
-                "把选中 Arc 的起点和终点按 X/Y 偏移向量移动。",
+                "Edit.Move",
+                "Edit.MoveDescription",
                 TransformEditKind.Translate,
                 new[]
                 {
-                    new TransformParameter(EditService.TranslateXKey, "X 偏移量", 0, -10, 10, 2),
-                    new TransformParameter(EditService.TranslateYKey, "Y 偏移量", 0, -10, 10, 2)
+                    new TransformParameter(EditService.TranslateXKey, "Edit.XOffset", 0, -10, 10, 2),
+                    new TransformParameter(EditService.TranslateYKey, "Edit.YOffset", 0, -10, 10, 2)
                 }),
             new(
-                "缩放",
-                "以指定毫秒时间为中心缩放 Arc 的时间长度；中心填 -1 时使用选中 Arc 的最早起点。",
+                "Edit.Scale",
+                "Edit.ScaleDescription",
                 TransformEditKind.ScaleTime,
                 new[]
                 {
-                    new TransformParameter(EditService.ScaleFactorKey, "缩放倍率", 1, 0.01, 10, 2),
-                    new TransformParameter(EditService.ScaleCenterKey, "缩放中心 (ms)", -1, -1, 10000000, 0, TransformParameterKind.Integer)
+                    new TransformParameter(EditService.ScaleFactorKey, "Preferences.ScaleFactor", 1, 0.01, 10, 2),
+                    new TransformParameter(EditService.ScaleCenterKey, "Preferences.CenterMs", -1, -1, 10000000, 0, TransformParameterKind.Integer)
                 })
         };
         Parameters = new ObservableCollection<OperationParameterViewModel>();
@@ -311,25 +322,25 @@ public sealed class SplitEditorViewModel : ObservableObject
         Operations = new ObservableCollection<EditOperationOption>
         {
             new(
-                "按节拍细分",
-                "对每个选中的 Arc，按 A+ 当前时间组显示的节拍细分（Beatline Density）位置一次切开。",
+                "Edit.SplitByBeat",
+                "Edit.SplitSelectedArcsAtTheBeatlines",
                 SplitEditKind.BeatSubdivision,
                 Array.Empty<TransformParameter>()),
             new(
-                "按时间间隔",
-                "从每个 Arc 的起点开始，每隔指定的毫秒数记录一个切点，然后一次性切开。",
+                "Edit.ByInterval",
+                "Edit.SplitEachArcAtRegularIntervals",
                 SplitEditKind.ByInterval,
                 new[]
                 {
-                    new TransformParameter(EditService.IntervalKey, "间隔 (ms)", 200, 1, 600000, 0, TransformParameterKind.Integer)
+                    new TransformParameter(EditService.IntervalKey, "Edit.IntervalMs", 200, 1, 600000, 0, TransformParameterKind.Integer)
                 }),
             new(
-                "按份数",
-                "按每个 Arc 的持续时间均匀切分为指定份数。",
+                "Edit.EqualParts",
+                "Edit.SplitByPartsDescription",
                 SplitEditKind.ByParts,
                 new[]
                 {
-                    new TransformParameter(EditService.PartsKey, "份数", 2, 2, 1000, 0, TransformParameterKind.Integer)
+                    new TransformParameter(EditService.PartsKey, "Edit.Parts", 2, 2, 1000, 0, TransformParameterKind.Integer)
                 })
         };
         Parameters = new ObservableCollection<OperationParameterViewModel>();
@@ -420,7 +431,8 @@ public sealed class DockReferenceGroupViewModel : ObservableObject
     public string Name => Group.Name;
 
     /// <summary>摘要。</summary>
-    public string Summary => Group.Summary;
+    public string Summary => Arcs.Count == 0 ? Loc.Get("Edit.Empty") :
+        Loc.Format("Edit.ArcsMs", Arcs.Count, Arcs[0].Timing, Arcs[^1].EndTiming);
 
     /// <summary>包含的 Arc。</summary>
     public IReadOnlyList<ArcObjectData> Arcs => Group.Arcs;
@@ -455,14 +467,14 @@ public sealed class DockEditorViewModel : ObservableObject
         Operations = new ObservableCollection<EditOperationOption>
         {
             new(
-                "单基准",
-                "按端点时间从基准路径采样，落在间隙时吸附到最近端点。",
+                "Edit.OneReference",
+                "Edit.SingleReferenceDescription",
                 DockEditKind.Single,
                 new[]
                 {
                     new TransformParameter(
                         "endpoints",
-                        "吸附端点",
+                        "Edit.Endpoints",
                         (double)ArcEndpoint.Both,
                         0,
                         3,
@@ -470,19 +482,19 @@ public sealed class DockEditorViewModel : ObservableObject
                         TransformParameterKind.Flags,
                         new[]
                         {
-                            new TransformChoice("起点", (double)ArcEndpoint.Start, "吸附 Arc 的起始坐标"),
-                            new TransformChoice("终点", (double)ArcEndpoint.End, "吸附 Arc 的结束坐标")
+                            new TransformChoice("Edit.Start", (double)ArcEndpoint.Start, "Edit.SnapTheStartOfTheArc"),
+                            new TransformChoice("Edit.End", (double)ArcEndpoint.End, "Edit.SnapTheEndOfTheArc")
                         })
                 }),
             new(
-                "双基准",
-                "起点和终点分别在各自时间戳上从两条基准路径采样。单向固定“第一基准 → 第二基准”；乒乓让相邻操作 Arc 的方向对调。",
+                "Edit.TwoReferences",
+                "Edit.SampleEachReferenceAtTheEndpoints",
                 DockEditKind.Dual,
                 new[]
                 {
                     new TransformParameter(
                         "cycle",
-                        "轮换模式",
+                        "Edit.Direction",
                         0,
                         0,
                         1,
@@ -490,8 +502,8 @@ public sealed class DockEditorViewModel : ObservableObject
                         TransformParameterKind.Choice,
                         new[]
                         {
-                            new TransformChoice("乒乓", 0, "相邻 Arc 方向对调：第一基准→第二基准、第二基准→第一基准……"),
-                            new TransformChoice("单向", 1, "所有操作 Arc 都从第一基准到第二基准")
+                            new TransformChoice("Edit.Alternate", 0, "Edit.AlternateBetween12And2"),
+                            new TransformChoice("Edit.OneWay", 1, "Edit.MoveAllArcsFromReference1")
                         })
                 })
         };
@@ -591,7 +603,7 @@ public sealed class DockEditorViewModel : ObservableObject
     public AsyncRelayCommand ApplyCommand { get; }
 
     /// <summary>下一个基准组的默认名称。</summary>
-    public string NextReferenceName => $"基准 {_nextReferenceNumber++}";
+    public string NextReferenceName => Loc.Format("Edit.Reference", _nextReferenceNumber++);
 
     internal void ClearReferences()
     {
@@ -623,8 +635,8 @@ public sealed class DockEditorViewModel : ObservableObject
     /// <summary>构造批量吸附请求。</summary>
     public DockRequest CreateRequest()
     {
-        if (ReferenceA == null) throw new InvalidOperationException("请先选择第一基准。");
-        if (IsDual && ReferenceB == null) throw new InvalidOperationException("请先选择第二基准。");
+        if (ReferenceA == null) throw new InvalidOperationException(Loc.Get("Edit.SelectTheFirstReference"));
+        if (IsDual && ReferenceB == null) throw new InvalidOperationException(Loc.Get("Edit.SecondReferenceRequired"));
 
         ArcEndpoint endpoints = ArcEndpoint.Both;
         DockCycleMode cycle = DockCycleMode.PingPong;

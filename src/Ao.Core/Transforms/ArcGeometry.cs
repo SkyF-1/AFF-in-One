@@ -1,4 +1,5 @@
-using Ao.Bridge.V5;
+using Ao.Core.Editing;
+using Ao.Bridge.V6;
 
 namespace Ao.Core.Transforms;
 
@@ -26,13 +27,13 @@ public static class ArcGeometry
     /// <returns>依次排列的分段。</returns>
     public static IReadOnlyList<ArcSplitSegment> Split(ArcObjectData arc, int parts)
     {
-        if (parts < 1) throw new ArgumentOutOfRangeException(nameof(parts), "份数必须大于 0。");
-        if (arc.EndTiming <= arc.Timing) throw new InvalidOperationException("Arc 的持续时间必须大于 0。");
+        if (parts < 1) throw new ArgumentOutOfRangeException(nameof(parts));
+        if (arc.EndTiming <= arc.Timing) throw new EditValidationException(new(EditErrorCode.NonPositiveDuration, arc.Id));
 
         int duration = arc.EndTiming - arc.Timing;
         if (parts > duration)
         {
-            throw new InvalidOperationException($"Arc #{arc.Id} 只有 {duration} ms，无法拆成 {parts} 段。");
+            throw new EditValidationException(new(EditErrorCode.ArcTooShort, arc.Id, duration, parts));
         }
 
         int[] cuts = new int[parts + 1];
@@ -43,14 +44,6 @@ public static class ArcGeometry
 
         cuts[0] = arc.Timing;
         cuts[parts] = arc.EndTiming;
-        for (int i = 1; i <= parts; i++)
-        {
-            if (cuts[i] <= cuts[i - 1])
-            {
-                throw new InvalidOperationException($"Arc #{arc.Id} 的持续时间不足以形成 {parts} 个非空段。");
-            }
-        }
-
         return BuildSegments(arc, cuts);
     }
 
@@ -65,7 +58,7 @@ public static class ArcGeometry
         ArcObjectData arc,
         IEnumerable<int> cutTimings)
     {
-        if (arc.EndTiming <= arc.Timing) throw new InvalidOperationException("Arc 的持续时间必须大于 0。");
+        if (arc.EndTiming <= arc.Timing) throw new EditValidationException(new(EditErrorCode.NonPositiveDuration, arc.Id));
         ArgumentNullException.ThrowIfNull(cutTimings);
 
         List<int> interior = cutTimings
@@ -88,7 +81,7 @@ public static class ArcGeometry
         {
             if (cuts[i] <= cuts[i - 1])
             {
-                throw new InvalidOperationException($"Arc #{arc.Id} 的持续时间不足以形成非空段。");
+                throw new EditValidationException(new(EditErrorCode.ArcTooShort, arc.Id, duration, cuts.Length - 1));
             }
         }
 

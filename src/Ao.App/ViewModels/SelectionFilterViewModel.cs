@@ -82,7 +82,7 @@ public sealed class SelectionFilterViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _log($"刷新筛选状态失败：{ex.Message}");
+            _log(Loc.Format("Selection.CouldNotRefreshFilters", BridgeText.Describe(ex)));
         }
     }
 
@@ -108,12 +108,12 @@ public sealed class SelectionFilterViewModel : ObservableObject
             if (_session.CanEdit && _session.ChartId == chartId && _state.ChartId == chartId)
             {
                 _state.AcceptFilteredSelection(selected, kinds);
-                _log($"筛选：{_state.TimingFrom}–{_state.TimingTo} ms，选中 {selected.Count} 个物件。");
+                _log(Loc.Format("Selection.FilterMsObjectsSelected", _state.TimingFrom, _state.TimingTo, selected.Count));
             }
         }
         catch (Exception ex)
         {
-            _log($"筛选失败：{ex.Message}");
+            _log(Loc.Format("Selection.FilterFailed", BridgeText.Describe(ex)));
             await RefreshAfterFailureAsync();
         }
         finally
@@ -136,9 +136,9 @@ public sealed class SelectionFilterViewModel : ObservableObject
         Notify();
         string name = operation switch
         {
-            SelectionOperation.Before => "向前选择", SelectionOperation.After => "向后选择",
-            SelectionOperation.All => "全选", SelectionOperation.SameTypes => "选中所有同类型物件",
-            SelectionOperation.Clear => "取消选择", _ => "反选"
+            SelectionOperation.Before => Loc.Get("Selection.SelectBefore"), SelectionOperation.After => Loc.Get("Selection.SelectAfter"),
+            SelectionOperation.All => Loc.Get("Selection.SelectAll"), SelectionOperation.SameTypes => Loc.Get("Selection.SelectSameTypes"),
+            SelectionOperation.Clear => Loc.Get("Selection.DeselectAll"), _ => Loc.Get("Selection.InvertSelection")
         };
         try
         {
@@ -156,12 +156,12 @@ public sealed class SelectionFilterViewModel : ObservableObject
             {
                 if (operation == SelectionOperation.Clear) _state.AcceptFilteredSelection(selected, kinds);
                 else _state.AcceptOperationSelection(selected, kinds);
-                _log($"{name}：选中 {selected.Count} 个物件。");
+                _log(Loc.Format("Selection.ObjectsSelected", name, selected.Count));
             }
         }
         catch (Exception ex)
         {
-            _log($"{name}失败：{ex.Message}");
+            _log(Loc.Format("Selection.Failed", name, BridgeText.Describe(ex)));
             await RefreshAfterFailureAsync();
         }
         finally

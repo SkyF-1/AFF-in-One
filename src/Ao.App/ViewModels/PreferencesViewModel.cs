@@ -4,6 +4,15 @@ using Ao.Core.Skins;
 
 namespace Ao.App.ViewModels;
 
+/// <summary>由语言包提供的选项。只有“跟随系统”随当前语言变化。</summary>
+public sealed class LanguageOptionViewModel(string id) : ObservableObject
+{
+    /// <summary>配置使用的稳定标识。</summary>
+    public string Id => id;
+    /// <summary>显示名称。</summary>
+    public string Label => id == Loc.SystemLanguage ? Loc.Get("Common.System") : Loc.NativeName(id);
+}
+
 /// <summary>
 /// 首选项对话框：编辑一份副本，点“确定/应用”后才提交。
 /// </summary>
@@ -17,6 +26,7 @@ public sealed partial class PreferencesViewModel : ObservableObject
     private readonly Action<ThemePreference> _previewTheme;
     private readonly ShortcutPreferences _shortcuts;
 
+    private LanguageOptionViewModel _selectedLanguage;
     private int _themeIndex;
     private string _host;
     private string _portText;
@@ -64,7 +74,7 @@ public sealed partial class PreferencesViewModel : ObservableObject
             Edit = new Dictionary<string, string>(current.Shortcuts.Edit, StringComparer.Ordinal),
             Navigation = new Dictionary<string, string>(current.Shortcuts.Navigation, StringComparer.Ordinal)
         };
-        ThemeOptions = new[] { "跟随系统", "浅色", "深色" };
+        _selectedLanguage = LanguageOptions.Single(option => option.Id == Loc.Normalize(current.Appearance.Language));
 
         _baselineTheme = current.Appearance.Theme;
         _themeIndex = (int)current.Appearance.Theme;
@@ -98,7 +108,18 @@ public sealed partial class PreferencesViewModel : ObservableObject
     public event EventHandler? CloseRequested;
 
     /// <summary>主题选项的显示文本。</summary>
-    public IReadOnlyList<string> ThemeOptions { get; }
+    public IReadOnlyList<string> ThemeOptions => new[] { Loc.Get("Common.System"), Loc.Get("Preferences.Light"), Loc.Get("Preferences.Dark") };
+
+    /// <summary>跟随系统和所有内嵌语言包。</summary>
+    public IReadOnlyList<LanguageOptionViewModel> LanguageOptions { get; } =
+        Loc.Languages.Prepend(Loc.SystemLanguage).Select(id => new LanguageOptionViewModel(id)).ToArray();
+
+    /// <summary>待提交的语言，取消不会影响当前界面。</summary>
+    public LanguageOptionViewModel SelectedLanguage
+    {
+        get => _selectedLanguage;
+        set { if (value != null) Set(ref _selectedLanguage, value); }
+    }
 
     /// <summary>主题选项索引：0 跟随系统、1 浅色、2 深色。</summary>
     public int ThemeIndex
@@ -339,10 +360,11 @@ public sealed partial class PreferencesViewModel : ObservableObject
         if (HasSkinConfirmation) return false;
         if (!TryBuild(out AoPreferences preferences, out string? error))
         {
-            ErrorMessage = error ?? "输入无效。";
+            ErrorMessage = error ?? Loc.Get("Preferences.InvalidInput");
             return false;
         }
 
+        string previousLanguage = Loc.Current;
         string? commitError = _commit(preferences);
         if (commitError != null)
         {
@@ -350,6 +372,14 @@ public sealed partial class PreferencesViewModel : ObservableObject
             return false;
         }
 
+        if (previousLanguage != Loc.Current)
+        {
+            LanguageOptions[0].NotifyLanguage(nameof(LanguageOptionViewModel.Label));
+            OnPropertyChanged(nameof(ThemeOptions));
+            ThemeIndex = (int)preferences.Appearance.Theme;
+            SkinOptions[0].NotifyLanguage(nameof(SkinOptionViewModel.Label));
+            OnPropertyChanged(nameof(SkinDetails));
+        }
         _baselineTheme = preferences.Appearance.Theme;
         _baselineSkin = preferences.Appearance.Skin;
         ErrorMessage = "";
@@ -361,6 +391,7 @@ public sealed partial class PreferencesViewModel : ObservableObject
         AoPreferences defaults = AoPreferences.CreateDefault();
         CancelSkinAction();
         SkinIndex = 0;
+        SelectedLanguage = LanguageOptions[0];
         _themeIndex = (int)defaults.Appearance.Theme;
         _host = defaults.Connection.Host;
         _portText = defaults.Connection.Port.ToString(CultureInfo.InvariantCulture);
@@ -409,7 +440,7 @@ public sealed partial class PreferencesViewModel : ObservableObject
     {
         bool valid = TryBuild(out _, out string? error);
         CanSave = valid && !HasSkinConfirmation;
-        ErrorMessage = valid ? "" : error ?? "输入无效。";
+        ErrorMessage = valid ? "" : error ?? Loc.Get("Preferences.InvalidInput");
     }
 
     private bool TryBuild(out AoPreferences preferences, out string? error)
@@ -419,76 +450,77 @@ public sealed partial class PreferencesViewModel : ObservableObject
 
         if (string.IsNullOrWhiteSpace(Host))
         {
-            error = "连接地址不能为空。";
+            error = Loc.Get("Preferences.EnterAHostAddress");
             return false;
         }
 
         if (!TryParseInt(PortText, 1, 65535, out int port))
         {
-            error = "端口必须是 1–65535 的整数。";
+            error = Loc.Get("Preferences.PortMustBeAnIntegerFrom");
             return false;
         }
 
         if (!TryParseInt(TimeoutText, 100, 30000, out int timeout))
         {
-            error = "连接超时必须是 100–30000 毫秒的整数。";
+            error = Loc.Get("Preferences.TimeoutMustBeAnIntegerFrom");
             return false;
         }
 
         if (LaunchArcadeOnStartup && !IsArcadePathValid(ArcadePlusPath))
         {
-            error = "已勾选启动 Arcade-plus，请选择有效的 Arcade-plus.exe。";
+            error = Loc.Get("Preferences.ToStartArcadePlusAutomaticallySelect");
             return false;
         }
 
         if (!TryParseDouble(TranslateXText, -10, 10, out double translateX))
         {
-            error = "平移 X 必须在 -10 到 10 之间。";
+            error = Loc.Get("Preferences.XOffsetMustBeBetween10");
             return false;
         }
 
         if (!TryParseDouble(TranslateYText, -10, 10, out double translateY))
         {
-            error = "平移 Y 必须在 -10 到 10 之间。";
+            error = Loc.Get("Preferences.YOffsetMustBeBetween10");
             return false;
         }
 
         if (!TryParseDouble(TranslateStepText, 0.01, 10, out double translateStep))
         {
-            error = "平移步长必须在 0.01 到 10 之间。";
+            error = Loc.Get("Preferences.MoveStepMustBeBetween0");
             return false;
         }
 
         if (!TryParseDouble(ScaleFactorText, 0.01, 10, out double scaleFactor))
         {
-            error = "缩放倍率必须在 0.01 到 10 之间。";
+            error = Loc.Get("Preferences.ScaleFactorMustBeBetween0");
             return false;
         }
 
         if (!TryParseDouble(ScaleCenterText, -1, 10_000_000, out double scaleCenter))
         {
-            error = "缩放中心必须是 -1 到 10000000 之间的毫秒数。";
+            error = Loc.Get("Preferences.ScaleCenterMustBeBetween1");
             return false;
         }
 
         if (!TryParseDouble(SplitIntervalText, 1, 600_000, out double splitInterval))
         {
-            error = "切分间隔必须在 1 到 600000 毫秒之间。";
+            error = Loc.Get("Preferences.SplitIntervalMustBeBetween1");
             return false;
         }
 
         if (!TryParseDouble(SplitPartsText, 2, 1000, out double splitParts))
         {
-            error = "切分份数必须在 2 到 1000 之间。";
+            error = Loc.Get("Preferences.TheNumberOfPartsMustBe");
             return false;
         }
 
         if (!TryParseInt(MaxLinesText, 100, 10000, out int maxLines))
         {
-            error = "日志最大行数必须是 100–10000 的整数。";
+            error = Loc.Get("Preferences.LogLinesMustBeAnInteger");
             return false;
         }
 
+        preferences.Appearance.Language = SelectedLanguage.Id;
         preferences.Appearance.Theme = ThemeIndex is >= 0 and <= 2
             ? (ThemePreference)ThemeIndex
             : ThemePreference.System;

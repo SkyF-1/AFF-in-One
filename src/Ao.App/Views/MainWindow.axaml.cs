@@ -110,7 +110,7 @@ public partial class MainWindow : Window
     private async Task FinishCloseAsync(ValueTask cleanup)
     {
         try { await cleanup; }
-        catch (Exception ex) { System.Diagnostics.Trace.TraceError($"关闭 AO 会话失败：{ex}"); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceError(Loc.Format("Window.CouldNotCloseTheAOSession", ex)); }
         Dispatcher.UIThread.Post(() =>
         {
             _readyToClose = true;
@@ -285,6 +285,10 @@ public partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainWindowViewModel.DisplayLanguage) &&
+            _statisticsWindow?.DataContext is StatisticsViewModel report)
+            report.RefreshLanguage();
+
         if (e.PropertyName == nameof(MainWindowViewModel.DisplayedChart) &&
             _statisticsWindow?.DataContext is StatisticsViewModel statistics)
             statistics.ResetChart(_viewModel?.DisplayedChart != null);
@@ -529,7 +533,7 @@ public partial class MainWindow : Window
         {
             RecentChartsMenuItem.Items.Add(new MenuItem
             {
-                Header = "(无)",
+                Header = Loc.Get("Common.None"),
                 IsEnabled = false
             });
             return;
@@ -564,7 +568,7 @@ public partial class MainWindow : Window
         if (_viewModel == null) return;
 
         WindowMenuItem.Items.Clear();
-        var layouts = new MenuItem { Header = "工作区布局" };
+        var layouts = new MenuItem { Header = Loc.Get("Window.WorkspaceLayouts") };
         PopulateLayouts(layouts);
         WindowMenuItem.Items.Add(layouts);
         WindowMenuItem.Items.Add(new Separator());
@@ -572,7 +576,7 @@ public partial class MainWindow : Window
         {
             WindowMenuItem.Items.Add(new MenuItem
             {
-                Header = panel.IsFloating ? $"{panel.Title}（浮动）" : panel.Title,
+                Header = panel.IsFloating ? Loc.Format("Window.Floating", panel.Title) : panel.Title,
                 ToggleType = MenuItemToggleType.CheckBox,
                 IsChecked = panel.IsOpen,
                 Command = _viewModel.TogglePanelCommand,
@@ -584,17 +588,17 @@ public partial class MainWindow : Window
         bool hasFloats = _viewModel.Panels.Any(p => p.IsFloating);
         WindowMenuItem.Items.Add(new MenuItem
         {
-            Header = "收回全部浮窗", IsEnabled = hasFloats,
+            Header = Loc.Get("Window.DockAllPanels"), IsEnabled = hasFloats,
             Command = new RelayCommand(_viewModel.DockAll)
         });
         WindowMenuItem.Items.Add(new MenuItem
         {
-            Header = "找回屏幕外窗口", IsEnabled = hasFloats,
+            Header = Loc.Get("Window.RecoverOffScreenWindows"), IsEnabled = hasFloats,
             Command = new RelayCommand(() => _panelWindows?.RecoverWindows())
         });
         WindowMenuItem.Items.Add(new MenuItem
         {
-            Header = "恢复默认布局(_R)",
+            Header = Loc.Get("Window.RestoreDefaultLayout"),
             Command = _viewModel.ResetLayoutCommand
         });
     }
@@ -608,19 +612,23 @@ public partial class MainWindow : Window
     {
         if (_viewModel == null) return;
         root.Items.Clear();
-        void AddLayout(string name) => root.Items.Add(new MenuItem
+        void AddLayout(string name, object key, System.Windows.Input.ICommand command) => root.Items.Add(new MenuItem
         {
             Header = new TextBlock { Text = name, MaxWidth = 280, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis },
-            Command = new RelayCommand(() => _viewModel?.ApplyLayout(name))
+            CommandParameter = key,
+            Command = command
         });
-        foreach (var name in MainWindowViewModel.Presets) AddLayout(name);
+        var applyPreset = new RelayCommand<LayoutPreset>(preset => _viewModel?.ApplyLayout(preset));
+        foreach (var preset in Enum.GetValues<LayoutPreset>())
+            AddLayout(MainWindowViewModel.PresetName(preset), preset, applyPreset);
         if (_viewModel.Workspace.Layouts.Count > 0)
         {
             root.Items.Add(new Separator());
-            foreach (string name in _viewModel.Workspace.Layouts.Keys.Order()) AddLayout(name);
+            var applySaved = new RelayCommand<string>(name => { if (name != null) _viewModel?.ApplySavedLayout(name); });
+            foreach (string name in _viewModel.Workspace.Layouts.Keys.Order()) AddLayout(name, name, applySaved);
         }
         root.Items.Add(new Separator());
-        var manage = new MenuItem { Header = "保存与管理布局…" };
+        var manage = new MenuItem { Header = Loc.Get("Window.ManageLayouts") };
         manage.Click += OnManageLayouts;
         root.Items.Add(manage);
     }
@@ -634,7 +642,7 @@ public partial class MainWindow : Window
 
     internal string? SaveCurrentLayout(string name)
     {
-        if (_viewModel == null) return "工作区已关闭。";
+        if (_viewModel == null) return Loc.Get("Window.WorkspaceClosed");
         CaptureDockMetrics();
         _panelWindows?.CapturePlacements();
         return _viewModel.SaveLayout(name, _leftWidth, _rightWidth, _bottomHeight, _overviewWidth);
@@ -680,11 +688,11 @@ public partial class MainWindow : Window
         IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(
             new FilePickerOpenOptions
             {
-                Title = "打开谱面",
+                Title = Loc.Get("Window.OpenChart"),
                 AllowMultiple = false,
                 FileTypeFilter = new[]
                 {
-                    new FilePickerFileType("Arcaea 谱面 (*.aff)")
+                    new FilePickerFileType(Loc.Get("Window.ArcaeaChartAff"))
                     {
                         Patterns = new[] { "*.aff" }
                     }

@@ -1,9 +1,9 @@
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 
 namespace Ao.App.ViewModels;
 
 /// <summary>选择列表中的一行。只做显示格式化，不包含业务逻辑。</summary>
-public sealed class NoteRowViewModel
+public sealed class NoteRowViewModel : ObservableObject
 {
     private readonly AffObjectDto _note;
     /// <summary>由 A+ 返回的物件构造一行。</summary>
@@ -27,7 +27,6 @@ public sealed class NoteRowViewModel
         Track = note.Kind is "tap" or "hold" ? note.GetInt("Track").ToString() : "-";
         XStart = IsArc ? note.GetDouble("XStart").ToString("0.####") : "-";
         XEnd = IsArc ? note.GetDouble("XEnd").ToString("0.####") : "-";
-        Transformable = IsArc ? "可变换" : "—";
     }
 
     internal long Id => _note.Id;
@@ -39,7 +38,7 @@ public sealed class NoteRowViewModel
 
     /// <summary>窄面板中也能查看完整行信息。</summary>
     public string Detail => $"#{ObjectId}   {Kind}   {Timing} – {EndTiming} ms\n" +
-        (IsArc ? $"X  {XStart} → {XEnd}    {Transformable}" : $"轨道  {Track}");
+        (IsArc ? $"X  {XStart} → {XEnd}    {Transformable}" : Loc.Format("Overview.Lane", Track));
 
     /// <summary>物件在 A+ 会话中的稳定 ID。</summary>
     public string ObjectId { get; }
@@ -63,7 +62,7 @@ public sealed class NoteRowViewModel
     public string XEnd { get; }
 
     /// <summary>是否可参与变换。</summary>
-    public string Transformable { get; }
+    public string Transformable => IsArc ? Loc.Get("Selection.Editable") : "—";
 
     /// <summary>是否是 arc。</summary>
     public bool IsArc { get; }

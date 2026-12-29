@@ -1,4 +1,4 @@
-namespace Ao.Bridge.V5;
+namespace Ao.Bridge.V6;
 
 /// <summary><c>chart.statistics</c> 请求。</summary>
 public sealed class ChartStatisticsRequest

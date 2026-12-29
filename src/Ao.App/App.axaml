@@ -97,24 +97,24 @@
     <DataTemplate DataType="vm:ProjectContentViewModel">
       <ScrollViewer>
         <StackPanel Margin="12" Spacing="7">
-          <TextBlock Text="文件夹" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
-          <TextBlock Text="{Binding Folder}" TextWrapping="Wrap" FontSize="12" />
-          <TextBlock Text="难度" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
+          <TextBlock Text="{DynamicResource Text.Project.Folder}" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
+          <TextBlock Text="{Binding FolderText}" TextWrapping="Wrap" FontSize="12" />
+          <TextBlock Text="{DynamicResource Text.Project.Difficulty}" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
           <TextBlock Text="{Binding Difficulty}" />
-          <TextBlock Text="谱面文件" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
-          <TextBlock Text="{Binding AffPath}" TextWrapping="Wrap" FontSize="12" />
+          <TextBlock Text="{DynamicResource Text.Project.ChartFile}" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
+          <TextBlock Text="{Binding AffPathText}" TextWrapping="Wrap" FontSize="12" />
 
           <Separator Margin="0,8" />
 
           <StackPanel Orientation="Horizontal" Spacing="7">
             <Path Classes="glyph" Data="{StaticResource ConnectIcon}" />
-            <TextBlock Text="通信" Classes="caption" />
+            <TextBlock Text="{DynamicResource Text.Project.Connection}" Classes="caption" />
           </StackPanel>
           <TextBlock Text="{Binding ConnectionText}" FontSize="12" />
           <WrapPanel Margin="0,4">
-            <Button Content="连接" Command="{Binding ConnectCommand}" Margin="0,0,6,6" />
-            <Button Content="断开" Command="{Binding DisconnectCommand}" Margin="0,0,6,6" />
-            <Button Content="首选项…" Command="{Binding OpenPreferencesCommand}" Margin="0,0,0,6" />
+            <Button Content="{DynamicResource Text.Project.Connect}" Command="{Binding ConnectCommand}" Margin="0,0,6,6" />
+            <Button Content="{DynamicResource Text.Project.Disconnect}" Command="{Binding DisconnectCommand}" Margin="0,0,6,6" />
+            <Button Content="{DynamicResource Text.Project.Preferences}" Command="{Binding OpenPreferencesCommand}" Margin="0,0,0,6" />
           </WrapPanel>
         </StackPanel>
       </ScrollViewer>
@@ -147,7 +147,7 @@
     <DataTemplate DataType="vm:LogContentViewModel">
       <TextBox Classes="log" Text="{Binding Text, Mode=OneWay}"
                IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
-               AutomationProperties.Name="日志内容" FocusAdorner="{x:Null}"
+               AutomationProperties.Name="{DynamicResource Text.Project.LogContents}" FocusAdorner="{x:Null}"
                Background="Transparent" BorderThickness="0" Padding="12,8"
                Foreground="{DynamicResource StrongForeground}"
                SelectionBrush="{DynamicResource ToolActiveBackground}"

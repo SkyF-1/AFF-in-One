@@ -41,10 +41,12 @@ function Assert-ChartCondition([string]$Name, [bool]$Condition) {
     Write-Output "PASS  $Name"
 }
 
-function Assert-ChartRejected([string]$Name, [scriptblock]$Action, [string]$Reason) {
+function Assert-ChartRejected([string]$Name, [scriptblock]$Action, [string]$Code, [string]$State='Rejected') {
     try { $null = & $Action }
     catch {
-        if ($_.Exception.Message -notmatch $Reason -and $_.Exception.GetBaseException().Message -notmatch $Reason) { throw }
+        $fault = $_.Exception
+        while ($fault -and $fault.GetType().FullName -ne 'AFFinOne.AoBridge.BridgeFault') { $fault = $fault.InnerException }
+        if (!$fault -or $fault.Failure.Code.ToString() -cne $Code -or $fault.Failure.State.ToString() -cne $State) { throw }
         Write-Output "PASS  $Name"
         return
     }
@@ -56,6 +58,13 @@ $good = [IO.Path]::Combine($folder, '2.aff')
 $bad = [IO.Path]::Combine($folder, '3.aff')
 $audio = [IO.Path]::Combine($folder, 'base.ogg')
 try {
+    $getText = $plugin.GetType('AFFinOne.AoBridge.PluginText').GetMethod('Get', $static)
+    foreach ($lang in @('en', 'zh-Hans')) {
+        $config = [Newtonsoft.Json.Linq.JObject]::Parse(('{"UiLanguage":"' + $lang + '","Bindings":[]}'))
+        $null = $dispatch.Invoke($bridge, @($null, 'shortcuts.configure', $config, $false))
+        $expected = if ($lang -ceq 'en') { 'Split failed' } else { '切分失败' }
+        Assert-ChartCondition "插件从桥接设置切换到 $lang" ($getText.Invoke($null, @('SplitFailed')) -ceq $expected)
+    }
     $goodContent = "AudioOffset:0`n-`ntiming(0,120.00,4.00);`ntiminggroup(noinput){arc(100,500,0.00,1.00,s,0.00,1.00,0,none,false);};`n"
     $badContent = "AudioOffset:0`n-`narc("
     [IO.File]::WriteAllText($good, $goodContent)
@@ -85,12 +94,12 @@ try {
     $requireSaved.Invoke($null, @($first, 0, $good))
     $sync.Invoke($bridge, @())
     Assert-ChartCondition '保存检查不重置会话或剪贴板' ($identity.GetValue($bridge) -eq $firstId -and $canPaste.Invoke($null, @($first)))
-    Assert-ChartRejected '单独改变音频偏移也会拦截切换' { $requireSaved.Invoke($null, @($first, 25, $good)) } '磁盘内容不同'
+    Assert-ChartRejected '单独改变音频偏移也会拦截切换' { $requireSaved.Invoke($null, @($first, 25, $good)) } 'UnsavedChanges'
     $first.Arcs[0].XStart = 0.5
     $loadTarget = $bridgeType.GetMethod('LoadTarget', $instance)
-    Assert-ChartRejected '未保存的 Arc 修改不会被丢弃' { $requireSaved.Invoke($null, @($first, 0, $good)) } '磁盘内容不同'
+    Assert-ChartRejected '未保存的 Arc 修改不会被丢弃' { $requireSaved.Invoke($null, @($first, 0, $good)) } 'UnsavedChanges'
     $first.Arcs[0].XStart = 0
-    Assert-ChartRejected '目标语法错误在清理工程前被拒绝' { $loadTarget.Invoke($bridge, @($project, $folder, 3)) } '谱面解析失败'
+    Assert-ChartRejected '目标语法错误在清理工程前被拒绝' { $loadTarget.Invoke($bridge, @($project, $folder, 3)) } 'ChartParseFailed'
     Assert-ChartCondition '失败后原谱面、难度和两个文件保持原样' (
         [object]::ReferenceEquals($game.Chart, $first) -and $difficulty.GetValue($project) -eq 2 -and
         [IO.File]::ReadAllText($good) -ceq $goodContent -and [IO.File]::ReadAllText($bad) -ceq $badContent)
@@ -120,8 +129,8 @@ try {
     $cmd.Do()
     $cmd.Undo()
     Assert-ChartCondition '更新引发排序后撤销仍恢复同时间顺序' (($first.Cameras | ForEach-Object {$map.EnsureId($_)}) -join ',' -eq '1,2,3')
-    Assert-ChartRejected '重复删除在更改前失败' { New-OfflineCommand '[{"Op":"delete","Id":1},{"Op":"delete","Id":1}]' } 'deleted'
-    Assert-ChartRejected '删除后修改在更改前失败' { New-OfflineCommand '[{"Op":"delete","Id":1},{"Op":"update","Id":1,"Changes":{"Timing":5}}]' } 'deleted'
+    Assert-ChartRejected '重复删除在更改前失败' { New-OfflineCommand '[{"Op":"delete","Id":1},{"Op":"delete","Id":1}]' } 'ObjectNotFound'
+    Assert-ChartRejected '删除后修改在更改前失败' { New-OfflineCommand '[{"Op":"delete","Id":1},{"Op":"update","Id":1,"Changes":{"Timing":5}}]' } 'ObjectNotFound'
     Assert-ChartCondition '规划失败不改动宿主' ($first.Cameras.Count -eq 3 -and $first.Cameras[0].Timing -eq 100)
     $first.Cameras.Clear()
 
@@ -131,26 +140,57 @@ try {
     $steps=[Activator]::CreateInstance([Collections.Generic.List[int]].GetGenericTypeDefinition().MakeGenericType($mutation))
     $steps.Add([Activator]::CreateInstance($mutation,@([Action]{$probe.A=1},[Action]{$probe.A=0})))
     $steps.Add([Activator]::CreateInstance($mutation,@(
-        [Action]{$probe.B=1; if ($probe.FailDo) {throw 'apply-fault'}},
+        [Action]{$probe.B=1; if ($probe.FailDo) {throw 'rollback_failed: misleading diagnostic'}},
         [Action]{$probe.B=0; if ($probe.FailUndo) {throw 'undo-fault'}}
     )))
     $steps.Add([Activator]::CreateInstance($mutation,@([Action]{$probe.C=1},[Action]{$probe.C=0})))
     $refresh=[Activator]::CreateInstance($plugin.GetType('AFFinOne.AoBridge.EditRefresh'))
     $cmd=[Activator]::CreateInstance($plugin.GetType('AFFinOne.AoBridge.AffEditCommand'),@($first,$steps,$null,$null,$refresh,'test'))
-    Assert-ChartRejected '正向写入一半后抛错' { $cmd.Do() } 'apply-fault'
+    Assert-ChartRejected '回滚成功，诊断文本中的旧前缀不会改变拒绝状态' { $cmd.Do() } 'EditFailed'
     Assert-ChartCondition '已开始但未完成的步骤也会回滚' (!$probe.A -and !$probe.B -and !$probe.C)
     $probe.FailDo=$false
     $cmd.Do()
     $probe.FailUndo=$true
-    Assert-ChartRejected '逆向写入一半后抛错' { $cmd.Undo() } 'undo-fault'
+    Assert-ChartRejected '逆向写入一半后抛错' { $cmd.Undo() } 'EditFailed'
     Assert-ChartCondition '失败撤销恢复执行后的完整状态' ($probe.A -and $probe.B -and $probe.C)
     $probe.FailUndo=$false
     $cmd.Undo()
     Assert-ChartCondition '补偿后仍能正常撤销' (!$probe.A -and !$probe.B -and !$probe.C)
     $probe.FailDo=$true
     $probe.FailUndo=$true
-    Assert-ChartRejected '回滚自身失败有明确错误' { $cmd.Do() } 'rollback_failed'
+    Assert-ChartRejected '回滚自身失败有明确错误' { $cmd.Do() } 'RollbackFailed' 'Unknown'
     Assert-ChartCondition '单个回滚异常不会阻断其他步骤恢复' (!$probe.A -and !$probe.B -and !$probe.C)
+
+    $receipts = [Activator]::CreateInstance($plugin.GetType('AFFinOne.AoBridge.TransactionReceipts'))
+    $request = [Newtonsoft.Json.Linq.JObject]::Parse('{"TransactionId":"rollback"}')
+    $probe.Runs = 0
+    $run = [Func[Newtonsoft.Json.Linq.JObject]]{ $probe.Runs++; $cmd.Do(); return [Newtonsoft.Json.Linq.JObject]::new() }
+    Assert-ChartRejected '回滚失败透传错误码与未知结果' { $receipts.Execute('edit.transaction', $request, $run) } 'RollbackFailed' 'Unknown'
+    $probe.FailDo = $false
+    Assert-ChartRejected '同一事务重送仍然报告未知结果' { $receipts.Execute('edit.transaction', $request, $run) } 'RollbackFailed' 'Unknown'
+    $receipt = $receipts.Status($firstId, 'rollback')
+    Assert-ChartCondition '重送没有执行第二次，回执含错误码和参数' (
+        $probe.Runs -eq 1 -and [string]$receipt['State'] -ceq 'unknown' -and
+        [string]$receipt['ErrorCode'] -ceq 'RollbackFailed' -and $receipt['ErrorArgs'] -is [Newtonsoft.Json.Linq.JArray] -and $receipt['ErrorArgs'].Count -eq 0)
+
+    # 宿主异常包装、任意诊断语言和未分类异常都不能掩盖不确定的写入。
+    $historyRequest = [Newtonsoft.Json.Linq.JObject]::Parse('{"TransactionId":"history"}')
+    $historyError = $plugin.GetType('AFFinOne.AoBridge.BridgeFault').GetMethod('Unconfirmed').Invoke(
+        $null, @([Ao.Bridge.BridgeErrorCode]::HistoryChanged, [InvalidOperationException]::new('履歴を確認してください')))
+    $changed = [Func[Newtonsoft.Json.Linq.JObject]]{ throw [InvalidOperationException]::new('wrapper', $historyError) }
+    Assert-ChartRejected '宿主包装异常不丢失历史变更状态' { $receipts.Execute('undo', $historyRequest, $changed) } 'HistoryChanged' 'Unknown'
+    $historyReceipt = $receipts.Status($firstId, 'history')
+    Assert-ChartCondition '原样保留诊断消息但不以它判断历史状态' (
+        [string]$historyReceipt['Diagnostic'] -ceq '履歴を確認してください' -and
+        [string]$historyReceipt['ErrorCode'] -ceq 'HistoryChanged' -and [string]$historyReceipt['State'] -ceq 'unknown')
+    $uncertainRequest = [Newtonsoft.Json.Linq.JObject]::Parse('{"TransactionId":"unknown"}')
+    $uncertain = [Func[Newtonsoft.Json.Linq.JObject]]{ throw [InvalidOperationException]::new('unexpected') }
+    Assert-ChartRejected '无法确认执行阶段的宿主异常保留未知结果' {
+        $receipts.Execute('redo', $uncertainRequest, $uncertain)
+    } 'ResultUnconfirmed' 'Unknown'
+    $missing = [Newtonsoft.Json.Linq.JObject]::new()
+    Assert-ChartRejected '缺少事务编号时不能执行写入' { $receipts.Execute('undo', $missing, $run) } 'InvalidRequest'
+    Assert-ChartCondition '无事务编号的写入没有执行' ($probe.Runs -eq 1)
 
     $game.Chart = $second
     $load.Invoke($bridge, @())
@@ -159,11 +199,11 @@ try {
         $identity.GetValue($bridge) -ne $firstId -and $clipboard.GetProperty('IsEmpty').GetValue($null))
     $stale = [Newtonsoft.Json.Linq.JObject]::Parse(('{"ChartId":"' + $firstId + '"}'))
     foreach ($method in @('undo', 'redo', 'selection.set', 'selection.range', 'shortcuts.forward', 'edit.transaction', 'pointer.tool', 'clipboard.paste')) {
-        Assert-ChartRejected "插件拒绝旧谱面请求 $method" { $dispatch.Invoke($bridge, @($null, $method, $stale, $false)) } 'chart_changed'
+        Assert-ChartRejected "插件拒绝旧谱面请求 $method" { $dispatch.Invoke($bridge, @($null, $method, $stale, $false)) } 'ChartChanged'
     }
     Assert-ChartRejected '拒绝无身份的写入' {
         $dispatch.Invoke($bridge, @($null, 'undo', [Newtonsoft.Json.Linq.JObject]::new(), $false))
-    } 'chart_changed'
+    } 'ChartChanged'
 }
 finally {
     foreach ($path in @($good, $bad, $audio)) {

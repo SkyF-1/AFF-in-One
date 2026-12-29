@@ -11,7 +11,11 @@ public sealed record ProjectState(string? Folder, int Difficulty, string? AffPat
     public static readonly ProjectState Empty = new(null, -1, null, -1);
 
     /// <summary>形如 <c>2 (Future)</c> 的难度描述。</summary>
-    public string DifficultyDisplay => Difficulty < 0 ? "-" : $"{Difficulty} ({Name(Difficulty)})";
+    public string DifficultyDisplay => DescribeDifficulty(Difficulty);
+
+    /// <summary>格式化指定难度，保留宿主的固定名称。</summary>
+    public static string DescribeDifficulty(int difficulty) =>
+        difficulty < 0 ? "-" : $"{difficulty} ({Name(difficulty)})";
 
     /// <summary>难度编号对应的名称。</summary>
     /// <param name="difficulty">0–4。</param>

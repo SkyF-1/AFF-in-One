@@ -22,6 +22,8 @@
 3. 在同一版 AO 的仓库里找到 `arcade-plus-patch\dist\AFFinOne.Bridge.BepInEx5.dll`，将这个文件复制到 `BepInEx\plugins`。更新时覆盖旧 DLL，只保留一份。
 4. 重新启动 A+，打开一个自制谱工程，切到要编辑的难度。
 
+当前 AO 使用 `ao-bridge-6` 协议，配套补丁为 **2.0.0**。如果 AO 提示协议不匹配，请退出 A+，按第 3 步替换插件并重启。
+
 插件加载成功后，`BepInEx\LogOutput.log` 中会有一行包含 `bridge listening` 和监听地址。
 
 ## 检查连接

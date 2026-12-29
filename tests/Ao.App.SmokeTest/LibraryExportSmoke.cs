@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text.Json.Nodes;
 using Ao.App.Library;
+using Ao.App.ViewModels;
 using SkiaSharp;
 
 internal static class LibraryExportSmoke
@@ -28,7 +29,18 @@ internal static class LibraryExportSmoke
         using (var jpeg = image.Encode(SKEncodedImageFormat.Jpeg, 80))
         using (var stream = File.Create(Path.Combine(source, "base.jpg"))) jpeg.SaveTo(stream);
         var lib = new ChartLibrary(Path.Combine(root, "db"), Path.GetDirectoryName(source)!);
-        var song = lib.Scan().Songs.Single();
+        var snapshot = lib.Scan();
+        var song = snapshot.Songs.Single();
+        var browser = new LibraryBrowser();
+        browser.Load(snapshot, null, "ja");
+        var japanese = browser.Rows.Single();
+        string package = SongPackage.Prepare(japanese.Song).SingleList();
+        browser.Load(snapshot, null, "ko");
+        check("切换曲名显示语言只影响展示，搜索和打包保留全部曲名",
+            japanese.DisplayTitle == "デモ" && japanese.Song.EnglishTitle == "Demo" &&
+            browser.Rows.Single().DisplayTitle == "Demo" && browser.Filter(null, "デモ").Length == 1 &&
+            SongPackage.Prepare(browser.Rows.Single().Song).SingleList() == package &&
+            JsonNode.DeepEquals(Slst.ParseOne(package)["title_localized"], Slst.ParseOne(sourceList)["title_localized"]));
         check("导出检测曲目 ID 重复", !new ShellExport(shell, [song, song]).CanExport);
         var plan = new ShellExport(shell, [song]);
         if (!plan.CanExport) throw new InvalidDataException(string.Join(Environment.NewLine, plan.Errors));

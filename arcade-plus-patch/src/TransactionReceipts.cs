@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Ao.Bridge;
 using Newtonsoft.Json.Linq;
 
 namespace AFFinOne.AoBridge
@@ -12,8 +13,8 @@ namespace AFFinOne.AoBridge
 			public string Method;
 			public JObject Request;
 			public JObject Result;
-			public string Error;
-			public string State;
+			public Failure Failure;
+			public TransactionState State;
 			public int Weight;
 		}
 
@@ -30,28 +31,33 @@ namespace AFFinOne.AoBridge
 
 		public JObject Status(string chartId, string id)
 		{
-			if (string.IsNullOrWhiteSpace(id)) throw new Exception("missing TransactionId");
+			RequireId(id);
 			entries.TryGetValue(id, out var entry);
-			return new JObject
+			var response = new JObject
 			{
 				["ChartId"] = chartId,
 				["TransactionId"] = id,
-				["State"] = entry?.State ?? "unknown",
-				["Error"] = entry?.Error,
+				["State"] = (entry?.State ?? TransactionState.Unknown).ToString().ToLowerInvariant(),
 				["Result"] = entry?.Result
 			};
+			return entry?.Failure?.WriteTo(response) ?? response;
+		}
+
+		private static void RequireId(string id)
+		{
+			if (string.IsNullOrWhiteSpace(id) || id.Length > 128)
+				throw new BridgeFault(BridgeErrorCode.InvalidRequest, "invalid TransactionId");
 		}
 
 		public JObject Execute(string method, JObject request, Func<JObject> execute)
 		{
 			string id = (string)request["TransactionId"];
-			if (string.IsNullOrWhiteSpace(id)) return execute(); // 旧客户端
-			if (id.Length > 128) throw new Exception("invalid TransactionId");
+			RequireId(id);
 			if (entries.TryGetValue(id, out var previous))
 			{
 				if (previous.Method != method || !JToken.DeepEquals(previous.Request, request))
-					throw new Exception("transaction_conflict: 事务编号已用于不同请求");
-				if (previous.Error != null) throw new Exception(previous.Error);
+					throw new BridgeFault(BridgeErrorCode.TransactionConflict);
+				if (previous.Failure != null) throw new BridgeFault(previous.Failure);
 				return previous.Result;
 			}
 
@@ -59,15 +65,15 @@ namespace AFFinOne.AoBridge
 			try
 			{
 				entry.Result = execute();
-				entry.State = "committed";
+				entry.State = TransactionState.Committed;
 				return entry.Result;
 			}
 			catch (Exception ex)
 			{
-				entry.Error = ex.Message;
-				entry.State = ex.Message.StartsWith("rollback_failed:") || ex.Message.StartsWith("history_changed:")
-					? "unknown" : "rejected";
-				throw;
+				// 已完成回滚的命令会显式报告拒绝；无法判断写入阶段的异常必须保守处理。
+				entry.Failure = Failure.From(ex, BridgeErrorCode.ResultUnconfirmed, TransactionState.Unknown);
+				entry.State = entry.Failure.State;
+				throw new BridgeFault(entry.Failure, ex);
 			}
 			finally
 			{

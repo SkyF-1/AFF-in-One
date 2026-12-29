@@ -17,15 +17,15 @@ internal sealed class CoverImage : IDisposable
         using var file = File.OpenRead(path);
         using var codec = SKCodec.Create(file);
         if (codec == null || codec.EncodedFormat is not (SKEncodedImageFormat.Png or SKEncodedImageFormat.Jpeg or SKEncodedImageFormat.Webp))
-            throw new InvalidDataException("无法读取曲绘，请选择有效的 PNG、JPG 或 WebP 图片。");
+            throw new InvalidDataException(Loc.Get("Library.InvalidCoverImage"));
 
         int w = codec.Info.Width, h = codec.Info.Height;
         if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || (long)w * h > 48_000_000)
-            throw new InvalidDataException("图片过大，请缩小到 4800 万像素以内，且边长不超过 16384 像素。");
+            throw new InvalidDataException(Loc.Get("Library.UseAnImageUpTo48"));
 
         using var raw = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Premul);
         if (codec.GetPixels(raw.Info, raw.GetPixels()) != SKCodecResult.Success)
-            throw new InvalidDataException("图片不完整或已损坏，请重新选择。");
+            throw new InvalidDataException(Loc.Get("Library.TheImageIsIncompleteOrDamaged"));
 
         // EXIF 的 5–8 号方向交换宽高。正交矩阵直接映射像素边界，不经过插值。
         SKMatrix orientation = codec.EncodedOrigin switch
@@ -65,7 +65,7 @@ internal sealed class CoverImage : IDisposable
             using var target = new SKBitmap(side, side, SKColorType.Bgra8888, SKAlphaType.Opaque);
             using var canvas = new SKCanvas(target);
             canvas.DrawBitmap(Pixels, selection, SKRect.Create(side, side), paint);
-            using var jpeg = target.Encode(SKEncodedImageFormat.Jpeg, 95) ?? throw new IOException("无法生成曲绘。");
+            using var jpeg = target.Encode(SKEncodedImageFormat.Jpeg, 95) ?? throw new IOException(Loc.Get("Library.CouldNotGenerateTheCover"));
             return jpeg.ToArray();
         }
 

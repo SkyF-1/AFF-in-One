@@ -1,6 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 
 namespace Ao.App.ViewModels;
 
@@ -8,9 +8,9 @@ namespace Ao.App.ViewModels;
 /// <remarks>连接地址与端口在首选项中修改，这里只展示当前目标。</remarks>
 public sealed class ProjectContentViewModel : ObservableObject
 {
-    private string _folder = "(未打开工程)";
+    private string? _folder;
     private string _difficulty = "-";
-    private string _affPath = "(无)";
+    private string? _affPath;
     private string _host;
     private string _portText;
 
@@ -35,11 +35,19 @@ public sealed class ProjectContentViewModel : ObservableObject
     }
 
     /// <summary>工程文件夹。</summary>
-    public string Folder
+    public string? Folder
     {
         get => _folder;
-        set { if (Set(ref _folder, value)) OnPropertyChanged(nameof(DisplayName)); }
+        set
+        {
+            if (!Set(ref _folder, value)) return;
+            OnPropertyChanged(nameof(FolderText));
+            OnPropertyChanged(nameof(DisplayName));
+        }
     }
+
+    /// <summary>工程文件夹显示文本。</summary>
+    public string FolderText => Folder ?? Loc.Get("Project.NoProjectOpen");
 
     /// <summary>当前难度。</summary>
     public string Difficulty
@@ -49,15 +57,18 @@ public sealed class ProjectContentViewModel : ObservableObject
     }
 
     /// <summary>工具栏中只显示最后一级工程名和难度。</summary>
-    public string DisplayName => Folder == "(未打开工程)" ? "谱面库" :
+    public string DisplayName => Folder == null ? Loc.Get("Common.Library") :
         $"{Path.GetFileName(Path.TrimEndingDirectorySeparator(Folder))}  ·  {Difficulty}";
 
     /// <summary>当前 aff 路径。</summary>
-    public string AffPath
+    public string? AffPath
     {
         get => _affPath;
-        set => Set(ref _affPath, value);
+        set { if (Set(ref _affPath, value)) OnPropertyChanged(nameof(AffPathText)); }
     }
+
+    /// <summary>当前 aff 路径显示文本。</summary>
+    public string AffPathText => AffPath ?? Loc.Get("Common.None");
 
     /// <summary>连接地址（只读；在首选项中修改）。</summary>
     public string Host => _host;
@@ -93,8 +104,6 @@ public sealed class ProjectContentViewModel : ObservableObject
 /// <summary>选择面板：A+ 当前选中的物件。</summary>
 public sealed class SelectionContentViewModel : ObservableObject
 {
-    private string _summary = "0 个物件";
-
     /// <summary>创建面板内容。</summary>
     /// <param name="refresh">刷新命令。</param>
     public SelectionContentViewModel(AsyncRelayCommand refresh)
@@ -109,11 +118,8 @@ public sealed class SelectionContentViewModel : ObservableObject
     public int ArcCount { get; private set; }
 
     /// <summary>统计摘要。</summary>
-    public string Summary
-    {
-        get => _summary;
-        private set => Set(ref _summary, value);
-    }
+    public string Summary => Rows.Count == 0 ? Loc.Get("Selection.Empty")
+        : Loc.Format("Selection.SelectedArcs", Rows.Count, ArcCount);
 
     /// <summary>刷新命令。</summary>
     public AsyncRelayCommand RefreshCommand { get; }
@@ -136,7 +142,7 @@ public sealed class SelectionContentViewModel : ObservableObject
             }
         }
         ArcCount = notes.Count(n => n.Kind == "arc" && n.Timing.HasValue && n.EndTiming.HasValue);
-        Summary = $"已选 {notes.Count}  ·  {ArcCount} 个 Arc";
+        OnPropertyChanged(nameof(Summary));
         return changed;
     }
 }

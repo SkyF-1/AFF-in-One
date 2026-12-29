@@ -1,4 +1,5 @@
 using System;
+using Ao.Bridge;
 using System.Collections.Generic;
 using Arcade.Compose;
 using Newtonsoft.Json.Linq;
@@ -84,7 +85,7 @@ namespace AFFinOne.AoBridge
 		public JObject Forward(object client, Func<bool> closed, string chartId, JObject request)
 		{
 			string kind = (string)request["Kind"];
-			if (owner != null && owner != client) throw new Exception("另一个 AO 窗口正在使用快捷键。");
+			if (owner != null && owner != client) throw new BridgeFault(BridgeErrorCode.ShortcutBusy);
 			if (kind == "reset") { Reset(); return new JObject(); }
 			if (kind == "keep")
 			{
@@ -97,13 +98,13 @@ namespace AFFinOne.AoBridge
 					frames.Enqueue(new KeyboardState(held.ToArray()));
 				return new JObject();
 			}
-			if (kind != "down" || !AcceptingInput()) throw new Exception("A+ 当前无法使用快捷键。");
+			if (kind != "down" || !AcceptingInput()) throw new BridgeFault(BridgeErrorCode.ShortcutUnavailable);
 			// 仅接受匹配当前生效绑定的动作；重绑或禁用后，不执行旧组合对应的新动作。
 			var action = AdeInputManager.Instance.Hotkeys.Get().FindAction((string)request["Action"]);
 			JObject binding = ReadBinding(action);
 			if (binding == null || (string)binding["Key"] != (string)request["Key"] ||
 				(bool)binding["Ctrl"] != (bool?)request["Ctrl"] || (bool)binding["Shift"] != (bool?)request["Shift"] ||
-				(bool)binding["Alt"] != (bool?)request["Alt"]) throw new Exception("A+ 快捷键绑定已变化。");
+				(bool)binding["Alt"] != (bool?)request["Alt"]) throw new BridgeFault(BridgeErrorCode.ShortcutChanged);
 			Key main = (Key)Enum.Parse(typeof(Key), (string)binding["Key"]);
 			if (held.Contains(main)) return new JObject();
 			if (keyboard == null)

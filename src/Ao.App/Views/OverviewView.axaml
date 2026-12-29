@@ -8,12 +8,12 @@
     <Button x:Name="ExpandChart" Classes="panelButton" HorizontalAlignment="Right" VerticalAlignment="Top"
             Margin="0,3,3,0" Background="Transparent" Cursor="Hand" Focusable="False"
             IsVisible="{Binding !HasStatus}" Command="{Binding OpenFullChartCommand}"
-            ToolTip.Tip="查看完整谱面" AutomationProperties.Name="查看完整谱面">
+            ToolTip.Tip="{DynamicResource Text.Toolbar.ViewFullChart}" AutomationProperties.Name="{DynamicResource Text.Toolbar.ViewFullChart}">
       <Path Width="16" Height="16" Stroke="#E3DFED" StrokeThickness="1.5" StrokeLineCap="Round"
             Data="M 2,6 V 2 H 6 M 10,2 H 14 V 6 M 14,10 V 14 H 10 M 6,14 H 2 V 10" />
     </Button>
     <ScrollBar x:Name="ChartScroll" Grid.Column="1" Orientation="Vertical" AllowAutoHide="False"
-               Width="16" SmallChange="1000" ToolTip.Tip="拖动浏览全谱" />
+               Width="16" SmallChange="1000" ToolTip.Tip="{DynamicResource Text.Toolbar.DragToBrowseTheFullChart}" />
     <Grid Grid.ColumnSpan="2" IsHitTestVisible="False" IsVisible="{Binding HasStatus}">
       <Border Background="{DynamicResource PanelBackground}" Opacity="0.9" />
       <TextBlock Text="{Binding Status}" Foreground="{DynamicResource SubtleForeground}" TextWrapping="Wrap" Margin="12" FontSize="13"

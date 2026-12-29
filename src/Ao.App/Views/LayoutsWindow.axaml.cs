@@ -39,10 +39,10 @@ public partial class LayoutsWindow : Window
     {
         _pendingDelete = null;
         Error.Text = "";
-        DeleteButton.Content = "删除";
+        DeleteButton.Content = Loc.Get("Layout.Delete");
         DeleteButton.IsEnabled = Model?.Workspace.Layouts.ContainsKey(NameToSave) == true;
         SaveButton.IsEnabled = NameToSave.Length > 0;
-        SaveButton.Content = DeleteButton.IsEnabled ? "覆盖保存" : "保存当前布局";
+        SaveButton.Content = DeleteButton.IsEnabled ? Loc.Get("Layout.Overwrite") : Loc.Get("Layout.SaveCurrentLayout");
     }
 
     private void SaveLayout(object? sender, RoutedEventArgs e)
@@ -57,7 +57,7 @@ public partial class LayoutsWindow : Window
         if (_pendingDelete != NameToSave)
         {
             _pendingDelete = NameToSave;
-            DeleteButton.Content = "确认删除";
+            DeleteButton.Content = Loc.Get("Layout.DeleteLayout");
             return;
         }
         if (Model?.DeleteLayout(NameToSave) is { } error) Error.Text = error;

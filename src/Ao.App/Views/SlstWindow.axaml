@@ -1,6 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="using:Ao.App.Views" x:Class="Ao.App.Views.SlstWindow"
-        Title="编辑" Width="764" Height="562" MinHeight="420" MinWidth="666"
+        Title="{DynamicResource Text.Common.Edit}" Width="764" Height="562" MinHeight="420" MinWidth="666"
         ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="PreferSystemChrome"
         ExtendClientAreaTitleBarHeightHint="34" WindowStartupLocation="CenterOwner"
         Background="{DynamicResource PanelBackground}" ShowInTaskbar="False">
@@ -19,8 +19,8 @@
     <views:WindowHeading Glyph="{StaticResource LibraryIcon}" />
     <Grid Grid.Row="1" Name="Form" RowDefinitions="Auto,*">
       <TabStrip Name="Pages" Margin="14,4" HorizontalAlignment="Left">
-        <TabStripItem Content="曲目"/><TabStripItem Content="难度"/>
-        <TabStripItem Content="试听"/><TabStripItem Content="壳子"/>
+        <TabStripItem Content="{DynamicResource Text.Slst.Song}"/><TabStripItem Content="{DynamicResource Text.Project.Difficulty}"/>
+        <TabStripItem Content="{DynamicResource Text.Library.Preview}"/><TabStripItem Content="{DynamicResource Text.Slst.Shell}"/>
       </TabStrip>
       <Border Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource PanelBorderBrush}">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled" Name="PageScroll">
@@ -28,30 +28,30 @@
             <StackPanel Name="SongPage" Spacing="16">
               <Grid ColumnDefinitions="Auto,*,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="16" ColumnSpacing="16">
                 <StackPanel Grid.RowSpan="3" Spacing="5">
-                  <TextBlock Classes="label" Text="共用曲绘"/>
+                  <TextBlock Classes="label" Text="{DynamicResource Text.Slst.SharedCover}"/>
                   <views:CoverButton Name="SongCover" Width="172" Height="172"/>
                 </StackPanel>
-                <StackPanel Grid.Column="1" Spacing="5"><TextBlock Classes="label" Text="曲名"/><TextBox Name="SongTitle"/></StackPanel>
-                <StackPanel Grid.Column="2" Spacing="5"><TextBlock Classes="label" Text="曲师"/><TextBox Name="Artist"/></StackPanel>
-                <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Spacing="5"><TextBlock Classes="label" Text="曲目 ID"/><TextBox Name="SongId"/></StackPanel>
-                <StackPanel Grid.Row="2" Grid.Column="1" Spacing="5"><TextBlock Classes="label" Text="显示 BPM"/><TextBox Name="DisplayBpm" Watermark="如 120–180"/></StackPanel>
-                <StackPanel Grid.Row="2" Grid.Column="2" Spacing="5"><TextBlock Classes="label" Text="基准 BPM"/><TextBox Name="BaseBpm" Watermark="如 180"/></StackPanel>
+                <StackPanel Grid.Column="1" Spacing="5"><TextBlock Classes="label" Text="{DynamicResource Text.Slst.Title}"/><TextBox Name="SongTitle"/></StackPanel>
+                <StackPanel Grid.Column="2" Spacing="5"><TextBlock Classes="label" Text="{DynamicResource Text.Slst.Artist}"/><TextBox Name="Artist"/></StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Spacing="5"><TextBlock Classes="label" Text="{DynamicResource Text.Slst.SongID}"/><TextBox Name="SongId"/></StackPanel>
+                <StackPanel Grid.Row="2" Grid.Column="1" Spacing="5"><TextBlock Classes="label" Text="{DynamicResource Text.Slst.DisplayBPM}"/><TextBox Name="DisplayBpm" Watermark="{DynamicResource Text.Slst.EG120180}"/></StackPanel>
+                <StackPanel Grid.Row="2" Grid.Column="2" Spacing="5"><TextBlock Classes="label" Text="{DynamicResource Text.Library.BaseBPM}"/><TextBox Name="BaseBpm" Watermark="{DynamicResource Text.Slst.EG180}"/></StackPanel>
               </Grid>
               <TextBlock Name="BpmInfo" TextWrapping="Wrap" Foreground="{DynamicResource ToolActiveForeground}" FontSize="12"/>
-              <Expander Header="高级" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="{DynamicResource MenuBackground}">
+              <Expander Header="{DynamicResource Text.Slst.Advanced}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="{DynamicResource MenuBackground}">
                 <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
-                  <StackPanel Spacing="4"><TextBlock Classes="label" Text="版本"/><TextBox Name="Version"/></StackPanel>
-                  <StackPanel Grid.Column="1" Spacing="4"><TextBlock Classes="label" Text="日期 (Unix 秒)"/><TextBox Name="Date"/></StackPanel>
+                  <StackPanel Spacing="4"><TextBlock Classes="label" Text="{DynamicResource Text.Slst.Version}"/><TextBox Name="Version"/></StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="4"><TextBlock Classes="label" Text="{DynamicResource Text.Slst.UnixTimeS}"/><TextBox Name="Date"/></StackPanel>
                 </Grid>
               </Expander>
             </StackPanel>
             <StackPanel Name="LevelPage" Spacing="12" IsVisible="False">
               <Grid ColumnDefinitions="70,114,86,*,*" ColumnSpacing="8">
-                <TextBlock Classes="label" Text="原文件"/>
-                <TextBlock Grid.Column="1" Classes="label" Text="导出难度"/>
-                <TextBlock Grid.Column="2" Classes="label" Text="等级"/>
-                <TextBlock Grid.Column="3" Classes="label" Text="谱师"/>
-                <TextBlock Grid.Column="4" Classes="label" Text="曲绘作者"/>
+                <TextBlock Classes="label" Text="{DynamicResource Text.Slst.Source}"/>
+                <TextBlock Grid.Column="1" Classes="label" Text="{DynamicResource Text.Slst.ExportAs}"/>
+                <TextBlock Grid.Column="2" Classes="label" Text="{DynamicResource Text.Slst.Rating}"/>
+                <TextBlock Grid.Column="3" Classes="label" Text="{DynamicResource Text.Library.Charter}"/>
+                <TextBlock Grid.Column="4" Classes="label" Text="{DynamicResource Text.Library.CoverArtist}"/>
               </Grid>
               <StackPanel Name="Levels" Spacing="10"/>
             </StackPanel>
@@ -59,23 +59,23 @@
               <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
                 <TextBlock Name="AudioStatus" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="13"/>
                 <TextBlock Name="RangeLabel" Grid.Column="1" Classes="label"/>
-                <Button Grid.Column="2" Name="FitWave" Content="全曲" Click="OnFitWave" ToolTip.Tip="恢复完整波形"/>
+                <Button Grid.Column="2" Name="FitWave" Content="{DynamicResource Text.Slst.FullSong}" Click="OnFitWave" ToolTip.Tip="{DynamicResource Text.Slst.ShowFullWaveform}"/>
               </Grid>
               <views:PreviewWave Name="Wave" Height="154" Focusable="True" FocusAdorner="{x:Null}"
-                 ToolTip.Tip="滚轮缩放，单击定位，拖动两端微调，拖动中间平移，Ctrl + 拖动重选，Alt 暂停吸附"/>
+                 ToolTip.Tip="{DynamicResource Text.Slst.ScrollToZoomClickToSeek}"/>
               <Grid ColumnDefinitions="Auto,*,Auto,Auto,*,Auto" ColumnSpacing="9">
-                <TextBlock Classes="label" Text="起点 (ms)"/><TextBox Name="Begin" Grid.Column="1"/>
-                <Button Grid.Column="2" Name="MarkIn" Content="取起点 (I)" Click="OnMarkIn"/>
-                <TextBlock Grid.Column="3" Margin="14,0,0,0" Classes="label" Text="终点 (ms)"/><TextBox Grid.Column="4" Name="End"/>
-                <Button Grid.Column="5" Name="MarkOut" Content="取终点 (O)" Click="OnMarkOut"/>
+                <TextBlock Classes="label" Text="{DynamicResource Text.Slst.StartMs}"/><TextBox Name="Begin" Grid.Column="1"/>
+                <Button Grid.Column="2" Name="MarkIn" Content="{DynamicResource Text.Slst.SetInI}" Click="OnMarkIn"/>
+                <TextBlock Grid.Column="3" Margin="14,0,0,0" Classes="label" Text="{DynamicResource Text.Slst.EndMs}"/><TextBox Grid.Column="4" Name="End"/>
+                <Button Grid.Column="5" Name="MarkOut" Content="{DynamicResource Text.Slst.SetOutO}" Click="OnMarkOut"/>
               </Grid>
               <Grid Name="Transport" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="10">
-                <Button Name="Play" Classes="accent" Content="试听选段" Click="OnPlay" ToolTip.Tip="空格播放或暂停"/>
-                <Button Grid.Column="1" Name="Full" Content="从光标播放" Click="OnFull"/>
-                <Button Grid.Column="2" Name="Stop" Content="停止" Click="OnStop"/>
-                <CheckBox Grid.Column="4" Name="Loops" IsChecked="True" Content="循环" Click="OnPlaybackChanged"/>
-                <CheckBox Grid.Column="5" Name="Fade" IsChecked="True" Content="淡入淡出" Click="OnPlaybackChanged"/>
-                <CheckBox Grid.Column="6" Name="Snap" Content="吸附节拍"/>
+                <Button Name="Play" Classes="accent" Content="{DynamicResource Text.Slst.PlayRange}" Click="OnPlay" ToolTip.Tip="{DynamicResource Text.Slst.SpaceToPlayOrPause}"/>
+                <Button Grid.Column="1" Name="Full" Content="{DynamicResource Text.Slst.PlayFromCursor}" Click="OnFull"/>
+                <Button Grid.Column="2" Name="Stop" Content="{DynamicResource Text.Slst.Stop}" Click="OnStop"/>
+                <CheckBox Grid.Column="4" Name="Loops" IsChecked="True" Content="{DynamicResource Text.Slst.Loop}" Click="OnPlaybackChanged"/>
+                <CheckBox Grid.Column="5" Name="Fade" IsChecked="True" Content="{DynamicResource Text.Slst.Fade}" Click="OnPlaybackChanged"/>
+                <CheckBox Grid.Column="6" Name="Snap" Content="{DynamicResource Text.Slst.SnapToBeat}"/>
               </Grid>
               <Grid ColumnDefinitions="*,Auto">
                 <TextBlock Name="AudioHint" Classes="label" TextWrapping="Wrap"/>
@@ -84,35 +84,35 @@
             </StackPanel>
             <StackPanel Name="ShellPage" Spacing="18" IsVisible="False">
               <StackPanel Spacing="6">
-                <TextBlock Classes="label" Text="参考壳子"/>
+                <TextBlock Classes="label" Text="{DynamicResource Text.Slst.ReferenceShell}"/>
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                  <ComboBox Name="ShellPicker" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" PlaceholderText="未选择壳子">
+                  <ComboBox Name="ShellPicker" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" PlaceholderText="{DynamicResource Text.Slst.NoShellSelected}">
                     <ComboBox.ItemTemplate><DataTemplate>
                       <TextBlock Text="{Binding Folder}" TextTrimming="CharacterEllipsis" MaxWidth="420" ToolTip.Tip="{Binding Folder}"/>
                     </DataTemplate></ComboBox.ItemTemplate>
                   </ComboBox>
-                  <Button Grid.Column="1" Content="刷新" Name="RefreshShell" Click="OnRefreshShell"/>
-                  <Button Grid.Column="2" Content="选择 songs…" Click="OnShell"/>
+                  <Button Grid.Column="1" Content="{DynamicResource Text.Common.Refresh}" Name="RefreshShell" Click="OnRefreshShell"/>
+                  <Button Grid.Column="2" Content="{DynamicResource Text.Slst.SelectSongs}" Click="OnShell"/>
                 </Grid>
               </StackPanel>
               <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
                 <StackPanel Spacing="5">
-                  <TextBlock Classes="label" Text="曲包 ID"/>
+                  <TextBlock Classes="label" Text="{DynamicResource Text.Slst.PackID}"/>
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="7">
                     <TextBox Name="Pack"/>
-                    <Button Grid.Column="1" Name="PackOptions" Content="选择曲包…" Click="OnChoosePack" IsEnabled="False"/>
+                    <Button Grid.Column="1" Name="PackOptions" Content="{DynamicResource Text.Slst.SelectPack}" Click="OnChoosePack" IsEnabled="False"/>
                   </Grid>
                   <TextBlock Name="PackHint" Classes="label" TextWrapping="Wrap"/>
                   <TextBlock Classes="label" Text="Side" Margin="0,9,0,0"/>
                   <ComboBox Name="Side" HorizontalAlignment="Stretch">
-                    <ComboBoxItem Content="0  ·  光芒"/><ComboBoxItem Content="1  ·  纷争"/><ComboBoxItem Content="2  ·  消色"/>
+                    <ComboBoxItem Content="{DynamicResource Text.Slst.0Light}"/><ComboBoxItem Content="{DynamicResource Text.Slst.1Conflict}"/><ComboBoxItem Content="{DynamicResource Text.Slst.2Colorless}"/>
                   </ComboBox>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Spacing="5">
-                  <TextBlock Classes="label" Text="背景 ID"/>
+                  <TextBlock Classes="label" Text="{DynamicResource Text.Slst.BackgroundID}"/>
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="7">
                     <TextBox Name="BackgroundId"/>
-                    <Button Grid.Column="1" Name="BgOptions" Content="浏览背景…" Click="OnChooseBg" IsEnabled="False"/>
+                    <Button Grid.Column="1" Name="BgOptions" Content="{DynamicResource Text.Slst.Browse}" Click="OnChooseBg" IsEnabled="False"/>
                   </Grid>
                   <TextBlock Name="BgHint" Classes="label" TextWrapping="Wrap"/>
                   <Border Name="BgFrame" Height="132" CornerRadius="4" ClipToBounds="True" Background="{DynamicResource FieldBackground}">
@@ -132,13 +132,13 @@
     <TextBlock Grid.Row="2" Name="Error" Margin="20,4" Foreground="{DynamicResource ErrorForeground}" TextWrapping="Wrap" />
     <Border Grid.Row="3" Classes="footer">
       <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
-        <Button Name="Mode" Content="编辑 JSON" Click="OnMode" />
-        <Button Grid.Column="1" Content="恢复原配置" Click="OnReset" />
-        <Button Grid.Column="2" Name="UndoCover" Content="撤销换图" Click="OnUndoCover" IsVisible="False"/>
-        <TextBlock Grid.Column="3" Name="CoverNotice" Text="曲绘将写入工程目录" Classes="label"
+        <Button Name="Mode" Content="{DynamicResource Text.Slst.EditJSON}" Click="OnMode" />
+        <Button Grid.Column="1" Content="{DynamicResource Text.Slst.ResetConfig}" Click="OnReset" />
+        <Button Grid.Column="2" Name="UndoCover" Content="{DynamicResource Text.Slst.UndoCover}" Click="OnUndoCover" IsVisible="False"/>
+        <TextBlock Grid.Column="3" Name="CoverNotice" Text="{DynamicResource Text.Slst.CoverSaveHint}" Classes="label"
                    IsVisible="{Binding #UndoCover.IsVisible}" TextTrimming="CharacterEllipsis"/>
-        <Button Grid.Column="4" Content="取消" IsCancel="True" Click="OnCancel" />
-        <Button Grid.Column="5" Name="Save" Classes="accent" Content="保存" Click="OnSave" />
+        <Button Grid.Column="4" Content="{DynamicResource Text.Common.Cancel}" IsCancel="True" Click="OnCancel" />
+        <Button Grid.Column="5" Name="Save" Classes="accent" Content="{DynamicResource Text.Common.Save}" Click="OnSave" />
       </Grid>
     </Border>
   </Grid>

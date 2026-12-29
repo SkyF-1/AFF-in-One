@@ -1,0 +1,21 @@
+{
+  "ChartChanged": "谱面已变化，本轮切分已取消",
+  "ChartEdit": "AO: 谱面编辑",
+  "Copied": "已复制 {0} 个物件",
+  "Cut": "剪切",
+  "CutObjects": "已剪切 {0} 个物件",
+  "EndpointFailed": "端点编辑失败：{0}",
+  "GridUnavailable": "当前 A+ 无法显示坐标网格",
+  "MoveEndpoint": "移动 Arc 公共端点",
+  "NoSplitTarget": "没有跨过切点的已选 Arc 或 Hold",
+  "NothingToCopy": "没有可复制的物件，剪贴板未变",
+  "NothingToCut": "没有可剪切的物件，剪贴板未变",
+  "NothingToPaste": "剪贴板中没有可粘贴的物件",
+  "Paste": "粘贴",
+  "Pasted": "已在 {0} ms 粘贴 {1} 个物件",
+  "PointerPreview": "{0} ms · {1} 个物件",
+  "SplitFailed": "切分失败",
+  "SplitPreview": "{0} 个切点 · {1} 个物件",
+  "SplitTimeout": "切分响应超时，请检查 AO 连接",
+  "Splitting": "切分处理中"
+}

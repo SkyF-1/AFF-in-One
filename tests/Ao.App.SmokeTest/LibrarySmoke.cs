@@ -84,6 +84,9 @@ internal static class LibrarySmoke
             first.Songs.Length == 2 && first.Added.SequenceEqual([remote]) && first.Songs.Count(s => LibraryPath.Contains(root, s.Folder)) == 1);
         check("识别 Project.arcade 和单曲 SLST 的等级", first.Songs.Any(s => s.Title == "秋之歌" && s.Summary == "FTR 9+") &&
             first.Songs.Any(s => s.Id == "another" && s.Summary == "FTR 10+"));
+        var project = first.Songs.Single(s => s.Folder == song);
+        check("无多语言元数据时从工程标题初始化 SLST", project.EnglishTitle == null &&
+            Slst.For(project)["title_localized"]?["en"]?.ToString() == "秋之歌");
         check("重复收录只定位", lib.Scan(imports: [remote]) is { Added.Length: 0, Focus: var f } && f == remote);
         lib.SetFavorite(remote, true);
         lib = new(database, root);
@@ -154,12 +157,12 @@ internal static class LibrarySmoke
         File.WriteAllText(Path.Combine(Temp, "library-exports.json"),
             System.Text.Json.JsonSerializer.Serialize(new { shell = Path.Combine(shell, "songs") }));
         string root = Path.Combine(Temp, "谱面");
-        string a = Chart(Path.Combine(root, "自制谱"), "996", """{"title_localized":{"en":"996"},"artist":"李化禹","difficulties":[{"ratingClass":2,"rating":9,"ratingPlus":true},{"ratingClass":3,"rating":10,"chartDesigner":"Echo","jacketDesigner":"Mio"}]}""");
+        string a = Chart(Path.Combine(root, "自制谱"), "996", """{"title_localized":{"en":"996","zh-Hans":"九九六"},"artist":"李化禹","difficulties":[{"ratingClass":2,"rating":9,"ratingPlus":true},{"ratingClass":3,"rating":10,"chartDesigner":"Echo","jacketDesigner":"Mio"}]}""");
         File.Copy(Path.Combine(a, "2.aff"), Path.Combine(a, "3.aff"));
         File.SetLastWriteTime(Path.Combine(a, "3.aff"), new DateTime(2025, 2, 2, 12, 30, 0));
         Chart(Path.Combine(root, "自制谱"), "Last Fireworks", """{"artist":"Kohta Imafuku"}""");
         Chart(Path.Combine(root, "合作谱"), "葬歌", """{"artist":"ilem"}""");
-        var x = Chart(Path.Combine(Temp, "下载"), "xday2k", """{"title_localized":{"en":"X-DAY2000"},"artist":"LindaAI-CUE","bpm":"190","bpm_base":190,"audioPreview":25411,"audioPreviewEnd":42352,"difficulties":[{"ratingClass":2,"rating":10,"chartDesigner":"tester"}]}""");
+        var x = Chart(Path.Combine(Temp, "下载"), "xday2k", """{"title_localized":{"en":"X-DAY2000","ja":"テスト"},"artist":"LindaAI-CUE","bpm":"190","bpm_base":190,"audioPreview":25411,"audioPreviewEnd":42352,"difficulties":[{"ratingClass":2,"rating":10,"chartDesigner":"tester"}]}""");
         AudioFixture(x, false);
         var b = Chart(Path.Combine(Temp, "其他"), "脑壳疼", """{"artist":"ilem"}""");
         File.WriteAllText(Path.Combine(b, "base_256.jpg"), "invalid cover");
@@ -185,6 +188,25 @@ internal static class LibrarySmoke
         check("关闭对话框保留外部引用", Directory.Exists(x) && songs.SelectedItem is LibraryRow { External: true });
         lib.UpdateLayout();
         Preview(lib, "library");
+        var localizedRow = songs.Items.OfType<LibraryRow>().Single(row => row.Folder == a);
+        string sourceSlst = Slst.For(localizedRow.Song).ToJsonString();
+        check("简体中文优先显示已有中文曲名", localizedRow.DisplayTitle == "九九六");
+        var selectedSong = songs.SelectedItem;
+        var saved = host.Preferences.Clone();
+        var english = saved.Clone();
+        english.Appearance.Language = Ao.Core.Localization.Loc.English;
+        host.CommitPreferences(english);
+        Dispatcher.UIThread.RunJobs();
+        lib.UpdateLayout();
+        check("切换语言保留谱面库选区和自定义文件夹名称", songs.SelectedItem == selectedSong &&
+            sections.Items.Cast<LibrarySection>().Any(s => s.Label == "All charts") &&
+            sections.Items.Cast<LibrarySection>().Any(s => s.Label == "自制谱"));
+        check("切换到英文只改变显示曲名，SLST 序列化完全一致",
+            localizedRow.DisplayTitle == "996" && sourceSlst == Slst.For(localizedRow.Song).ToJsonString());
+        Preview(lib, "library-en");
+        host.CommitPreferences(saved);
+        Dispatcher.UIThread.RunJobs();
+        lib.UpdateLayout();
         var row = songs.GetVisualDescendants().OfType<ListBoxItem>().First();
         check("列表行高 62，显示单曲标题", Math.Abs(row.Bounds.Height - 62) < 1 &&
             songs.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "X-DAY2000"));
@@ -243,6 +265,8 @@ internal static class LibrarySmoke
         check("再次拖入直接定位，未弹出移动确认", songs.ItemCount == 5 &&
             !desktop.Windows.OfType<LibraryDialog>().Any() && ((LibraryRow)songs.SelectedItem!).Folder == x);
         CoverEditorSmoke.Run(lib, desktop, x, check);
+        host.CommitPreferences(english);
+        Dispatcher.UIThread.RunJobs();
         Click(lib.FindControl<Button>("SlstButton")!);
         PumpUntil(() => desktop.Windows.OfType<SlstWindow>().Any() || !lib.Working);
         var editor = desktop.Windows.OfType<SlstWindow>().Single();
@@ -315,6 +339,17 @@ internal static class LibrarySmoke
         Click(editor.FindControl<Button>("Mode")!);
         var raw = editor.FindControl<TextBox>("Raw")!;
         check("SLST 表单可导出为 JSON 并保留曲名", raw.IsVisible && raw.Text!.Contains("X-DAY2000 (Edit)"));
+        var edited = raw.Text!;
+        var noEnglish = Slst.ParseOne(edited);
+        noEnglish["title_localized"]!.AsObject().Remove("en");
+        raw.Text = noEnglish.ToJsonString();
+        Click(editor.FindControl<Button>("Mode")!);
+        check("缺少英文曲名时表单不以显示曲名代填", !raw.IsVisible &&
+            string.IsNullOrEmpty(editor.FindControl<TextBox>("SongTitle")!.Text));
+        Click(editor.FindControl<Button>("Mode")!);
+        check("表单往返不新增英文曲名字段", raw.IsVisible &&
+            JsonNode.DeepEquals(Slst.ParseOne(raw.Text!)["title_localized"], noEnglish["title_localized"]));
+        raw.Text = edited;
         Click(editor.FindControl<Button>("Save")!);
         PumpUntil(() => !lib.Working);
         var savedSong = ChartLibrary.Create().Scan().Songs.Single(s => s.Folder == x);
@@ -328,7 +363,8 @@ internal static class LibrarySmoke
             again.FindControl<TextBox>("BackgroundId")!.Text == "another");
         again.Close();
         PumpUntil(() => !lib.Working);
-        check("表单编辑单曲、配置导出难度，保持原谱面不变", savedSong.Title == "X-DAY2000 (Edit)" &&
+        check("表单编辑单曲、配置导出难度，保持其他语种和原谱面不变", savedSong.EnglishTitle == "X-DAY2000 (Edit)" &&
+              savedSong.LocalizedTitles["ja"] == "テスト" &&
               savedSong.Destination(2) == 3 && File.Exists(Path.Combine(x, "2.aff")) &&
               !File.ReadAllText(Path.Combine(x, "slst.txt")).Contains("Edit"));
         songs.SelectedItems!.Add(songs.Items.OfType<LibraryRow>().First(r => r.Folder == b));
@@ -336,6 +372,9 @@ internal static class LibrarySmoke
         Dispatcher.UIThread.RunJobs();
         check("Ctrl 多选后可以批量导出，隐藏单首操作", songs.SelectedItems.Count == 2 &&
             !lib.FindControl<Button>("SlstButton")!.IsEnabled && lib.FindControl<TextBlock>("ExportText")!.Text!.Contains("2"));
+        host.CommitPreferences(saved);
+        Dispatcher.UIThread.RunJobs();
+        check("切回中文保留全部已选谱面", songs.SelectedItems.Count == 2);
         modes.SelectedIndex = 1;
         songs.SelectedItems.Remove(songs.Items.OfType<LibraryRow>().First(r => r.Folder == b));
         Click(lib.FindControl<Button>("MoveButton")!);

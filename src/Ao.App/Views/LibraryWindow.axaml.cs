@@ -79,6 +79,16 @@ public partial class LibraryWindow : Window
     private void OnHostChanged(object? sender, PropertyChangedEventArgs args)
     {
         if (args.PropertyName == nameof(MainWindowViewModel.IsConnected)) UpdateDetails();
+        if (args.PropertyName != nameof(MainWindowViewModel.DisplayLanguage)) return;
+
+        // 只替换目录标签，保留筛选、折叠、多选、难度与试听位置。
+        foreach (var row in _browser.Rows)
+            row.NotifyLanguage(nameof(row.DisplayTitle), nameof(row.Location), nameof(row.Subtitle), nameof(row.HasSubtitle));
+        if (Scope is { } scope) RefreshTree(scope, scope);
+        UpdateEmptyText();
+        if (Working) Total.Text = Loc.Get("Common.Working");
+        else UpdateCount();
+        UpdateDetails();
     }
 
     private void Message(string text)
@@ -87,7 +97,7 @@ public partial class LibraryWindow : Window
         Status.Text = text;
         ToolTip.SetTip(Status, text);
         Notice.IsVisible = text.Length != 0;
-        if (text.Length > 0) _host.Log.Append($"谱面库：{text}");
+        if (text.Length > 0) _host.Log.Append(Loc.Format("Library.Library", text));
     }
 
     private void DismissNotice(object? sender, RoutedEventArgs e) => Message("");
@@ -101,7 +111,7 @@ public partial class LibraryWindow : Window
             {
                 Token.ThrowIfCancellationRequested();
                 Commands.IsEnabled = BrowserArea.IsEnabled = RootButton.IsEnabled = MigrateButton.IsEnabled = false;
-                Total.Text = "处理中…";
+                Total.Text = Loc.Get("Common.Working");
                 Message("");
                 await action();
             }
@@ -116,12 +126,12 @@ public partial class LibraryWindow : Window
             }
         }
         catch (OperationCanceledException) when (Token.IsCancellationRequested) { }
-        catch (Exception ex) { Message(ex.Message); }
+        catch (Exception ex) { Message(BridgeText.Describe(ex)); }
     }
 
     private void UpdateCount()
     {
-        Total.Text = $"{Songs.ItemCount} / {_browser.Rows.Length} 首";
+        Total.Text = Loc.Format("Library.Songs", Songs.ItemCount, _browser.Rows.Length);
         MigrateButton.IsVisible = _browser.Rows.Any(r => r.External && !r.Song.Missing);
     }
 
@@ -134,7 +144,7 @@ public partial class LibraryWindow : Window
         var external = result.Added.Where(path => !Contains(result.Root, path)).ToArray();
         if (external.Length == 0)
         {
-            if (result.Notices.Length == 0) Message(result.Added.Length == 0 ? "已收录，已定位到原记录。" : $"已收录 {result.Added.Length} 首谱面。");
+            if (result.Notices.Length == 0) Message(result.Added.Length == 0 ? Loc.Get("Library.AlreadyAdded") : Loc.Format("Library.ChartsAdded", result.Added.Length));
             return;
         }
         await ConfirmMovesAsync(external, result.Root, importing: true);
@@ -194,6 +204,9 @@ public partial class LibraryWindow : Window
         RefreshTree(Scope);
     }
 
+    private void UpdateEmptyText() => Empty.Text = _browser.Rows.Length == 0
+        ? Loc.Get("Library.EmptyHint") : Loc.Get("Library.NoMatchingCharts");
+
     private void Filter(string? focus)
     {
         var rows = _browser.Filter(Scope, Search.Text);
@@ -202,7 +215,7 @@ public partial class LibraryWindow : Window
         {
             Songs.ItemsSource = rows;
             Songs.SelectedItem = rows.FirstOrDefault(row => Comparer.Equals(row.Folder, focus)) ?? rows.FirstOrDefault();
-            Empty.Text = _browser.Rows.Length == 0 ? "拖入谱面文件夹，或点击「添加谱面」" : "没有符合条件的谱面";
+            UpdateEmptyText();
             Empty.IsVisible = rows.Length == 0;
         }
         finally { _binding = false; }
@@ -219,11 +232,11 @@ public partial class LibraryWindow : Window
     private void UpdateDetails()
     {
         int count = Songs.SelectedItems?.Count ?? 0;
-        ExportText.Text = count > 1 ? $"导出 ({count})" : "导出";
+        ExportText.Text = count > 1 ? Loc.Format("Library.ExportSelectedCount", count) : Loc.Get("Library.Export");
         SlstButton.IsEnabled = count == 1 && Selected is { Song.Missing: false };
         Details.IsVisible = count == 1 && Selected != null;
         if (Selected is not { } row) { ShowLevel(); return; }
-        SelectedName.Text = row.Song.Title;
+        SelectedName.Text = row.DisplayTitle;
         SelectedPath.Text = row.Folder;
         ToolTip.SetTip(SelectedPath, row.Folder);
         MoveButton.IsVisible = row.External && !row.Song.Missing;
@@ -237,7 +250,7 @@ public partial class LibraryWindow : Window
             ?? levels.FirstOrDefault(l => l.Rating is not ("" or "—"))
             ?? levels.FirstOrDefault(l => l.Number == 2) ?? levels.FirstOrDefault();
         OpenButton.IsEnabled = !row.Song.Missing && _host.IsConnected;
-        ToolTip.SetTip(OpenButton, _host.IsConnected ? "打开所选难度" : "请先连接 Arcade-plus");
+        ToolTip.SetTip(OpenButton, _host.IsConnected ? Loc.Get("Library.OpenSelectedDifficulty") : Loc.Get("Library.ConnectToArcadePlusFirst"));
         ShowLevel();
     }
 
@@ -246,18 +259,18 @@ public partial class LibraryWindow : Window
 
     private void OnAdd(object? sender, RoutedEventArgs e) => _ = RunAsync(async () =>
     {
-        var selected = await StorageProvider.OpenFolderPickerAsync(new() { Title = "添加谱面文件夹", AllowMultiple = true });
+        var selected = await StorageProvider.OpenFolderPickerAsync(new() { Title = Loc.Get("Library.AddChartFolder"), AllowMultiple = true });
         var folders = selected.Select(f => f.TryGetLocalPath()).OfType<string>().ToArray();
         if (folders.Length > 0) await LoadChartsAsync(folders);
     });
 
     private void OnChangeRoot(object? sender, RoutedEventArgs e) => _ = RunAsync(async () =>
     {
-        var folders = await StorageProvider.OpenFolderPickerAsync(new() { Title = "选择谱面目录", AllowMultiple = false });
+        var folders = await StorageProvider.OpenFolderPickerAsync(new() { Title = Loc.Get("Library.SelectLibraryFolder"), AllowMultiple = false });
         if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
         if (Comparer.Equals(Full(path), _browser.Root)) return;
-        if (await Ask("更改谱面目录？", path + Environment.NewLine +
-            "文件保留在原位置。新目录外的已收录谱面将显示为外部引用。", "更改") != null)
+        if (await Ask(Loc.Get("Library.ChangeLibraryFolder"), path + Environment.NewLine +
+            Loc.Get("Library.FilesWillStayWhereTheyAre"), Loc.Get("Common.Change")) != null)
             await ReloadAsync(root: path);
     });
 
@@ -290,17 +303,17 @@ public partial class LibraryWindow : Window
     private void OnOpen(object? sender, RoutedEventArgs e)
     {
         if (Selected is not { } row) return;
-        if (row.Song.Missing) { Message($"找不到谱面，请检查 {row.Folder}"); return; }
-        if (!_host.IsConnected) { Message("请先连接 Arcade-plus。"); return; }
+        if (row.Song.Missing) { Message(Loc.Format("Library.ChartNotFoundCheck", row.Folder)); return; }
+        if (!_host.IsConnected) { Message(Loc.Get("Library.ConnectionRequired")); return; }
         if (LevelPicker.SelectedItem is Difficulty level)
             _ = RunAsync(() => _host.OpenChartAsync(Path.Combine(row.Folder, $"{level.Number}.aff")));
     }
 
-    private Task<string?> Ask(string title, string detail, string accept, string? cancel = "取消",
-        bool safeDefault = false, string? name = null)
+    private Task<string?> Ask(string title, string detail, string accept, string? cancel = null,
+        bool safeDefault = false, string? name = null, bool showCancel = true)
     {
         Token.ThrowIfCancellationRequested();
-        return LibraryDialog.Ask(this, title, detail, accept, cancel, safeDefault, name);
+        return LibraryDialog.Ask(this, title, detail, accept, showCancel ? cancel ?? Loc.Get("Common.Cancel") : null, safeDefault, name);
     }
 
     private void OnMove(object? sender, RoutedEventArgs e)
@@ -317,26 +330,26 @@ public partial class LibraryWindow : Window
     private async Task ConfirmMovesAsync(string[] paths, string target, bool importing = false, bool migrate = false)
     {
         var movable = paths.Where(p => _host.LibraryActiveFolder is not { } active || !Contains(p, active)).ToArray();
-        var messages = paths.Except(movable, Comparer).Select(path => $"「{Path.GetFileName(path)}」被 A+ 占用，已保留原位置。").ToList();
+        var messages = paths.Except(movable, Comparer).Select(path => Loc.Format("Library.FolderInUse", Path.GetFileName(path))).ToList();
         if (movable.Length == 0)
         {
-            if (messages.Count > 0) await Ask("A+ 正在编辑此谱面", string.Join(Environment.NewLine, messages) +
-                Environment.NewLine + "请在 A+ 中关闭该工程或切换曲目后再移动。", "知道了", null);
+            if (messages.Count > 0) await Ask(Loc.Get("Library.AIsEditingThisChart"), string.Join(Environment.NewLine, messages) +
+                Environment.NewLine + Loc.Get("Library.CloseProjectHint"), Loc.Get("Library.GotIt"), showCancel: false);
             return;
         }
 
         string subject = paths.Length == 1
-            ? "「" + (_browser.Rows.FirstOrDefault(r => Comparer.Equals(r.Folder, paths[0]))?.Song.Title ?? Path.GetFileName(paths[0])) + "」"
-            : $" {paths.Length} 首谱面";
-        string title = importing ? $"已收录{subject}" : migrate ? $"迁移{subject}？" : $"移动{subject}？";
-        string description = importing ? "是否将谱面文件夹移入谱面目录？" : $"将移动 {movable.Length} 个完整文件夹。";
+            ? Loc.Format("Library.ChartName", _browser.Rows.FirstOrDefault(r => Comparer.Equals(r.Folder, paths[0]))?.DisplayTitle ?? Path.GetFileName(paths[0]))
+            : Loc.Format("Library.ChartCount", paths.Length);
+        string title = importing ? Loc.Format("Library.AddedToTheLibrary", subject) : migrate ? Loc.Format("Library.Migrate", subject) : Loc.Format("Library.Move", subject);
+        string description = importing ? Loc.Get("Library.ImportDescription") : Loc.Format("Library.EntireFoldersToMove", movable.Length);
         string list = string.Join(Environment.NewLine, movable);
         string destination = movable.Length == 1 ? Path.Combine(target, Path.GetFileName(movable[0])) : target;
-        string detail = $"{description}\n\n当前位置\n{list}\n\n目标位置\n{destination}";
+        string detail = Loc.Format("Library.FromTo", description, list, destination);
         if (movable.Any(p => File.Exists(Path.Combine(Path.GetDirectoryName(p)!, "songlist"))))
-            detail += "\n\n来源目录包含 songlist。移动会让原壳子找不到这些文件，建议保留原位置。";
+            detail += Loc.Get("Library.TheSourceContainsASonglistMoving");
         if (messages.Count > 0) detail += "\n\n" + string.Join(Environment.NewLine, messages);
-        if (await Ask(title, detail, importing ? "移入谱面目录" : "移动", importing ? "保留原位置" : "取消", true) == null)
+        if (await Ask(title, detail, importing ? Loc.Get("Library.ConfirmMoveToLibrary") : Loc.Get("Library.ConfirmMove"), importing ? Loc.Get("Library.KeepInPlace") : Loc.Get("Common.Cancel"), true) == null)
             return;
         string? first = null;
         int success = 0;
@@ -349,10 +362,10 @@ public partial class LibraryWindow : Window
                 first ??= moved;
                 success++;
             }
-            catch (Exception ex) when (!Token.IsCancellationRequested) { messages.Add(ex.Message); }
+            catch (Exception ex) when (!Token.IsCancellationRequested) { messages.Add(BridgeText.Describe(ex)); }
         }
         await ReloadAsync(locate: first);
-        Message(string.Join(Environment.NewLine, new[] { $"已移动 {success} 个谱面文件夹。" }.Concat(messages)));
+        Message(string.Join(Environment.NewLine, new[] { Loc.Format("Library.ChartFoldersMoved", success) }.Concat(messages)));
     }
 
     private async Task<string> MoveAsync(string source, string parent, string name, bool category)

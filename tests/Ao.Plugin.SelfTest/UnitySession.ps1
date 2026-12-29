@@ -23,9 +23,13 @@ $tcp = $null
 
 $script:sequence=0
 $script:events = [Collections.Generic.List[object]]::new()
-function Invoke-ChartTestRequest([string]$Method,[hashtable]$Parameters=@{},[long]$Deadline=0) {
+function Invoke-ChartTestRequest([string]$Method,[hashtable]$Parameters=@{},[long]$Deadline=0,[string]$Version='ao-bridge-6') {
     $script:sequence++
-    $envelope=@{Id=$script:sequence;Method=$Method;Params=$Parameters}
+    $isWrite = $Method -in 'edit.transaction', 'undo', 'redo', 'clipboard.cut', 'clipboard.paste'
+    if ($isWrite -and !$Parameters.ContainsKey('TransactionId')) {
+        $Parameters = $Parameters + @{TransactionId=[guid]::NewGuid().ToString('N')}
+    }
+    $envelope=@{Id=$script:sequence;Method=$Method;Params=$Parameters;Version=$Version}
     if ($Deadline) { $envelope.DeadlineUtcMs = $Deadline }
     $msg=ConvertTo-Json -Compress -Depth 15 -InputObject $envelope
     $send.WriteLine($msg)
@@ -35,7 +39,15 @@ function Invoke-ChartTestRequest([string]$Method,[hashtable]$Parameters=@{},[lon
         $reply=ConvertFrom-Json -InputObject $line -Depth 22
         if($reply.Event){$script:events.Add($reply);continue}
         if($reply.Id -ne $script:sequence){throw '意外响应'}
-        if(!$reply.Ok){throw $reply.Error}
+        if (!$reply.Ok) {
+            if (!$reply.ErrorCode -or $reply.ErrorArgs -isnot [array] -or
+                ($isWrite -and $reply.TransactionState -cnotin 'rejected','unknown')) {
+                throw "错误响应结构不完整 $line"
+            }
+            $fault = [InvalidOperationException]::new("$Method $($reply.ErrorCode) $($reply.Diagnostic)")
+            $fault.Data['Reply'] = $reply
+            throw $fault
+        }
         return $reply.Result
     }
     throw '等待响应超时'
@@ -46,7 +58,11 @@ function Invoke-ChartFault([string]$Failure,[string]$Method,[hashtable]$Paramete
     for ($cycle=0;$cycle -lt 40 -and (Test-Path -LiteralPath $marker);$cycle++) { Start-Sleep -Milliseconds 80 }
     if (Test-Path -LiteralPath $marker) { throw '测试驱动未接收故障请求' }
     try { $null=Invoke-ChartTestRequest $Method $Parameters }
-    catch { if ($_.Exception.Message -match $Failure) {return} else {throw} }
+    catch {
+        $reply = $_.Exception.Data['Reply']
+        if ($reply.ErrorCode -cne 'EditFailed' -or $reply.TransactionState -cne 'rejected') { throw }
+        return
+    }
     throw "未触发预期异常 $Failure"
 }
 function Open-ChartTestFile([int]$Difficulty,[string]$Id,[double]$Bpm=0,[hashtable]$Extra=@{}) {
@@ -182,12 +198,21 @@ arc(1750,2150,0.50,0.50,s,0.50,0.50,0,base_wav,true)[arctap(1950)];
     $recv=[IO.StreamReader]::new($tcp.GetStream(),[Text.Encoding]::UTF8)
     $send=[IO.StreamWriter]::new($tcp.GetStream(),[Text.UTF8Encoding]::new($false))
     $send.AutoFlush=$true
+    $rejected = $false
+    try { $null = Invoke-ChartTestRequest 'undo' -Version 'unrecognized' }
+    catch {
+        $reply = $_.Exception.Data['Reply']
+        $rejected = $reply.ErrorCode -ceq 'ProtocolMismatch' -and $reply.ErrorArgs[0] -ceq 'ao-bridge-6' -and
+            $reply.TransactionState -ceq 'rejected'
+    }
+    Assert-LiveCheck '协议版本不匹配的写入在分派前被拒绝' $rejected
     for ($attempt=0;$attempt -lt 50;$attempt++) {
         $ping=Invoke-ChartTestRequest 'ping'
         if($ping.Ready){break}
         Start-Sleep -Milliseconds 200
     }
     if (!$ping.Ready){throw 'Unity 尚未就绪'}
+    Assert-LiveCheck '握手版本与当前协议一致' ($ping.Version -ceq 'ao-bridge-6')
     $info=Invoke-ChartTestRequest 'chart.info'
     Assert-LiveCheck '隔离实例空载并声明会话保护' ($info.SessionIsolation -and !$info.ChartLoaded)
     if ($FingeringPreview) {
@@ -208,9 +233,14 @@ arc(1750,2150,0.50,0.50,s,0.50,0.50,0,base_wav,true)[arctap(1950)];
     $range.Append=$true; $range.From=250; $range.To=1250
     $notes = Invoke-ChartTestRequest 'selection.range' $range
     Assert-LiveCheck '追加完整 Arc 不变更谱面版本' ($notes.Objects.Count -eq 2 -and $notes.Revision -eq $first.Revision)
+    $null = Invoke-ChartTestRequest 'shortcuts.configure' @{ UiLanguage='en'; Bindings=@() }
+    $afterLanguage = Invoke-ChartTestRequest 'selection.get'
+    Assert-LiveCheck '同步英文界面保留谱面、选区和版本' ($afterLanguage.ChartId -eq $first.ChartId -and
+        $afterLanguage.Revision -eq $notes.Revision -and
+        ($afterLanguage.Objects.Id -join ',') -eq ($notes.Objects.Id -join ','))
     $range.BaseRevision--
     $rejected=$false
-    try { $null=Invoke-ChartTestRequest 'selection.range' $range } catch { $rejected=$_.Exception.Message -match '重新框选' }
+    try { $null=Invoke-ChartTestRequest 'selection.range' $range } catch { $rejected=$_.Exception.Data['Reply'].ErrorCode -ceq 'StaleRevision' }
     Assert-LiveCheck '过期的框选不清除选择' ($rejected -and (Invoke-ChartTestRequest 'selection.get').Objects.Count -eq 2)
     $modifiers=Join-Path $chart 'modifiers.done'
     [IO.File]::WriteAllText((Join-Path $chart 'save-test.request'),'focus-modifiers')
@@ -245,7 +275,7 @@ arc(1750,2150,0.50,0.50,s,0.50,0.50,0,base_wav,true)[arctap(1950)];
     $rejected=$false
     try {
         $null=Invoke-ChartTestRequest 'shortcuts.forward' @{ChartId=$first.ChartId;Kind='down';Action='Play When Holding';Key='Unbound';Ctrl=$false;Shift=$false;Alt=$false}
-    } catch { $rejected=$_.Exception.Message -match '绑定已变化' }
+    } catch { $rejected=$_.Exception.Data['Reply'].ErrorCode -ceq 'ShortcutChanged' }
     Assert-LiveCheck '拒绝与当前生效快捷键不一致的请求' $rejected
     $null=Invoke-ChartTestRequest 'navigation.seek' @{ChartId=$first.ChartId;Timing=100}
     $null=Invoke-NativeKey 'Play When Holding' 'down'
@@ -318,9 +348,23 @@ arc(1750,2150,0.50,0.50,s,0.50,0.50,0,base_wav,true)[arctap(1950)];
     $testId=$first.ChartId
     $payload=@{ChartId=$testId;TransactionId='expired';BaseRevision=$arcs.Revision;Operations=@(@{Op='delete';Id=$arc.Id})}
     $blocked=$false
-    try { $null=Invoke-ChartTestRequest 'edit.transaction' $payload 1 } catch { if($_ -match 'request_expired'){$blocked=$true}else{throw} }
+    try { $null=Invoke-ChartTestRequest 'edit.transaction' $payload 1 } catch { if($_.Exception.Data['Reply'].ErrorCode -ceq 'RequestExpired'){$blocked=$true}else{throw} }
     $status=Invoke-ChartTestRequest 'edit.status' @{ChartId=$testId;TransactionId='expired'}
-    Assert-LiveCheck '过期排队命令不执行并可查拒绝回执' ($blocked -and $status.State -eq 'rejected')
+    Assert-LiveCheck '过期排队命令不执行并可查拒绝回执' ($blocked -and $status.State -ceq 'rejected' -and $status.ErrorCode -ceq 'RequestExpired')
+    $invalid = @{ChartId=$testId;TransactionId='missing-object';BaseRevision=$arcs.Revision;Operations=@(@{Op='delete';Id=-1})}
+    foreach ($attempt in 1..2) {
+        $blocked = $false
+        try { $null = Invoke-ChartTestRequest 'edit.transaction' $invalid }
+        catch {
+            $reply = $_.Exception.Data['Reply']
+            $blocked = $reply.ErrorCode -ceq 'ObjectNotFound' -and $reply.ErrorArgs[0] -ceq '-1' -and
+                $reply.TransactionState -ceq 'rejected'
+        }
+        Assert-LiveCheck "失败响应保留错误码、参数及拒绝状态，第 $attempt 次" $blocked
+    }
+    $status = Invoke-ChartTestRequest 'edit.status' @{ChartId=$testId;TransactionId='missing-object'}
+    Assert-LiveCheck '回执与直接失败响应一致' ($status.State -ceq 'rejected' -and
+        $status.ErrorCode -ceq 'ObjectNotFound' -and $status.ErrorArgs[0] -ceq '-1')
 
     $payload.TransactionId='create'
     $payload.Operations=@(
@@ -338,7 +382,7 @@ arc(1750,2150,0.50,0.50,s,0.50,0.50,0,base_wav,true)[arctap(1950)];
     Assert-LiveCheck '多父弧查询按游标完整返回两页' ($page.Objects[0].ParentId -eq $parentArcId -and $last.Objects[0].ParentId -eq $arc.Id -and !$last.Next)
     $multi=@{ChartId=$testId;TransactionId='bad-range';BaseRevision=$created.Revision;Operations=@(@{Op='update';Id=$parentArcId;Changes=@{EndTiming=400}})}
     $blocked=$false
-    try { $null=Invoke-ChartTestRequest 'edit.transaction' $multi } catch { if($_ -match 'ArcTap'){$blocked=$true}else{throw} }
+    try { $null=Invoke-ChartTestRequest 'edit.transaction' $multi } catch { if($_.Exception.Data['Reply'].ErrorCode -ceq 'ArcTapOutOfRange'){$blocked=$true}else{throw} }
     Assert-LiveCheck '拒绝遗留越界子物件的父弧修改' $blocked
     $multi.TransactionId='move'
     $multi.Operations+=@(
@@ -354,7 +398,7 @@ arc(1750,2150,0.50,0.50,s,0.50,0.50,0,base_wav,true)[arctap(1950)];
     $current=Invoke-ChartTestRequest 'chart.info'
     Assert-LiveCheck '隔一笔重送相同事务不再入栈' ($again.Revision -eq $created.Revision -and $current.Revision -eq $moved.Revision)
     $blocked=$false
-    try { $null=Invoke-ChartTestRequest 'undo' @{ChartId=$testId;TransactionId='move'} } catch { if($_ -match 'transaction_conflict'){$blocked=$true}else{throw} }
+    try { $null=Invoke-ChartTestRequest 'undo' @{ChartId=$testId;TransactionId='move'} } catch { if($_.Exception.Data['Reply'].ErrorCode -ceq 'TransactionConflict'){$blocked=$true}else{throw} }
     Assert-LiveCheck '同一编号不能挪作另一种操作' $blocked
     $undoArgs=@{ChartId=$testId;TransactionId='undo-move'}
     $null=Invoke-ChartTestRequest 'undo' $undoArgs
@@ -391,10 +435,10 @@ arc(1750,2150,0.50,0.50,s,0.50,0.50,0,base_wav,true)[arctap(1950)];
     Assert-LiveCheck 'A+ 已修改谱面' ($applied.Revision -gt $first.Revision)
     $edit.TransactionId=[guid]::NewGuid().ToString('N')
     $oldRejected=$false
-    try { $null=Invoke-ChartTestRequest 'edit.transaction' $edit }catch{if($_.Exception.Message -match 'stale_revision'){$oldRejected=$true}else{throw}}
+    try { $null=Invoke-ChartTestRequest 'edit.transaction' $edit }catch{if($_.Exception.Data['Reply'].ErrorCode -ceq 'StaleRevision'){$oldRejected=$true}else{throw}}
     Assert-LiveCheck '版本过期的写入在插件端被拒绝' $oldRejected
     $held=Open-ChartTestFile 3 $first.ChartId
-    Assert-LiveCheck '当前谱面有未保存修改时保留原谱和难度' ($held.ChartId -eq $first.ChartId -and $held.Difficulty -eq 2 -and ($events.Data.Error -match '磁盘内容不同'))
+    Assert-LiveCheck '当前谱面有未保存修改时保留原谱和难度' ($held.ChartId -eq $first.ChartId -and $held.Difficulty -eq 2 -and ($events.Data.ErrorCode -ccontains 'UnsavedChanges'))
     Invoke-ChartFault 'selection-fault' 'undo' @{ChartId=$held.ChartId;TransactionId='undo-fault'}
     $afterFault=Invoke-ChartTestRequest 'selection.get'
     Assert-LiveCheck '撤销刷新失败时恢复编辑结果和原选择' ($afterFault.Objects[0].Data.XStart -eq 0.35)
@@ -422,11 +466,11 @@ arc(1750,2150,0.50,0.50,s,0.50,0.50,0,base_wav,true)[arctap(1950)];
     $pasted=Invoke-ChartTestRequest 'clipboard.paste' @{ChartId=$second.ChartId}
     Assert-LiveCheck '跨难度清空 AO 剪贴板' ($pasted.Count -eq 0)
     $oldRejected=$false
-    try { $null=Invoke-ChartTestRequest 'undo' @{ChartId=$first.ChartId} }catch{if($_.Exception.Message -match 'chart_changed'){$oldRejected=$true}else{throw}}
+    try { $null=Invoke-ChartTestRequest 'undo' @{ChartId=$first.ChartId} }catch{if($_.Exception.Data['Reply'].ErrorCode -ceq 'ChartChanged'){$oldRejected=$true}else{throw}}
     Assert-LiveCheck '旧谱面的撤销请求被拒绝' $oldRejected
     $failure=Open-ChartTestFile 4 $second.ChartId
     $verify=Invoke-ChartTestRequest 'objects.query' @{ChartId=$second.ChartId;Kinds=@('arc')}
-    Assert-LiveCheck '4.aff 损坏时旧谱与保存难度均保持 3' ($failure.ChartId -eq $second.ChartId -and $failure.Difficulty -eq 3 -and $verify.Objects[0].Timing -eq 400 -and ($events.Data.Error -match '解析失败'))
+    Assert-LiveCheck '4.aff 损坏时旧谱与保存难度均保持 3' ($failure.ChartId -eq $second.ChartId -and $failure.Difficulty -eq 3 -and $verify.Objects[0].Timing -eq 400 -and ($events.Data.ErrorCode -ccontains 'ChartParseFailed'))
     Assert-LiveCheck '损坏目标文件未被写入' ((Get-FileHash -LiteralPath (Join-Path $chart '4.aff')).Hash -eq $hash)
     $reload = Open-ChartTestFile 3 $second.ChartId
     Assert-LiveCheck '同一文件重载分配新身份' ($reload.ChartId -ne $second.ChartId -and $reload.Difficulty -eq 3)

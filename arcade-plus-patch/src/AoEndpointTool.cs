@@ -91,7 +91,7 @@ namespace AFFinOne.AoBridge
                         SecondValues = (ArcArc)Second.Arc.Clone();
                         Second.Write(SecondValues, point);
                         command = new BatchCommand(new[] { command, new EditArcEventCommand(Second.Arc, SecondValues) },
-                            "移动 Arc 公共端点");
+                            PluginText.Get("MoveEndpoint"));
                     }
                     AdeCommandManager.Instance.Prepare(command);
                     Commands = AdeCommandManager.Instance;
@@ -294,7 +294,7 @@ namespace AFFinOne.AoBridge
             catch (Exception ex)
             {
                 Cancel();
-                if (AdeToast.Instance != null) AdeToast.Instance.Show("端点编辑失败：" + ex.Message);
+                if (AdeToast.Instance != null) AdeToast.Instance.Show(PluginText.Format("EndpointFailed", ex.Message));
                 return true;
             }
         }

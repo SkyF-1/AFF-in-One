@@ -46,10 +46,10 @@ public partial class CoverButton : UserControl
         Pending.Source = pending;
         bool empty = path == null && pending == null;
         Choose.Classes.Set("occupied", !empty);
-        ActionLabel.Text = independent ? "换共用图" : "更换曲绘";
-        AutomationProperties.SetName(Choose, empty ? "添加共用曲绘" : "更换共用曲绘");
+        ActionLabel.Text = independent ? Loc.Get("Cover.SharedCover") : Loc.Get("Cover.ChangeCover");
+        AutomationProperties.SetName(Choose, empty ? Loc.Get("Cover.AddSharedCover") : Loc.Get("Cover.ChangeSharedCover"));
         ToolTip.SetTip(Choose, independent
-            ? "更换共用曲绘，保留当前难度的独立曲绘"
-            : "点击选择或拖入一张图片（PNG、JPG、WebP）");
+            ? Loc.Get("Cover.ReplaceTheSharedCoverAndKeep")
+            : Loc.Get("Cover.ChooseImageHint"));
     }
 }

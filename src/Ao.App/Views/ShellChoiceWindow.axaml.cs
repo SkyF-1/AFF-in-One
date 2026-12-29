@@ -18,13 +18,13 @@ public partial class ShellChoiceWindow : Window
 
     internal ShellChoiceWindow(ShellCatalog catalog, bool pack, string? current, bool replacing = false) : this()
     {
-        string kind = pack ? "曲包" : "背景";
-        Title = replacing ? $"选择替代{kind}" : $"选择{kind}";
+        string kind = pack ? Loc.Get("Library.Pack") : Loc.Get("Library.Background");
+        Title = replacing ? Loc.Format("Shell.ChooseReplacementFor", kind) : Loc.Format("Shell.SelectResource", kind);
         _items = pack ? catalog.Packs : catalog.Backgrounds;
         _current = current;
-        Current.Text = replacing ? $"目标壳子缺少{kind} {current}" : $"当前 ID　{current}";
+        Current.Text = replacing ? Loc.Format("Shell.MissingFromTargetShell", kind, current) : Loc.Format("Shell.CurrentID", current);
         ToolTip.SetTip(Current, Current.Text);
-        Confirm.Content = replacing ? "仅在此壳子替换" : "选择";
+        Confirm.Content = replacing ? Loc.Get("Shell.ReplaceOnlyInThisShell") : Loc.Get("Shell.Select");
         ShowAll.IsVisible = !pack;
         ShowAll.IsChecked = !_items.Any(c => c.Used) || _items.Any(c => c.Id == current && !c.Used);
         if (!pack)

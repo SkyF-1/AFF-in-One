@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Text;
 using System.Text.Json;
 
@@ -11,9 +12,14 @@ internal sealed record Difficulty(int Number, string Rating, string? Designer = 
     public override string ToString() => Label;
 }
 
-internal sealed record Song(string Folder, string Title, string Artist, string Id, Difficulty[] Levels,
+internal sealed record Song(string Folder, string SourceTitle, string Artist, string Id, Difficulty[] Levels,
     string? Cover, string SearchText, bool Favorite)
 {
+    // 曲库索引使用固定的回退顺序。各语言原始值和扩展字段随 Imported / Slst 保存。
+    public IReadOnlyDictionary<string, string> LocalizedTitles { get; init; } = ReadOnlyDictionary<string, string>.Empty;
+    public string? EnglishTitle => LocalizedTitles.GetValueOrDefault("en");
+    public string Title => EnglishTitle ?? LocalizedTitles.GetValueOrDefault("zh-Hans")
+        ?? LocalizedTitles.GetValueOrDefault("ja") ?? SourceTitle;
     public bool Missing => Levels.Length == 0;
     public string? Imported { get; init; }
     public string? SharedCover { get; init; }
@@ -67,9 +73,10 @@ internal sealed class SongMetadata
     private static JsonElement Field(JsonElement e, string key) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var value) ? value : default;
 
-    private static string? Text(JsonElement e, string key)
+    private static string? Text(JsonElement e, string key) => Text(Field(e, key));
+
+    private static string? Text(JsonElement value)
     {
-        var value = Field(e, key);
         if (value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number)) return null;
         try { return value.ToString().Trim() is { Length: > 0 } s ? s : null; }
         catch (InvalidOperationException) { return null; }
@@ -128,13 +135,19 @@ internal sealed class SongMetadata
         }
         var project = Read(Path.Combine(path, "Arcade", "Project.arcade"));
         var titles = Field(song, "title_localized");
-        string title = Text(titles, "en") ?? Text(titles, "zh-Hans") ?? Text(titles, "ja")
-            ?? Text(song, "title") ?? Text(project, "Title") ?? name;
+        string sourceTitle = Text(song, "title") ?? Text(project, "Title") ?? name;
         string artist = Text(song, "artist") ?? Text(project, "Artist") ?? "";
         string id = Text(song, "id") ?? name;
-        var search = new StringBuilder($"{title} {artist} {id} {name}");
+        var search = new StringBuilder($"{sourceTitle} {artist} {id} {name}");
+        Dictionary<string, string>? localizedTitles = null;
         if (titles.ValueKind == JsonValueKind.Object)
-            foreach (var t in titles.EnumerateObject()) search.Append(' ').Append(Text(titles, t.Name));
+            foreach (var t in titles.EnumerateObject())
+                if (Text(t.Value) is { } title)
+                {
+                    localizedTitles ??= new(StringComparer.Ordinal);
+                    localizedTitles[t.Name] = title;
+                    search.Append(' ').Append(title);
+                }
         var levels = new List<Difficulty>();
         var metadata = ArrayItems(Field(project, "Difficulties")).ToArray();
         foreach (int n in numbers)
@@ -156,8 +169,9 @@ internal sealed class SongMetadata
         string? sharedCover = new[] { "base_256.jpg", "1080_base_256.jpg", "base.jpg", "1080_base.jpg", "base.png" }
             .Select(file => Path.Combine(path, file)).FirstOrDefault(File.Exists);
         string? cover = sharedCover ?? levels.Select(l => l.Cover).FirstOrDefault(p => p != null);
-        return new(path, title, artist, id, levels.ToArray(), cover, Song.Fold(search.ToString()), entry.Favorite)
+        return new(path, sourceTitle, artist, id, levels.ToArray(), cover, Song.Fold(search.ToString()), entry.Favorite)
         {
+            LocalizedTitles = localizedTitles?.AsReadOnly() ?? ReadOnlyDictionary<string, string>.Empty,
             SharedCover = sharedCover,
             Imported = imported, Slst = entry.Slst, Mapping = entry.Mapping, BaseBpm = Text(project, "BaseBpm"),
             SlstBpm = Text(song, "bpm_base"), Pack = Text(song, "set"), Background = Text(song, "bg"),

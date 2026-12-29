@@ -1,6 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="using:Ao.App.Views" x:Class="Ao.App.Views.LibraryDialog"
-        Title="谱面库" Width="466" SizeToContent="Height" CanResize="False" ShowInTaskbar="False"
+        Title="{DynamicResource Text.Common.Library}" Width="466" SizeToContent="Height" CanResize="False" ShowInTaskbar="False"
         ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="PreferSystemChrome"
         ExtendClientAreaTitleBarHeightHint="34" WindowStartupLocation="CenterOwner" Background="{DynamicResource PanelBackground}">
   <StackPanel>
@@ -10,10 +10,10 @@
       <ScrollViewer MaxHeight="220" HorizontalScrollBarVisibility="Disabled">
         <TextBlock Name="Explanation" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource SubtleForeground}" />
       </ScrollViewer>
-      <TextBox Name="Input" IsVisible="False" Watermark="文件夹名" MaxLength="255" />
+      <TextBox Name="Input" IsVisible="False" Watermark="{DynamicResource Text.Library.FolderName}" MaxLength="255" />
       <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,4,0,0">
-        <Button Name="CancelButton" Content="取消" IsCancel="True" Click="Cancel" MinWidth="76" />
-        <Button Name="AcceptButton" Content="确定" Click="Accept" MinWidth="76" />
+        <Button Name="CancelButton" Content="{DynamicResource Text.Common.Cancel}" IsCancel="True" Click="Cancel" MinWidth="76" />
+        <Button Name="AcceptButton" Content="{DynamicResource Text.Common.OK}" Click="Accept" MinWidth="76" />
       </StackPanel>
     </StackPanel>
   </StackPanel>

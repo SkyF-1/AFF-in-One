@@ -22,11 +22,11 @@ internal sealed partial class ChartLibrary
             try
             {
                 if ((File.GetAttributes(target) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
-                    throw new IOException($"不能替换目录或链接：{target}");
+                    throw new IOException(Loc.Format("Library.CannotReplaceAFolderOrLink", target));
                 backup = pending + ".old";
             }
             catch (FileNotFoundException) { if (existingOnly) return; }
-            if (contents.Length == 0) throw new InvalidDataException($"曲绘为空：{name}");
+            if (contents.Length == 0) throw new InvalidDataException(Loc.Format("Library.EmptyCoverFile", name));
             File.WriteAllBytes(pending, contents);
             files.Add((pending, target, backup));
         }
@@ -70,7 +70,7 @@ internal sealed partial class ChartLibrary
             if (failures.Count == 0) throw;
             keepBackup = true;
             failures.Add(error);
-            throw new IOException($"未能完全恢复原曲绘，请检查备份目录：{stage}", new AggregateException(failures));
+            throw new IOException(Loc.Format("Library.CouldNotFullyRestoreTheOriginal", stage), new AggregateException(failures));
         }
         finally
         {
@@ -80,7 +80,7 @@ internal sealed partial class ChartLibrary
                 try { Directory.Delete(stage, recursive: true); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    System.Diagnostics.Trace.TraceWarning($"曲绘暂存目录清理失败 {stage}：{ex.Message}");
+                    System.Diagnostics.Trace.TraceWarning(Loc.Format("Library.CouldNotCleanUpTheTemporary", stage, ex.Message));
                 }
             }
         }

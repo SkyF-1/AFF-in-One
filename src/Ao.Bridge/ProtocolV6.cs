@@ -1,11 +1,11 @@
 using System.Text.Json;
 
-namespace Ao.Bridge.V5;
+namespace Ao.Bridge.V6;
 
 /// <summary>谱面级身份和元信息。</summary>
 public sealed class AffChartInfo
 {
-    /// <summary>当前 A+ 键盘绑定，旧补丁不提供。</summary>
+    /// <summary>当前 A+ 键盘绑定。</summary>
     public List<ShortcutBindingDto>? NativeShortcuts { get; set; }
     /// <summary>插件是否支持谱面隔离、带身份的写请求和安全加载。</summary>
     public bool SessionIsolation { get; set; }
@@ -40,7 +40,7 @@ public sealed class AffChartInfo
     /// <summary>谱面音频偏移。</summary>
     public int AudioOffset { get; set; }
 
-    /// <summary>当前实际加载的是独立难度音频，旧插件未提供。</summary>
+    /// <summary>当前实际加载的是独立难度音频。</summary>
     public bool? SeparateAudio { get; set; }
 
     /// <summary>判定线密度因子。</summary>
@@ -87,8 +87,8 @@ public sealed class SelectionSnapshot
     /// <summary>加载期间不发布中间谱面。</summary>
     public bool Loading { get; set; }
 
-    /// <summary>旧补丁省略此字段。</summary>
-    public bool? ChartLoaded { get; set; }
+    /// <summary>是否加载了完整谱面。</summary>
+    public bool ChartLoaded { get; set; }
 
     /// <summary>谱面会话身份。</summary>
     public string ChartId { get; set; } = "";
@@ -419,7 +419,24 @@ public sealed class CreatedObject
 }
 
 /// <summary>查询回执只读取既有执行结果，不重新发送写入。</summary>
-public sealed record TransactionStatus<T>(string ChartId, string TransactionId, string State, string? Error, T? Result);
+public sealed class TransactionStatus<T> : BridgeFailure
+{
+    /// <summary>所属谱面。</summary>
+    public required string ChartId { get; init; }
+    /// <summary>原事务编号。</summary>
+    public required string TransactionId { get; init; }
+    /// <summary>事务状态。</summary>
+    public required TransactionState State { get; init; }
+    /// <summary>提交后的操作结果。</summary>
+    public T? Result { get; init; }
+
+    /// <summary>仅采信含完整结果的提交或含明确错误码的拒绝。断线重连和在线查询共用。</summary>
+    public TransactionState ConfirmedState =>
+        State == Ao.Bridge.TransactionState.Committed && ErrorCode == null &&
+        Result is not (null or JsonElement { ValueKind: JsonValueKind.Undefined or JsonValueKind.Null })
+            ? Ao.Bridge.TransactionState.Committed
+            : IsDefiniteRejection(State) ? Ao.Bridge.TransactionState.Rejected : Ao.Bridge.TransactionState.Unknown;
+}
 
 /// <summary>事务结果。</summary>
 public sealed class EditTransactionResult
@@ -576,6 +593,9 @@ public sealed class ShortcutBindingDto
 /// <summary><c>shortcuts.configure</c> 请求：把 AO 的编辑快捷键推送给插件。</summary>
 public sealed class ConfigureShortcutsRequest
 {
+    /// <summary>插件的显示语言标识，不改变动作标识和按键绑定。</summary>
+    public string UiLanguage { get; set; } = "zh-Hans";
+
     /// <summary>绑定列表；空列表表示不拦截任何按键。</summary>
     public List<ShortcutBindingDto> Bindings { get; set; } = new();
 }
@@ -588,16 +608,13 @@ public sealed class ShortcutInvokedEvent
 }
 
 /// <summary><c>chart.open.failed</c> 事件：A+ 没能加载请求的谱面。</summary>
-public sealed class ChartOpenFailed
+public sealed class ChartOpenFailed : BridgeFailure
 {
     /// <summary>请求的谱面文件夹。</summary>
     public string? Folder { get; set; }
 
     /// <summary>请求的难度编号。</summary>
     public int Difficulty { get; set; } = -1;
-
-    /// <summary>失败原因。</summary>
-    public string? Error { get; set; }
 }
 
 /// <summary>读取类型专属字段的辅助方法。</summary>

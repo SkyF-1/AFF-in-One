@@ -13,7 +13,7 @@ internal sealed partial class ChartLibrary
         string? sourceId = Identity(source);
         for (string? path = active; path != null; path = Path.GetDirectoryName(path))
             if (Comparer.Equals(path, source) || sourceId != null && Identity(path) == sourceId)
-                throw new IOException($"「{Path.GetFileName(source)}」被 A+ 占用。请关闭该工程或切换曲目后再试。");
+                throw new IOException(Loc.Format("Library.CloseBeforeMove", Path.GetFileName(source)));
     }
 
     private void CheckSource(LibraryIndex db, string path, bool category)
@@ -21,16 +21,16 @@ internal sealed partial class ChartLibrary
         CheckPlainDirectory(path);
         if (Path.GetDirectoryName(path) == null || Contains(path, database) || Contains(path, AppContext.BaseDirectory) ||
             db.Root == null || Contains(path, db.Root))
-            throw new IOException("不能移动或删除谱面根目录及其上级目录。");
+            throw new IOException(Loc.Get("Library.CannotMoveOrDeleteTheLibrary"));
         if (category)
         {
-            if (!Contains(db.Root, path) || SongMetadata.HasChart(path)) throw new IOException("分类目录已更改，请刷新。");
+            if (!Contains(db.Root, path) || SongMetadata.HasChart(path)) throw new IOException(Loc.Get("Library.TheCategoryFolderHasChangedRefresh"));
         }
         else
         {
             if (!db.Records.TryGetValue(path, out var entry) || entry.Excluded || !SongMetadata.HasChart(path)
                 || entry.FileId != null && entry.FileId != Identity(path))
-                throw new IOException("谱面文件夹已更改，请刷新后重新选择。");
+                throw new IOException(Loc.Get("Library.TheChartFolderHasChangedRefresh"));
         }
     }
 
@@ -43,11 +43,11 @@ internal sealed partial class ChartLibrary
         using var db = new LibraryIndex(database);
         CheckSource(db, source, category);
         CheckParent(db, parent);
-        if (Contains(source, parent)) throw new IOException("不能把文件夹移到自身或其子目录。");
+        if (Contains(source, parent)) throw new IOException(Loc.Get("Library.CannotMoveAFolderIntoItself"));
         string target = Child(parent, name);
         var affected = db.Records.Values.Where(s => Contains(source, s.Folder)).ToArray();
         if (db.Records.Values.Any(s => Contains(target, s.Folder) && !s.Excluded))
-            throw new IOException($"目标位置已有谱面记录，未覆盖：{target}");
+            throw new IOException(Loc.Format("Library.AChartEntryAlreadyExistsHere", target));
 
         CheckOccupancy(source, await activeFolder());
         ct.ThrowIfCancellationRequested();
@@ -68,7 +68,7 @@ internal sealed partial class ChartLibrary
                 }
                 var now = Manifest(source);
                 if (now.Count != originals.Count || originals.Any(pair => !now.TryGetValue(pair.Key, out var stamp) || stamp != pair.Value))
-                    throw new IOException("复制期间源目录发生变化，已取消移动。");
+                    throw new IOException(Loc.Get("Library.MoveCanceledBecauseTheSourceFolder"));
                 CheckSource(db, source, category);
                 CheckOccupancy(source, await activeFolder());
                 ct.ThrowIfCancellationRequested();
@@ -96,7 +96,7 @@ internal sealed partial class ChartLibrary
                 try { Recycle(source); }
                 catch (Exception ex)
                 {
-                    throw new IOException($"已复制到 {target}，但原目录未能移入回收站，请核对：{ex.Message}", ex);
+                    throw new IOException(Loc.Format("Library.CopiedToButTheOriginalCould", target, ex.Message), ex);
                 }
             }
             return target;
@@ -134,7 +134,7 @@ internal sealed partial class ChartLibrary
             foreach (var entry in dir.EnumerateFileSystemInfos())
             {
                 if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                    throw new IOException($"跨盘移动不支持链接：{entry.FullName}");
+                    throw new IOException(Loc.Format("Library.CannotMoveLinksAcrossDrives", entry.FullName));
                 if (entry is DirectoryInfo child) pending.Push(child);
                 result.Add(Path.GetRelativePath(source, entry.FullName), (entry is FileInfo file ? file.Length : -1, entry.LastWriteTimeUtc));
             }

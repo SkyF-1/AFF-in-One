@@ -10,16 +10,16 @@
           <views:LibraryCover CoverPath="{Binding Image}" Stretch="UniformToFill"/>
         </Border>
         <TextBlock Text="{Binding Id}" TextTrimming="CharacterEllipsis" FontSize="12"/>
-        <TextBlock IsVisible="{Binding Used}" Text="总表使用中" FontSize="11" Foreground="{DynamicResource ToolActiveForeground}"/>
-        <TextBlock IsVisible="{Binding !Used}" Text="其他图片" FontSize="11" Foreground="{DynamicResource SubtleForeground}"/>
+        <TextBlock IsVisible="{Binding Used}" Text="{DynamicResource Text.Shell.InSonglist}" FontSize="11" Foreground="{DynamicResource ToolActiveForeground}"/>
+        <TextBlock IsVisible="{Binding !Used}" Text="{DynamicResource Text.Shell.OtherImages}" FontSize="11" Foreground="{DynamicResource SubtleForeground}"/>
       </StackPanel>
     </DataTemplate>
   </Window.Resources>
   <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="{Binding $parent[Window].OffScreenMargin}">
     <views:WindowHeading Glyph="{StaticResource LibraryIcon}"/>
     <Grid Grid.Row="1" Margin="16,12" ColumnDefinitions="*,Auto" ColumnSpacing="14">
-      <TextBox Name="Filter" Watermark="搜索名称或 ID" TextChanged="OnFilter"/>
-      <CheckBox Grid.Column="1" Name="ShowAll" Content="包含其他图片" Click="OnFilter"/>
+      <TextBox Name="Filter" Watermark="{DynamicResource Text.Shell.SearchByNameOrID}" TextChanged="OnFilter"/>
+      <CheckBox Grid.Column="1" Name="ShowAll" Content="{DynamicResource Text.Shell.IncludeOtherImages}" Click="OnFilter"/>
     </Grid>
     <ListBox Name="Choices" Grid.Row="2" Margin="12,0,12,10" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
              BorderThickness="0" DoubleTapped="OnDoubleTap">
@@ -32,12 +32,12 @@
         </DataTemplate>
       </ListBox.ItemTemplate>
     </ListBox>
-    <TextBlock Grid.Row="2" Name="NoResults" HorizontalAlignment="Center" VerticalAlignment="Center" Text="没有匹配的资源" IsHitTestVisible="False"/>
+    <TextBlock Grid.Row="2" Name="NoResults" HorizontalAlignment="Center" VerticalAlignment="Center" Text="{DynamicResource Text.Shell.NoMatchingAssets}" IsHitTestVisible="False"/>
     <Border Grid.Row="3" Classes="footer">
       <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
         <TextBlock Name="Current" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-        <Button Grid.Column="1" IsCancel="True" Click="OnCancel" Content="取消"/>
-        <Button Grid.Column="2" Name="Confirm" IsDefault="True" Classes="accent" Click="OnConfirm" Content="选择"/>
+        <Button Grid.Column="1" IsCancel="True" Click="OnCancel" Content="{DynamicResource Text.Common.Cancel}"/>
+        <Button Grid.Column="2" Name="Confirm" IsDefault="True" Classes="accent" Click="OnConfirm" Content="{DynamicResource Text.Shell.Select}"/>
       </Grid>
     </Border>
   </Grid>

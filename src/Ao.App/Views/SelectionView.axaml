@@ -24,20 +24,20 @@
       <TextBlock Text="{Binding Summary}" FontSize="12" Foreground="{DynamicResource SubtleForeground}"
                  TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
       <Button Grid.Column="1" Classes="menu" Command="{Binding RefreshCommand}"
-              ToolTip.Tip="刷新选择 (Ctrl+R)" AutomationProperties.Name="刷新选择">
+              ToolTip.Tip="{DynamicResource Text.Selection.RefreshSelectionCtrlR}" AutomationProperties.Name="{DynamicResource Text.Selection.RefreshSelection}">
         <Path Classes="glyph" Data="{StaticResource RefreshIcon}" />
       </Button>
     </Grid>
     <UniformGrid x:Name="ColumnHeaders" Grid.Row="1" Classes="cells" Rows="1"
                  Background="{DynamicResource PanelHeaderBackground}" TextElement.Foreground="{DynamicResource TableHeaderForeground}">
-      <TextBlock Text="类型" />
-      <TextBlock Text="时间" />
-      <TextBlock Classes="end" Text="结束" />
-      <TextBlock Classes="coord" Text="X 起点" />
-      <TextBlock Classes="coord" Text="X 终点" />
-      <TextBlock Classes="track" Text="轨道" />
+      <TextBlock Text="{DynamicResource Text.Selection.Type}" />
+      <TextBlock Text="{DynamicResource Text.Selection.Start}" />
+      <TextBlock Classes="end" Text="{DynamicResource Text.Selection.End}" />
+      <TextBlock Classes="coord" Text="{DynamicResource Text.Selection.StartX}" />
+      <TextBlock Classes="coord" Text="{DynamicResource Text.Selection.EndX}" />
+      <TextBlock Classes="track" Text="{DynamicResource Text.Selection.Lane}" />
       <TextBlock Classes="objectId" Text="ID" />
-      <TextBlock Classes="state" Text="可变换" />
+      <TextBlock Classes="state" Text="{DynamicResource Text.Selection.Editable}" />
     </UniformGrid>
     <Border Grid.Row="2" Background="{DynamicResource SkinCornerArt}" IsHitTestVisible="False" />
     <ListBox Grid.Row="2" ItemsSource="{Binding Rows}" Background="Transparent" BorderThickness="0"
@@ -57,7 +57,7 @@
         </DataTemplate>
       </ListBox.ItemTemplate>
     </ListBox>
-    <TextBlock Grid.Row="2" IsVisible="{Binding !Rows.Count}" Text="在 A+ 中选择物件"
+    <TextBlock Grid.Row="2" IsVisible="{Binding !Rows.Count}" Text="{DynamicResource Text.Selection.SelectObjectsHint}"
                Foreground="{DynamicResource SubtleForeground}" HorizontalAlignment="Center"
                VerticalAlignment="Center" IsHitTestVisible="False" />
   </Grid>

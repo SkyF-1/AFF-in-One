@@ -14,7 +14,26 @@ public partial class App : Application
     internal InterfaceSkins InterfaceSkins => _interfaceSkins ??= new InterfaceSkins(Resources, new());
 
     /// <inheritdoc />
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        ApplyLanguage(Loc.SystemLanguage);
+    }
+
+    private ResourceDictionary? _languageResources;
+
+    internal bool ApplyLanguage(string preference)
+    {
+        if (!Loc.Apply(preference) && _languageResources != null) return false;
+        var resources = new ResourceDictionary();
+        foreach (var (key, text) in Loc.Strings)
+            resources.Add("Text." + key, text);
+        var dictionaries = Resources.MergedDictionaries;
+        if (_languageResources == null) dictionaries.Add(resources);
+        else dictionaries[dictionaries.IndexOf(_languageResources)] = resources;
+        _languageResources = resources;
+        return true;
+    }
 
     /// <inheritdoc />
     public override void OnFrameworkInitializationCompleted()
@@ -23,7 +42,8 @@ public partial class App : Application
         {
             // 浮窗独立于主窗的最小化状态，但不能维持应用的生命周期。
             desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
-            desktop.MainWindow = new MainWindow { DataContext = new MainWindowViewModel() };
+            var viewModel = new MainWindowViewModel();
+            desktop.MainWindow = new MainWindow { DataContext = viewModel };
         }
 
         base.OnFrameworkInitializationCompleted();

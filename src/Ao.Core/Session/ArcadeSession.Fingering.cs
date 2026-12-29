@@ -1,15 +1,13 @@
 using Ao.Bridge;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 using Ao.Core.Analysis.Fingering;
 
 namespace Ao.Core.Session;
 
 public sealed partial class ArcadeSession
 {
-    private bool _supportsFingeringPreview;
-
     /// <summary>预览期间皮肤或渲染器失效，宿主已撤销预览。</summary>
-    public event Action<string>? FingeringPreviewFailed;
+    public event Action<BridgeFailure>? FingeringPreviewFailed;
 
     /// <summary>临时预览同一版谱面的推荐手序。传 null 清除此连接的预览，不进入编辑历史。</summary>
     public async Task SetFingeringPreviewAsync(FingeringReport? report, CancellationToken ct)
@@ -23,12 +21,6 @@ public sealed partial class ArcadeSession
         try
         {
             if (chart != CurrentChart || chart.Ended.IsCancellationRequested) throw Changed();
-            if (!_supportsFingeringPreview)
-            {
-                if (report == null) return;
-                throw new BridgeException("手序预览需要 1.17.0 或更新的桥接补丁，请更新插件并重启 A+。");
-            }
-
             const string method = "fingering.preview";
             if (report == null)
             {

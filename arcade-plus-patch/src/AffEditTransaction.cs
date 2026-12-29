@@ -1,4 +1,5 @@
 using System;
+using Ao.Bridge;
 using System.Collections.Generic;
 using System.Linq;
 using Arcade.Aff;
@@ -60,23 +61,23 @@ namespace AFFinOne.AoBridge
 
 		public static AffTransactionPlan Plan(ArcChart chart, ObjectIdentityMap ids, JArray operations, JObject selectionPolicy)
 		{
-			if (chart == null) throw new Exception("A+ 尚未加载谱面");
-			if (operations == null || operations.Count == 0) throw new Exception("事务不包含任何操作");
+			if (chart == null) throw new BridgeFault(BridgeErrorCode.ChartNotLoaded);
+			if (operations == null || operations.Count == 0) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "事务不包含任何操作");
 			var planner = new AffTransactionPlanner(chart, ids);
 			foreach (JToken token in operations)
 			{
-				if (!(token is JObject op)) throw new Exception("operation must be an object");
+				if (!(token is JObject op)) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "operation must be an object");
 				switch (((string)op["Op"] ?? "").ToLowerInvariant())
 				{
 					case "create": planner.PlanCreate(op); break;
 					case "update": planner.PlanUpdate(op); break;
 					case "delete": planner.Delete(planner.Resolve(op, "Id"), op.Value<bool>("Cascade")); break;
 					case "move": planner.PlanMove(op); break;
-					default: throw new Exception("unknown operation: " + op["Op"]);
+					default: throw new BridgeFault(BridgeErrorCode.InvalidRequest, "unknown operation: " + op["Op"]);
 				}
 			}
 			var after = planner.PlanSelection(selectionPolicy);
-			return planner.Finish(after, "AO: 谱面编辑");
+			return planner.Finish(after, PluginText.Get("ChartEdit"));
 		}
 
 		public static AffEditCommand Clipboard(ArcChart chart, IEnumerable<ArcNote> notes, bool paste)
@@ -94,7 +95,7 @@ namespace AFFinOne.AoBridge
 				}
 				else planner.Delete(note, true);
 			}
-			return planner.Finish(after, paste ? "粘贴" : "剪切").Command;
+			return planner.Finish(after, paste ? PluginText.Get("Paste") : PluginText.Get("Cut")).Command;
 		}
 
 		private AffTransactionPlan Finish(List<ArcNote> after, string name)
@@ -104,17 +105,17 @@ namespace AFFinOne.AoBridge
 			{
 				if (!live.Contains(arc)) continue;
 				var result = Current(arc);
-				if (result.EndTiming < result.Timing) throw new Exception("Arc 结束时间不能早于开始时间");
+				if (result.EndTiming < result.Timing) throw new BridgeFault(BridgeErrorCode.InvalidArcDuration);
 				foreach (var tap in Children(arc))
 				{
 					int timing = Current(tap).Timing;
 					if (ParentOf(tap) != arc || timing < result.Timing || timing > result.EndTiming)
-						throw new Exception("ArcTap 不在所属 Arc 的时间范围内");
+						throw new BridgeFault(BridgeErrorCode.ArcTapOutOfRange);
 				}
 			}
 			foreach (var pair in values)
 				if (live.Contains(pair.Key) && pair.Value is ArcHold hold && hold.EndTiming <= hold.Timing)
-					throw new Exception("Hold 结束时间必须晚于开始时间");
+					throw new BridgeFault(BridgeErrorCode.InvalidHoldDuration);
 
 			if (refresh.Cameras) mutations.Add(Mutation.Sort(chart.Cameras));
 			foreach (var group in refresh.Timings)
@@ -126,7 +127,7 @@ namespace AFFinOne.AoBridge
 		private object Resolve(JObject op, string key)
 		{
 			if (op[key] == null || !ids.TryGetObject((long)op[key], out var value) || !live.Contains(value))
-				throw new Exception("object not found or already deleted: " + key + " " + op[key]);
+				throw new BridgeFault(BridgeErrorCode.ObjectNotFound, null, (string)op[key] ?? "");
 			return value;
 		}
 
@@ -136,19 +137,19 @@ namespace AFFinOne.AoBridge
 			if (op[key + "Ref"] != null)
 			{
 				if (op[key + "Id"] != null || !plan.CreatedByRef.TryGetValue((string)op[key + "Ref"], out value) || !live.Contains(value))
-					throw new Exception("invalid " + key + "Ref");
+					throw new BridgeFault(BridgeErrorCode.InvalidRequest, "invalid " + key + "Ref");
 			}
 			else if (op[key + "Id"] != null) value = Resolve(op, key + "Id");
 			else return null;
-			return value as T ?? throw new Exception("invalid " + key + " type");
+			return value as T ?? throw new BridgeFault(BridgeErrorCode.InvalidRequest, "invalid " + key + " type");
 		}
 
 		private void PlanCreate(JObject op)
 		{
 			string clientRef = (string)op["ClientRef"];
 			string kind = (string)op["Kind"];
-			if (string.IsNullOrEmpty(clientRef) || string.IsNullOrEmpty(kind)) throw new Exception("create requires ClientRef and Kind");
-			if (plan.CreatedByRef.ContainsKey(clientRef)) throw new Exception("duplicate ClientRef: " + clientRef);
+			if (string.IsNullOrEmpty(clientRef) || string.IsNullOrEmpty(kind)) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "create requires ClientRef and Kind");
+			if (plan.CreatedByRef.ContainsKey(clientRef)) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "duplicate ClientRef: " + clientRef);
 			var group = Reference<ArcTimingGroup>(op, "TimingGroup");
 			object created = CreateObject(op, kind, group);
 			Insert(created, group);
@@ -198,7 +199,7 @@ namespace AFFinOne.AoBridge
 
 				case "arctap":
 					ArcArc parent = Reference<ArcArc>(op, "Parent");
-					if (parent == null) throw new Exception("arctap requires an Arc parent");
+					if (parent == null) throw new BridgeFault(BridgeErrorCode.InvalidArcParent);
 					return new ArcArcTap { Timing = timing, Arc = parent };
 
 				case "timing":
@@ -241,21 +242,21 @@ namespace AFFinOne.AoBridge
 					return newGroup;
 
 				default:
-					throw new Exception("unsupported object kind: " + kind);
+					throw new BridgeFault(BridgeErrorCode.InvalidRequest, "unsupported object kind: " + kind);
 			}
 		}
 
 		private void Insert(object value, ArcTimingGroup group)
 		{
-			if (!live.Add(value)) throw new Exception("重复创建物件");
-			if (value is ArcHold hold && hold.EndTiming <= hold.Timing) throw new Exception("Hold 结束时间必须晚于开始时间");
+			if (!live.Add(value)) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "重复创建物件");
+			if (value is ArcHold hold && hold.EndTiming <= hold.Timing) throw new BridgeFault(BridgeErrorCode.InvalidHoldDuration);
 			if (value is ArcArc arc)
 			{
 				foreach (var tap in arc.ArcTaps) { tap.Arc = arc; live.Add(tap); }
 			}
 			if (value is ArcArcTap child)
 			{
-				if (child.Arc == null || !live.Contains(child.Arc)) throw new Exception("ArcTap 的父弧已失效");
+				if (child.Arc == null || !live.Contains(child.Arc)) throw new BridgeFault(BridgeErrorCode.InvalidArcParent);
 				Children(child.Arc).Add(child);
 			}
 			if (value is ArcTiming) groups[value] = group;
@@ -264,17 +265,17 @@ namespace AFFinOne.AoBridge
 
 		private void Delete(object target, bool cascade)
 		{
-			if (!live.Remove(target)) throw new Exception("重复删除物件");
+			if (!live.Remove(target)) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "重复删除物件");
 			if (target is ArcArc arc)
 			{
 				var taps = Children(arc);
-				if (!cascade && taps.Count > 0) throw new Exception("Arc has ArcTaps; cascade is required");
+				if (!cascade && taps.Count > 0) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "Arc has ArcTaps; cascade is required");
 				foreach (var tap in taps.ToArray()) Delete(tap, true);
 			}
 			if (target is ArcTimingGroup group)
 			{
 				var members = live.Where(v => !(v is ArcArcTap) && GroupOf(v) == group).ToArray();
-				if (!cascade && members.Length > 0) throw new Exception("TimingGroup is not empty; cascade is required");
+				if (!cascade && members.Length > 0) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "TimingGroup is not empty; cascade is required");
 				foreach (var member in members) Delete(member, true);
 			}
 			if (target is ArcArcTap child) Children(ParentOf(child)).Remove(child);
@@ -309,7 +310,7 @@ namespace AFFinOne.AoBridge
 					void Renumber() { for (int i = 0; i < list.Count; i++) list[i].Id = i + 1; }
 					mutations.Add(Mutation.Membership(list, timingGroup, adding, Renumber, Renumber));
 					break;
-				default: throw new Exception("unsupported object");
+				default: throw new BridgeFault(BridgeErrorCode.InvalidRequest, "unsupported object");
 			}
 		}
 
@@ -333,11 +334,11 @@ namespace AFFinOne.AoBridge
 			if (!string.IsNullOrEmpty(expected) &&
 				!string.Equals(expected, AffObjectCodec.KindOf(target), StringComparison.OrdinalIgnoreCase))
 			{
-				throw new Exception("kind mismatch: expected " + expected);
+				throw new BridgeFault(BridgeErrorCode.InvalidRequest, "kind mismatch: expected " + expected);
 			}
 
 			JObject changes = op["Changes"] as JObject;
-			if (changes == null) throw new Exception("update requires Changes");
+			if (changes == null) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "update requires Changes");
 			JObject data = changes["Data"] as JObject ?? new JObject();
 
 			if (target is ArcTap)
@@ -452,7 +453,7 @@ namespace AFFinOne.AoBridge
 			}
 			else
 			{
-				throw new Exception("cannot update object");
+				throw new BridgeFault(BridgeErrorCode.InvalidRequest, "cannot update object");
 			}
 
 			plan.UpsertedIds.Add(ids.EnsureId(target));
@@ -463,7 +464,7 @@ namespace AFFinOne.AoBridge
 			object target = Resolve(op, "Id");
 			if (op["ParentId"] != null || op["ParentRef"] != null)
 			{
-				if (!(target is ArcArcTap child)) throw new Exception("ParentId is only valid for ArcTap");
+				if (!(target is ArcArcTap child)) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "ParentId is only valid for ArcTap");
 				var parent = Reference<ArcArc>(op, "Parent");
 				var old = ParentOf(child);
 				if (old == parent) return;
@@ -476,7 +477,7 @@ namespace AFFinOne.AoBridge
 			else
 			{
 				if (!(target is ISetableTimingGroup) && !(target is ArcTiming))
-					throw new Exception("object cannot change TimingGroup");
+					throw new BridgeFault(BridgeErrorCode.InvalidRequest, "object cannot change TimingGroup");
 				var old = GroupOf(target);
 				var next = Reference<ArcTimingGroup>(op, "TimingGroup");
 				if (old == next) return;
@@ -507,11 +508,11 @@ namespace AFFinOne.AoBridge
 					foreach (JToken token in policy["Ids"] as JArray ?? new JArray())
 					{
 						if (!ids.TryGetObject((long)token, out var value) || !(value is ArcNote note) || !live.Contains(note))
-							throw new Exception("待选择的物件已失效");
+							throw new BridgeFault(BridgeErrorCode.InvalidSelection);
 						result.Add(note);
 					}
 					return result;
-				default: throw new Exception("unknown selection mode: " + mode);
+				default: throw new BridgeFault(BridgeErrorCode.InvalidRequest, "unknown selection mode: " + mode);
 			}
 		}
 
@@ -624,7 +625,7 @@ namespace AFFinOne.AoBridge
 		private static int RequiredInt(JObject obj, string name)
 		{
 			JToken token = obj[name];
-			if (token == null) throw new Exception("missing integer field: " + name);
+			if (token == null) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "missing integer field: " + name);
 			return (int)token;
 		}
 
@@ -637,9 +638,9 @@ namespace AFFinOne.AoBridge
 		private static float RequiredFloat(JObject obj, string name)
 		{
 			JToken token = obj[name];
-			if (token == null) throw new Exception("missing number field: " + name);
+			if (token == null) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "missing number field: " + name);
 			float value = (float)token;
-			if (float.IsNaN(value) || float.IsInfinity(value)) throw new Exception("invalid number: " + name);
+			if (float.IsNaN(value) || float.IsInfinity(value)) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "invalid number: " + name);
 			return value;
 		}
 
@@ -651,7 +652,7 @@ namespace AFFinOne.AoBridge
 
 		private static void RequireTrack(int track)
 		{
-			if (track < 0 || track > 5) throw new Exception("Track must be between 0 and 5");
+			if (track < 0 || track > 5) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "Track must be between 0 and 5");
 		}
 
 		private sealed class SceneSnapshot

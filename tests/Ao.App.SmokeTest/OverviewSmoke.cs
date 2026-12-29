@@ -6,7 +6,7 @@ using System.Text.Json;
 using Ao.App.ViewModels;
 using Ao.App.Views;
 using Ao.Bridge;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 using Ao.Core.Session;
 using Ao.Core.Navigation;
 using Avalonia;
@@ -777,13 +777,14 @@ internal static class OverviewSmoke
                     if (Unsupported && method.StartsWith("navigation."))
                     {
                         await writer.WriteLineAsync(JsonSerializer.Serialize(new { Id = request.GetProperty("Id").GetInt64(),
-                            Ok = false, Error = "unknown method: " + method }, Wire.Options));
+                            Ok = false, ErrorCode = "UnknownMethod", ErrorArgs = new[] { method }, Diagnostic = "診断" }, Wire.Options));
                         continue;
                     }
                     object result;
                     switch (method)
                     {
-                        case "chart.info": result = new AffChartInfo { ChartId = ChartId, Revision = Revision, ChartLoaded = Loaded, SessionIsolation = true }; break;
+                        case "ping": result = new { Version = Wire.Version, Tick = 1L, Ready = true }; break;
+                        case "chart.info": result = new AffChartInfo { ChartId = ChartId, Revision = Revision, ChartLoaded = Loaded, SessionIsolation = true, TransactionReceipts = true, BatchChildren = true, FingeringPreview = true }; break;
                         case "selection.get": result = new SelectionSnapshot { ChartId = ChartId, Revision = Revision, ChartLoaded = Loaded }; break;
                         case "selection.range":
                             var args = request.GetProperty("Params");

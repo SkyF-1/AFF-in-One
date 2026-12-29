@@ -70,32 +70,51 @@ public sealed record ChartStatisticsSnapshot(
     IReadOnlyList<ChartObjectSnapshot> Objects);
 
 /// <summary>树形统计中的一个节点。</summary>
-/// <param name="Name">显示名。</param>
+/// <param name="NameKey">显示名资源键。</param>
 /// <param name="ObjectCount">物件数量（AFF 语句数）。</param>
 /// <param name="NoteCount">物量（A+ 判定点数量）。</param>
 /// <param name="Children">子节点。</param>
 public sealed record StatisticsTreeNode(
-    string Name,
+    string NameKey,
     long ObjectCount,
     long NoteCount,
-    IReadOnlyList<StatisticsTreeNode> Children);
+    IReadOnlyList<StatisticsTreeNode> Children)
+{
+    /// <summary>显示名。</summary>
+    public string Name => Loc.Get(NameKey);
+}
 
 /// <summary>分布表中的一行。</summary>
-/// <param name="Label">行名。</param>
+/// <param name="LabelKey">行名资源键或原始曲线类型。</param>
 /// <param name="Primary">第一列的数值。</param>
 /// <param name="Secondary">第二列的数值；没有第二列时为 <c>null</c>。</param>
-public sealed record StatisticsDistributionItem(string Label, long Primary, long? Secondary);
+/// <param name="Argument">轨道或颜色编号。</param>
+/// <param name="IsLiteral">曲线类型等原始字段直接展示。</param>
+public sealed record StatisticsDistributionItem(string LabelKey, long Primary, long? Secondary,
+    int? Argument = null, bool IsLiteral = false)
+{
+    /// <summary>行名。</summary>
+    public string Label => IsLiteral ? LabelKey : Argument is int value ? Loc.Format(LabelKey, value) : Loc.Get(LabelKey);
+}
 
 /// <summary>一个分布分组。</summary>
-/// <param name="Title">分组标题。</param>
-/// <param name="PrimaryLabel">第一列标题。</param>
-/// <param name="SecondaryLabel">第二列标题；为 <c>null</c> 时不显示第二列。</param>
+/// <param name="TitleKey">分组标题资源键。</param>
+/// <param name="PrimaryLabelKey">第一列标题资源键。</param>
+/// <param name="SecondaryLabelKey">第二列标题资源键；为 <c>null</c> 时不显示第二列。</param>
 /// <param name="Items">数据行。</param>
 public sealed record StatisticsDistribution(
-    string Title,
-    string PrimaryLabel,
-    string? SecondaryLabel,
-    IReadOnlyList<StatisticsDistributionItem> Items);
+    string TitleKey,
+    string PrimaryLabelKey,
+    string? SecondaryLabelKey,
+    IReadOnlyList<StatisticsDistributionItem> Items)
+{
+    /// <summary>分组标题。</summary>
+    public string Title => Loc.Get(TitleKey);
+    /// <summary>第一列标题。</summary>
+    public string PrimaryLabel => Loc.Get(PrimaryLabelKey);
+    /// <summary>第二列标题。</summary>
+    public string? SecondaryLabel => SecondaryLabelKey == null ? null : Loc.Get(SecondaryLabelKey);
+}
 
 /// <summary>谱面统计报告：供任意前端直接展示的不可变结果。</summary>
 /// <param name="Title">谱面标题；AFF 元信息中没有时为空。</param>

@@ -32,10 +32,11 @@ internal static class WorkspaceSmoke
             menu.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent));
             return menu;
         }
-        void Apply(string name)
+        void Apply(object key)
         {
             var item = OpenMenu("LayoutsMenuItem").Items.OfType<MenuItem>().Single(i =>
-                i.Header is TextBlock label && label.Text == name);
+                Equals(i.CommandParameter, key));
+            item.Header = "Translated label";
             item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Layout();
         }
@@ -69,8 +70,13 @@ internal static class WorkspaceSmoke
             previous.Workspace.Layouts.Count == 0);
         WindowLifecycleSmoke.DisposeModel(previous);
 
-        check("拒绝空白和预设名", main.SaveCurrentLayout(" ") != null &&
-            main.SaveCurrentLayout(MainWindowViewModel.StandardLayout) != null);
+        check("拒绝空白布局名", main.SaveCurrentLayout(" ") != null);
+        string sameName = MainWindowViewModel.PresetName(LayoutPreset.Standard);
+        check("同名预设和自定义布局可以共存", main.SaveCurrentLayout(sameName) == null);
+        Apply(LayoutPreset.Standard);
+        check("预设命令独立于标题和同名自定义布局", !edit.IsFloating && !model.HasLeftPanel);
+        Apply(sameName);
+        check("同名自定义布局可以单独应用和删除", edit.IsFloating && model.DeleteLayout(sameName) == null);
         var save = Manage();
         WindowLifecycleSmoke.Preview(save, "workspace-layouts");
         save.FindControl<TextBox>("LayoutName")!.Text = "  多窗  ";
@@ -81,7 +87,7 @@ internal static class WorkspaceSmoke
         check("对话框立即保存命名布局，包含正在显示的浮窗位置", !save.IsVisible && warning == null &&
             saved.Layouts["多窗"].Panels.Count(p => p.IsFloating && p.FloatingWindow != null) == 3);
 
-        Apply(MainWindowViewModel.FullLayout);
+        Apply(LayoutPreset.Full);
         check("完整工作区收回浮窗，保留主窗口位置", !desktop.Windows.OfType<FloatingPanelWindow>().Any() &&
             model.Panels.All(p => p.IsOpen && !p.IsFloating) && main.Position == mainPosition);
         var areaGrid = main.FindControl<Grid>("DockArea")!;
@@ -97,12 +103,12 @@ internal static class WorkspaceSmoke
         areaGrid.RowDefinitions[2].Height = new GridLength(220);
         grid.ColumnDefinitions[4].Width = new GridLength(369);
         check("保存自定义分隔条", main.SaveCurrentLayout("A") == null);
-        Apply(MainWindowViewModel.StandardLayout);
+        Apply(LayoutPreset.Standard);
         check("标准编辑还原默认宽度并收起工程与日志", grid.ColumnDefinitions[4].Width.Value == 320 &&
               !model.HasLeftPanel && !model.HasBottomPanel);
         Apply("A");
         check("重新应用命名布局恢复分隔条", grid.ColumnDefinitions[4].Width.Value == 369 && model.HasLeftPanel);
-        Apply(MainWindowViewModel.CompactLayout);
+        Apply(LayoutPreset.Compact);
         var compact = EditWindow();
         WindowLifecycleSmoke.Preview(compact, "workspace-compact");
         var pin = compact.GetVisualDescendants().OfType<ToggleButton>().Single(b => b.Classes.Contains("panelButton"));

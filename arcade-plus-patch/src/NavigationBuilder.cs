@@ -1,4 +1,5 @@
 using System;
+using Ao.Bridge;
 using System.Collections.Generic;
 using System.Linq;
 using Arcade.Compose;
@@ -53,7 +54,7 @@ namespace AFFinOne.AoBridge
 
         public static JObject Seek(string chartId, JObject parameters)
         {
-            if ((string)parameters["ChartId"] != chartId) throw new Exception("stale_chart");
+            if ((string)parameters["ChartId"] != chartId) throw new BridgeFault(BridgeErrorCode.ChartChanged);
             ArcGameplayManager game = ArcGameplayManager.Instance;
             int requested = parameters.Value<int>("Timing");
             game.ChartTiming = Math.Max(-game.ChartAudioOffset, Math.Min(game.Length - game.ChartAudioOffset, requested));
@@ -63,7 +64,7 @@ namespace AFFinOne.AoBridge
 
         public static JObject SetVelocity(string chartId, JObject parameters)
         {
-            if ((string)parameters["ChartId"] != chartId) throw new Exception("stale_chart");
+            if ((string)parameters["ChartId"] != chartId) throw new BridgeFault(BridgeErrorCode.ChartChanged);
             int value = Math.Max(30, Math.Min(195, parameters.Value<int>("NoteVelocity")));
             if (ArcTimingManager.Instance.SettingVelocity != value) ArcTimingManager.Instance.SettingVelocity = value;
             return new JObject { ["ChartId"] = chartId, ["NoteVelocity"] = ArcTimingManager.Instance.SettingVelocity };
@@ -271,10 +272,10 @@ namespace AFFinOne.AoBridge
         {
             string requestedVersion = (string)parameters["Version"];
             Skin(null);
-            if (version != requestedVersion) throw new Exception("skin_changed");
+            if (version != requestedVersion) throw new BridgeFault(BridgeErrorCode.SkinChanged);
             string name = (string)parameters["Name"];
             Asset asset;
-            if (name == null || !assets.TryGetValue(name, out asset)) throw new Exception("unknown skin asset");
+            if (name == null || !assets.TryGetValue(name, out asset)) throw new BridgeFault(BridgeErrorCode.SkinAssetMissing);
             // 外部图片可能已由 A+ 标成不可读。只在皮肤变化时进行有界 GPU 回读，不运行游戏 Shader。
             Rect crop = asset.Rect;
             float scale = Math.Min(1f, 512f / Math.Max(crop.width, crop.height));

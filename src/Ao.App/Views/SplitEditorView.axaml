@@ -21,7 +21,7 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <TextBlock Text="新段形状为 s，ArcTap 按时间归入对应新段。"
+      <TextBlock Text="{DynamicResource Text.Edit.SplitCurveHint}"
                  TextWrapping="Wrap" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
     </StackPanel>
   </ScrollViewer>

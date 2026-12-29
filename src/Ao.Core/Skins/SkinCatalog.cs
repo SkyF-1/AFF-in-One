@@ -46,10 +46,10 @@ public sealed class SkinCatalog
     /// <summary>按清单 ID 加载皮肤。缺失或无有效副本时抛出 FileNotFoundException。</summary>
     public SkinPackage Load(string id)
     {
-        if (!IsValidId(id)) throw new InvalidDataException("皮肤 ID 无效。");
+        if (!IsValidId(id)) throw new InvalidDataException(Loc.Get("Skin.InvalidSkinID"));
         foreach (var item in Scan())
             if (item.Entry.Id == id) return item.Package;
-        throw new FileNotFoundException("所选皮肤不存在或已损坏。");
+        throw new FileNotFoundException(Loc.Get("Skin.SelectedSkinIsMissingOrDamaged"));
     }
 
     private IEnumerable<(SkinEntry Entry, SkinPackage Package)> Scan()
@@ -94,9 +94,9 @@ public sealed class SkinCatalog
     {
         SkinPackage skin = SkinReader.Read(sourcePath, out var bytes);
         if (expectedId != null && expectedId != skin.Id)
-            throw new InvalidDataException("所选皮肤在确认期间已改变，请重新选择。");
+            throw new InvalidDataException(Loc.Get("Skin.TheSkinChangedDuringConfirmationSelect"));
         var existing = Discover().FirstOrDefault(entry => entry.Id == skin.Id);
-        if (existing != null && !overwrite) throw new IOException("已安装相同 ID 的皮肤，请确认是否更新。");
+        if (existing != null && !overwrite) throw new IOException(Loc.Get("Skin.ConfirmUpdate"));
 
         Directory.CreateDirectory(UserFolder);
         CheckFolder();
@@ -109,7 +109,7 @@ public sealed class SkinCatalog
             using (output) output.Write(bytes);
             // 即使允许更新，也只替换确实在此目录下发现的、ID 匹配的有效包。
             if (existing is { CanRemove: true }) CheckInstalled(existing);
-            else if (File.Exists(target)) throw new IOException($"已有同名文件，请先移走该文件再导入。{target}");
+            else if (File.Exists(target)) throw new IOException(Loc.Format("Skin.AFileWithThisNameExists", target));
             File.Move(temporary, target, overwrite: existing is { CanRemove: true });
         }
         finally { File.Delete(temporary); }
@@ -126,20 +126,20 @@ public sealed class SkinCatalog
     private void CheckFolder()
     {
         if (File.GetAttributes(UserFolder).HasFlag(FileAttributes.ReparsePoint))
-            throw new IOException("不能通过链接更改皮肤目录。");
+            throw new IOException(Loc.Get("Skin.CannotModifyTheSkinFolderThrough"));
     }
 
     private void CheckInstalled(SkinEntry entry)
     {
         if (!entry.CanRemove || !FileNames.Equals(Path.GetDirectoryName(entry.FilePath), UserFolder) ||
             !FileNames.Equals(Path.GetFullPath(entry.FilePath), entry.FilePath))
-            throw new IOException("只能更改用户目录中的皮肤。");
+            throw new IOException(Loc.Get("Skin.OnlySkinsInTheUserFolder"));
         CheckFolder();
         try
         {
             if (Entry(Read(entry.FilePath), entry.FilePath, true) == entry) return;
         }
         catch (InvalidDataException) { }
-        throw new IOException("皮肤文件已更改，请刷新列表后重试。");
+        throw new IOException(Loc.Get("Skin.SkinFileChangedRefreshTheList"));
     }
 }

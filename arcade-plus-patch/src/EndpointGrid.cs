@@ -26,7 +26,7 @@ namespace AFFinOne.AoBridge
             AdeGridManager grid = AdeGridManager.Instance;
             AdeCursorManager cursor = AdeCursorManager.Instance;
             if (grid == null || grid.VerticalPanel == null || cursor == null || Refresh == null || SetWall == null)
-                throw new InvalidOperationException("当前 A+ 无法显示坐标网格");
+                throw new InvalidOperationException(PluginText.Get("GridUnavailable"));
 
             // A+ 每帧先按轨道光标更新面板。保留它最近一次给出的位置，松键时归还。
             Vector3 position = grid.VerticalPanel.localPosition;

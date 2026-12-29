@@ -77,7 +77,7 @@ public partial class PanelHost : UserControl
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Trace.TraceWarning($"复制日志失败：{ex.Message}");
+            System.Diagnostics.Trace.TraceWarning(Loc.Format("Window.CouldNotCopyLog", ex.Message));
         }
         finally
         {
@@ -86,7 +86,6 @@ public partial class PanelHost : UserControl
 
         if (CopyLogButton.DataContext != log || !this.IsAttachedToVisualTree()) return;
         CopyLogButton.Classes.Add(copied ? "copied" : "failed");
-        ToolTip.SetTip(CopyLogButton, copied ? "已复制全部日志" : "复制失败，请重试");
         _copyFeedback = DispatcherTimer.RunOnce(ResetCopyFeedback, TimeSpan.FromSeconds(1.6));
     }
 
@@ -96,7 +95,6 @@ public partial class PanelHost : UserControl
         _copyFeedback = null;
         CopyLogButton.Classes.Remove("copied");
         CopyLogButton.Classes.Remove("failed");
-        ToolTip.SetTip(CopyLogButton, "复制全部日志");
     }
 
     private void OnHeaderPointerPressed(object? sender, PointerPressedEventArgs e)

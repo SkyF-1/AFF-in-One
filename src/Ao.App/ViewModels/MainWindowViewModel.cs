@@ -5,7 +5,7 @@ using System.Net.NetworkInformation;
 using Ao.App.Settings;
 using Ao.App.Shortcuts;
 using Ao.Bridge;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 using Ao.Core;
 using Ao.Core.Analysis;
 using Ao.Core.Editing;
@@ -63,7 +63,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
 
     private AoPreferences _preferences;
     private string? _lastRecordedAffPath;
-    private string _statusText = "未连接";
     private bool _isConnected;
     private bool _busy;
     private DockPosition? _dropTarget;
@@ -74,6 +73,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         _stopping = _lifetime.Token;
         _preferencesStore = new PreferencesStore(SettingsPaths.PreferencesFile);
         _preferences = _preferencesStore.Load(out string? preferencesWarning);
+        ApplyLanguage(_preferences.Appearance.Language);
         ApplyTheme(_preferences.Appearance.Theme);
 
         _workspace = WorkspaceStore.Load(SettingsPaths.WorkspaceFile, out string? workspaceWarning);
@@ -136,15 +136,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
 
         Panels = new ObservableCollection<PanelViewModel>
         {
-            new("project", "工程", Project, DockPosition.Left, this),
-            new("selection", "选中物件", Selection, DockPosition.Center, this),
-            new("edit", "编辑", Edit, DockPosition.Right, this),
-            new("log", "日志", Log, DockPosition.Bottom, this),
-            new("overview", "谱面导览", Overview, DockPosition.FarRight, this)
+            new("project", "Workspace.Project", Project, DockPosition.Left, this),
+            new("selection", "Workspace.Selection", Selection, DockPosition.Center, this),
+            new("edit", "Common.Edit", Edit, DockPosition.Right, this),
+            new("log", "Toolbar.Log", Log, DockPosition.Bottom, this),
+            new("overview", "Shortcuts.Overview", Overview, DockPosition.FarRight, this)
         };
 
         TogglePanelCommand = new RelayCommand<PanelViewModel>(TogglePanel);
-        ResetLayoutCommand = new RelayCommand(() => ApplyLayout(StandardLayout));
+        ResetLayoutCommand = new RelayCommand(() => ApplyLayout(LayoutPreset.Standard));
         CycleThemeCommand = new RelayCommand(CycleTheme);
         OpenFolderCommand = new RelayCommand(OpenFolder);
         ExitCommand = new RelayCommand(() => ExitRequested?.Invoke(this, EventArgs.Empty));
@@ -153,7 +153,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         RefreshRecentMenus();
         RefreshEditShortcuts();
 
-        Log.Append("就绪。");
+        Log.Append(Loc.Get("Workspace.Ready"));
         if (preferencesWarning != null) Log.Append(preferencesWarning);
         if (workspaceWarning != null) Log.Append(workspaceWarning);
         if (recentWarning != null) Log.Append(recentWarning);
@@ -224,7 +224,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         _ = PushShortcutConfigAsync();
     }
 
-    private void OnSessionLog(string message) => PostWhileRunning(() => Log.Append(message));
+    private void OnSessionLog(SessionNotice notice) => PostWhileRunning(() => Log.Append(BridgeText.Describe(notice)));
 
     private void PostChartAction(Action action)
     {
@@ -244,33 +244,48 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
     private async Task SetPointerToolAsync(PointerToolMode mode)
     {
         try { await _session.SetPointerToolAsync(mode, _stopping); }
-        catch (Exception ex) { Log.Append($"切换操作方式失败：{ex.Message}"); }
+        catch (Exception ex) { Log.Append(Loc.Format("Workspace.CouldNotSwitchTools", BridgeText.Describe(ex))); }
     }
 
     private async Task ApplyPointerSplitAsync(PointerSplitRequest request)
     {
         if (!await TryEnterEditAsync()) return;
+        string? errorCode = null;
         string? error = null;
         try
         {
-            if (Busy) { error = "请先结束当前编辑操作。"; return; }
-            EditOutcome outcome = await _editService.ApplyPointerSplitAsync(request, _stopping);
-            error = outcome.Error;
+            EditOutcome outcome = Busy ? EditOutcome.Fail(EditErrorCode.Busy)
+                : await _editService.ApplyPointerSplitAsync(request, _stopping);
+            if (!outcome.Success)
+            {
+                errorCode = outcome.ErrorCode.ToString();
+                error = EditMessages.Describe(outcome.Error);
+                if (outcome.ErrorCode == EditErrorCode.Busy) return;
+            }
             Log.Append(outcome.Success
-                ? $"切分：处理 {outcome.Applied} 个物件，生成 {outcome.Created} 段。"
-                : $"切分失败：{outcome.Error}");
+                ? Loc.Format("Workspace.SplitCompleteObjectsSegments", outcome.Applied, outcome.Created)
+                : Loc.Format("Workspace.SplitFailed", error));
         }
-        catch (UnknownEditResultException ex) { error = ex.Message; Log.Append(error); }
-        catch (Exception ex) { error = ex.Message; Log.Append($"切分失败：{error}"); }
+        catch (Exception ex)
+        {
+            errorCode = ex switch
+            {
+                EditValidationException validation => validation.Error.Code.ToString(),
+                BridgeException bridge => bridge.Code.ToString(),
+                _ => nameof(BridgeErrorCode.Unknown)
+            };
+            error = EditMessages.Describe(ex);
+            Log.Append(ex is UnknownEditResultException ? error : Loc.Format("Workspace.SplitFailed", error));
+        }
         finally
         {
             _editGate.Release();
             try
             {
                 if (!_stopping.IsCancellationRequested && request.Snapshot.ChartId == _session.CurrentChart?.ChartId)
-                    await _session.CompletePointerSplitAsync(request.RequestId, error, _stopping);
+                    await _session.CompletePointerSplitAsync(request.RequestId, errorCode, error, _stopping);
             }
-            catch (Exception ex) { Log.Append($"切分状态同步失败：{ex.Message}"); }
+            catch (Exception ex) { Log.Append(Loc.Format("Workspace.CouldNotSyncSplitStatus", BridgeText.Describe(ex))); }
         }
     }
 
@@ -405,14 +420,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
     public WorkspaceState Workspace => _workspace;
 
     /// <summary>状态栏文字。</summary>
-    public string StatusText
+    public string StatusText => _session.Connection switch
     {
-        get => _statusText;
-        private set { if (Set(ref _statusText, value)) OnPropertyChanged(nameof(ConnectLabel)); }
-    }
+        ConnectionState.Connecting => Loc.Get("Workspace.Connecting"),
+        ConnectionState.Reconnecting => Loc.Get("Workspace.Reconnecting"),
+        ConnectionState.Connected when _session.IsSynchronizing => Loc.Get("Workspace.Syncing"),
+        ConnectionState.Connected when _session.IsLoading => Loc.Get("Workspace.Loading"),
+        ConnectionState.Connected => Loc.Get("Workspace.Connected"),
+        _ => Loc.Get("Workspace.Disconnected")
+    };
 
     /// <summary>工具栏连接按钮。</summary>
-    public string ConnectLabel => StatusText == "连接中…" ? StatusText : "连接 A+";
+    public string ConnectLabel => _session.Connection == ConnectionState.Connecting ? StatusText : Loc.Get("Workspace.ConnectArcade");
 
     /// <summary>当前是否已连接。</summary>
     public bool IsConnected
@@ -433,14 +452,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
     }
 
     /// <summary>协议版本，显示在状态栏。</summary>
-    public string VersionText => $"协议 {Ao.Bridge.Wire.Version}";
+    public string VersionText => Loc.Format("Workspace.Protocol", Ao.Bridge.Wire.Version);
 
     /// <summary>当前主题按钮的文案。</summary>
     public string ThemeLabel => _preferences.Appearance.Theme switch
     {
-        ThemePreference.Light => "主题：浅色",
-        ThemePreference.Dark => "主题：深色",
-        _ => "主题：跟随系统"
+        ThemePreference.Light => Loc.Get("Workspace.ThemeLight"),
+        ThemePreference.Dark => Loc.Get("Workspace.ThemeDark"),
+        _ => Loc.Get("Workspace.ThemeSystem")
     };
 
     /// <summary>拖动时是否高亮左侧区域。</summary>
@@ -495,7 +514,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             await _session.DisposeAsync();
             IsConnected = false;
             Tool = PointerToolMode.Select;
-            StatusText = "未连接";
+            OnPropertyChanged(nameof(StatusText));
+            OnPropertyChanged(nameof(ConnectLabel));
         }
     }
 
@@ -675,12 +695,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         AoPreferences updated = preferences.Clone();
         updated.Normalize();
 
-        string? navigationConflict = Ao.Core.Navigation.NavigationShortcutCatalog.FindConflict(updated.Shortcuts.Navigation);
-        if (navigationConflict != null) return navigationConflict;
+        if (Ao.Core.Navigation.NavigationShortcutCatalog.FindConflict(updated.Shortcuts.Navigation) is { } conflict)
+            return ShortcutSettingsViewModel.DescribeConflict(conflict);
         string? error = _preferencesStore.Save(updated);
-        if (error != null) return $"保存首选项失败：{error}";
+        if (error != null) return Loc.Format("Workspace.CouldNotSavePreferences", error);
 
         _preferences = updated;
+        if (ApplyLanguage(updated.Appearance.Language)) RefreshLanguage();
         Overview.ConfigureNavigation(updated.Shortcuts.Navigation);
         ApplyTheme(updated.Appearance.Theme);
         ApplySkin(updated.Appearance.Skin);
@@ -692,7 +713,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         RefreshEditShortcuts();
         _ = PushClipboardModeAsync();
         _ = PushShortcutConfigAsync();
-        if (logSuccess) Log.Append("首选项已保存。");
+        if (logSuccess) Log.Append(Loc.Get("Workspace.PreferencesSaved"));
         return null;
     }
 
@@ -766,7 +787,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         _workspace.Panels = CapturePanels();
 
         string? error = WorkspaceStore.Save(SettingsPaths.WorkspaceFile, _workspace);
-        if (error != null) Log.Append($"保存窗口布局失败：{error}");
+        if (error != null) Log.Append(Loc.Format("Workspace.CouldNotSaveWindowLayout", error));
     }
 
     private enum ArcadeStartState
@@ -813,13 +834,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
 
         if (IsBridgePortListening(_preferences.Connection.Port) || IsProcessRunning(processName))
         {
-            Log.Append("检测到 Arcade-plus 已在运行，跳过启动。");
+            Log.Append(Loc.Get("Startup.ArcadePlusIsAlreadyRunning"));
             return ArcadeStartState.AlreadyRunning;
         }
 
         if (!IsValidArcadePath(path))
         {
-            Log.Append($"未启动 Arcade-plus：路径无效或不存在（{path}）。请在“文件 → 首选项…”中重新选择。");
+            Log.Append(Loc.Format("Startup.InvalidExecutablePath", path));
             return ArcadeStartState.NotRunning;
         }
 
@@ -839,11 +860,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             using Process? process = Process.Start(info);
             if (process == null)
             {
-                Log.Append("启动 Arcade-plus 失败：系统没有返回进程信息。");
+                Log.Append(Loc.Get("Startup.MissingProcess"));
                 return ArcadeStartState.NotRunning;
             }
 
-            Log.Append($"已启动 Arcade-plus（PID {process.Id}，+{stopwatch.ElapsedMilliseconds} ms）：{path}");
+            Log.Append(Loc.Format("Startup.StartedArcadePlusPIDMs", process.Id, stopwatch.ElapsedMilliseconds, path));
 
             // 只做一次很短的崩溃检查；正常初始化交给后续 ping 等待。
             try
@@ -873,7 +894,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
                         // 忽略退出码读取失败。
                     }
 
-                    Log.Append($"Arcade-plus 启动后立即退出（退出码 {exitCode}）。请检查运行环境或安全软件拦截。");
+                    Log.Append(Loc.Format("Startup.ArcadePlusExitedImmediatelyCodeCheck", exitCode));
                     return ArcadeStartState.NotRunning;
                 }
             }
@@ -886,7 +907,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         }
         catch (Exception ex)
         {
-            Log.Append($"启动 Arcade-plus 失败：{ex.Message}");
+            Log.Append(Loc.Format("Startup.CouldNotStartArcadePlus", BridgeText.Describe(ex)));
             return ArcadeStartState.NotRunning;
         }
     }
@@ -907,29 +928,30 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             : TimeSpan.FromSeconds(8);
 
         if (state == ArcadeStartState.Launched)
-            Log.Append($"等待 Arcade-plus 主线程就绪（{host}:{port}，最多 60 秒）…");
+            Log.Append(Loc.Format("Startup.WaitingForConnection", host, port));
 
-        PingInfo? ping = await BridgeProbe.WaitForReadyAsync(host, port, timeout, cancellationToken);
+        PingInfo? ping;
+        try { ping = await BridgeProbe.WaitForReadyAsync(host, port, timeout, cancellationToken); }
+        catch (BridgeException ex) when (ex.Code == BridgeErrorCode.ProtocolMismatch)
+        {
+            Log.Append(BridgeText.Describe(ex));
+            return;
+        }
         if (cancellationToken.IsCancellationRequested) return;
 
         if (ping == null)
         {
-            Log.Append($"Arcade-plus 未在 {timeout.TotalSeconds:0} 秒内响应。请确认选择的是带 BepInEx 补丁的目录，且日志中出现 “AO bridge listening”。");
+            Log.Append(Loc.Format("Startup.NoResponseFromArcadePlusAfter", timeout.TotalSeconds));
             return;
         }
 
-        string readyNote = ping.Ready switch
-        {
-            true => "，编辑器已就绪",
-            false => "，编辑器尚未就绪（连接后打开工程会自动刷新）",
-            null => "（旧版补丁，无就绪标志）"
-        };
-        Log.Append($"Arcade-plus 主线程已响应（+{stopwatch.ElapsedMilliseconds} ms{readyNote}）。");
+        string readyNote = ping.Ready ? Loc.Get("Startup.EditorReady") : Loc.Get("Startup.EditorNotReady");
+        Log.Append(Loc.Format("Startup.ArcadePlusRespondedMs", stopwatch.ElapsedMilliseconds, readyNote));
 
         if (_session.IsConnected) return;
 
         const int startupTimeoutMs = 10000;
-        string? lastError = null;
+        Exception? lastError = null;
 
         for (int attempt = 1; attempt <= 3 && !cancellationToken.IsCancellationRequested; attempt++)
         {
@@ -938,10 +960,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             lastError = await TryConnectAsync(startupTimeoutMs);
             if (lastError == null)
             {
-                Log.Append($"启动连接完成（+{stopwatch.ElapsedMilliseconds} ms）。");
+                Log.Append(Loc.Format("Startup.StartupConnectionEstablishedMs", stopwatch.ElapsedMilliseconds));
                 return;
             }
 
+            if (lastError is BridgeException { Code: BridgeErrorCode.ProtocolMismatch }) break;
             if (attempt < 3)
             {
                 try
@@ -956,7 +979,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         }
 
         if (!cancellationToken.IsCancellationRequested && lastError != null)
-            Log.Append($"启动后连接失败：{lastError}");
+            Log.Append(Loc.Format("Startup.StartupConnectionFailed", BridgeText.Describe(lastError)));
     }
 
     /// <summary>
@@ -971,18 +994,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
 
         if (last == null)
         {
-            Log.Append("启动设置：没有可打开的上次谱面。");
+            Log.Append(Loc.Get("Startup.NoRecentChartToReopen"));
             return;
         }
 
         if (!TryParseDifficulty(last.AffPath, out int difficulty))
         {
-            Log.Append($"启动设置：上次谱面不是可打开的 0.aff–4.aff（{last.AffPath}）。");
+            Log.Append(Loc.Format("Startup.TheLastChartIsNotNamed", last.AffPath));
             return;
         }
 
         string folder = Path.GetDirectoryName(last.AffPath)!;
-        Log.Append($"启动设置：正在打开上次编辑的谱面 {last.AffPath}…");
+        Log.Append(Loc.Format("Startup.ReopeningTheLastChart", last.AffPath));
 
         const int maxAttempts = 20;
         var libraryBpm = await LibraryBpmAsync(folder);
@@ -993,15 +1016,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             try
             {
                 OpenChartResult result = await _session.OpenChartAsync(folder, difficulty, cancellationToken, libraryBpm);
-                Log.Append($"已请求 Arcade-plus 打开 {result.AffPath ?? last.AffPath}。");
+                Log.Append(Loc.Format("Startup.AskedArcadePlusToOpen", result.AffPath ?? last.AffPath));
                 return;
             }
             catch (UnknownEditResultException ex)
             {
-                Log.Append(ex.Message);
+                Log.Append(BridgeText.Describe(ex));
                 return;
             }
-            catch (BridgeException ex) when (attempt < maxAttempts && IsEditorPending(ex.Message))
+            catch (BridgeException ex) when (attempt < maxAttempts && IsEditorPending(ex))
             {
                 try
                 {
@@ -1012,28 +1035,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
                     return;
                 }
             }
-            catch (BridgeException ex)
-            {
-                Log.Append(ex.Message.Contains("unknown method", StringComparison.OrdinalIgnoreCase)
-                    ? "打开上次谱面失败：Arcade-plus 的桥接补丁版本过旧，请更新 BepInEx 插件。"
-                    : $"打开上次谱面失败：{ex.Message}");
-                return;
-            }
             catch (OperationCanceledException)
             {
                 return;
             }
             catch (Exception ex)
             {
-                Log.Append($"打开上次谱面失败：{ex.Message}");
+                Log.Append(Loc.Format("Startup.CouldNotReopenTheLastChart", BridgeText.Describe(ex)));
                 return;
             }
         }
     }
 
-    private static bool IsEditorPending(string message)
-        => message.Contains("尚未就绪", StringComparison.Ordinal) ||
-           message.Contains("正在加载谱面", StringComparison.Ordinal);
+    internal static bool IsEditorPending(BridgeException error) =>
+        error is not UnknownEditResultException && error.TransactionState != TransactionState.Unknown &&
+        error.Code is BridgeErrorCode.EditorNotReady or BridgeErrorCode.ChartLoading;
 
     private static bool IsValidArcadePath(string path)
         => !string.IsNullOrWhiteSpace(path)
@@ -1099,11 +1115,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
 
     private async Task ConnectAsync()
     {
-        string? error = await TryConnectAsync(_preferences.Connection.TimeoutMs);
-        if (error != null) Log.Append(error);
+        Exception? error = await TryConnectAsync(_preferences.Connection.TimeoutMs);
+        if (error != null)
+            Log.Append(error is TimeoutException ? error.Message : Loc.Format("Startup.ConnectionFailed", BridgeText.Describe(error)));
     }
 
-    private async Task<string?> TryConnectAsync(int timeoutMs)
+    private async Task<Exception?> TryConnectAsync(int timeoutMs)
     {
         string host = _preferences.Connection.Host;
         int port = _preferences.Connection.Port;
@@ -1120,11 +1137,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         }
         catch (OperationCanceledException)
         {
-            return $"连接超时：{host}:{port}（{timeoutMs} ms）。";
+            return new TimeoutException(Loc.Format("Startup.ConnectionToTimedOutAfterMs", host, port, timeoutMs));
         }
         catch (Exception ex)
         {
-            return $"连接失败：{ex.Message}";
+            return ex;
         }
         finally
         {
@@ -1158,7 +1175,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         }
         catch (Exception ex)
         {
-            Log.Append($"同步粘贴偏好失败：{ex.Message}");
+            Log.Append(Loc.Format("Startup.CouldNotSyncPasteMode", BridgeText.Describe(ex)));
         }
     }
 
@@ -1194,7 +1211,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         }
         catch (Exception ex)
         {
-            Log.Append($"同步快捷键失败：{ex.Message}");
+            Log.Append(Loc.Format("Startup.CouldNotSyncShortcuts", BridgeText.Describe(ex)));
         }
     }
 
@@ -1207,7 +1224,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         }
         catch (Exception ex)
         {
-            Log.Append($"刷新失败：{ex.Message}");
+            Log.Append(Loc.Format("Startup.RefreshFailed", BridgeText.Describe(ex)));
         }
         finally
         {
@@ -1216,29 +1233,28 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
     }
 
     private static string DescribeEditError(string operation, Exception error)
-        => error is UnknownEditResultException ? error.Message : $"{operation}失败，{error.Message}";
+        => error is UnknownEditResultException ? BridgeText.Describe(error) : Loc.Format("Actions.Failed", operation, EditMessages.Describe(error));
 
     private async Task UndoAsync()
     {
         if (!_session.IsConnected)
         {
-            Log.Append("还原不可用：尚未连接 Arcade-plus。");
+            Log.Append(Loc.Get("Actions.ConnectToArcadePlusBeforeUndoing"));
             return;
         }
 
         try
         {
-            string before = DescribeSelection();
+            var before = CaptureSelection();
             await _session.UndoAsync(_stopping);
             if (_session.IsSynchronizing) return;
-            string after = DescribeSelection();
-            Log.Append(before == after
-                ? "已请求 A+ 还原；选择集未变化（撤销栈可能为空，或还原的不是当前选中物件）。"
-                : "已还原，选择集已更新。");
+            Log.Append(before.SequenceEqual(CaptureSelection())
+                ? Loc.Get("Actions.UndoRequestedSelectionUnchangedHistoryMay")
+                : Loc.Get("Actions.UndoneSelectionUpdated"));
         }
         catch (Exception ex)
         {
-            Log.Append(DescribeEditError("还原", ex));
+            Log.Append(DescribeEditError(Loc.Get("Actions.Undo"), ex));
         }
     }
 
@@ -1246,23 +1262,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
     {
         if (!_session.IsConnected)
         {
-            Log.Append("重做不可用：尚未连接 Arcade-plus。");
+            Log.Append(Loc.Get("Actions.ConnectToArcadePlusBeforeRedoing"));
             return;
         }
 
         try
         {
-            string before = DescribeSelection();
+            var before = CaptureSelection();
             await _session.RedoAsync(_stopping);
             if (_session.IsSynchronizing) return;
-            string after = DescribeSelection();
-            Log.Append(before == after
-                ? "已请求 A+ 重做；选择集未变化（重做栈可能为空，或重做的不是当前选中物件）。"
-                : "已重做，选择集已更新。");
+            Log.Append(before.SequenceEqual(CaptureSelection())
+                ? Loc.Get("Actions.RedoRequestedSelectionUnchangedHistoryMay")
+                : Loc.Get("Actions.RedoneSelectionUpdated"));
         }
         catch (Exception ex)
         {
-            Log.Append(DescribeEditError("重做", ex));
+            Log.Append(DescribeEditError(Loc.Get("Toolbar.Redo"), ex));
         }
     }
 
@@ -1270,7 +1285,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
     {
         if (!_session.IsConnected)
         {
-            Log.Append("剪切不可用：尚未连接 Arcade-plus。");
+            Log.Append(Loc.Get("Actions.ConnectToArcadePlusBeforeCutting"));
             return;
         }
 
@@ -1281,18 +1296,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
                 _clipboardEdit = _session.CutSelectionAsync(_stopping);
                 ClipboardResult result = await _clipboardEdit;
                 Log.Append(result.Count > 0
-                    ? $"已剪切 {result.Count} 个物件。"
-                    : "没有可剪切的物件，剪贴板未变。");
+                    ? Loc.Format("Actions.ObjectsCut", result.Count)
+                    : Loc.Get("Actions.NothingToCutClipboardUnchanged"));
             }
             else
             {
                 await _session.NativeCutAsync(_stopping);
-                Log.Append("已请求 A+ 剪切：请在 A+ 中点击目标时间落点。");
+                Log.Append(Loc.Get("Actions.CutRequestedClickTheTargetTime"));
             }
         }
         catch (Exception ex)
         {
-            Log.Append(DescribeEditError("剪切", ex));
+            Log.Append(DescribeEditError(Loc.Get("Actions.Cut"), ex));
         }
     }
 
@@ -1300,7 +1315,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
     {
         if (!_session.IsConnected)
         {
-            Log.Append("拷贝不可用：尚未连接 Arcade-plus。");
+            Log.Append(Loc.Get("Actions.ConnectToArcadePlusBeforeCopying"));
             return;
         }
 
@@ -1310,18 +1325,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             {
                 ClipboardResult result = await _session.CopySelectionAsync(_stopping);
                 Log.Append(result.Count > 0
-                    ? $"已复制 {result.Count} 个物件。"
-                    : "没有可复制的物件，剪贴板未变。");
+                    ? Loc.Format("Actions.ObjectsCopied", result.Count)
+                    : Loc.Get("Actions.NothingToCopyClipboardUnchanged"));
             }
             else
             {
                 await _session.NativeCopyAsync(_stopping);
-                Log.Append("已请求 A+ 复制：请在 A+ 中点击目标时间落点。");
+                Log.Append(Loc.Get("Actions.CopyRequestedClickTheTargetTime"));
             }
         }
         catch (Exception ex)
         {
-            Log.Append($"拷贝失败：{ex.Message}");
+            Log.Append(Loc.Format("Actions.CopyFailed", BridgeText.Describe(ex)));
         }
     }
 
@@ -1329,13 +1344,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
     {
         if (!_session.IsConnected)
         {
-            Log.Append("粘贴不可用：尚未连接 Arcade-plus。");
+            Log.Append(Loc.Get("Actions.ConnectToArcadePlusBeforePasting"));
             return;
         }
 
         if (!UsesClipboardPaste)
         {
-            Log.Append("原版粘贴偏好下没有独立粘贴：请先在 A+ 中复制并点击时间线，或在首选项切换为剪贴版。");
+            Log.Append(Loc.Get("Actions.NativeCopyHint"));
             return;
         }
 
@@ -1344,12 +1359,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             _clipboardEdit = _session.PasteSelectionAsync(_stopping);
             ClipboardResult result = await _clipboardEdit;
             Log.Append(result.Count > 0
-                ? $"已在 {result.Timing} ms 粘贴 {result.Count} 个物件。"
-                : "剪贴板中没有可粘贴的物件。");
+                ? Loc.Format("Actions.PastedAtMsObjects", result.Timing, result.Count)
+                : Loc.Get("Actions.NothingToPasteFromTheClipboard"));
         }
         catch (Exception ex)
         {
-            Log.Append(DescribeEditError("粘贴", ex));
+            Log.Append(DescribeEditError(Loc.Get("Actions.Paste"), ex));
         }
     }
 
@@ -1479,17 +1494,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             EditOutcome outcome = await _editService.ApplyTransformAsync(
                 TransformEditKind.Translate, parameters, _stopping);
 
-            // 没有选中 Arc 是快捷键的常态，静默忽略；其他失败记日志。
-            if (!outcome.Success &&
-                !string.IsNullOrEmpty(outcome.Error) &&
-                !outcome.Error.Contains("没有 Arc", StringComparison.Ordinal))
+            if (EditMessages.ShouldLogStep(outcome))
             {
-                Log.Append($"平移失败：{outcome.Error}");
+                Log.Append(Loc.Format("Actions.MoveFailed", EditMessages.Describe(outcome.Error!)));
             }
         }
         catch (Exception ex)
         {
-            Log.Append(DescribeEditError("平移", ex));
+            Log.Append(DescribeEditError(Loc.Get("Edit.Move"), ex));
         }
         finally
         {
@@ -1510,12 +1522,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
                 _stopping);
 
             Log.Append(outcome.Success
-                ? $"快速切分：处理 {outcome.Applied} 条原始 arc，生成 {outcome.Created} 条新 arc。"
-                : $"快速切分失败：{outcome.Error}");
+                ? Loc.Format("Actions.QuickSplitCompleteOriginalArcsNew", outcome.Applied, outcome.Created)
+                : Loc.Format("Actions.QuickSplitFailed", EditMessages.Describe(outcome.Error)));
         }
         catch (Exception ex)
         {
-            Log.Append(DescribeEditError("快速切分", ex));
+            Log.Append(DescribeEditError(Loc.Get("Actions.QuickSplit"), ex));
         }
         finally
         {
@@ -1525,7 +1537,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
 
     private async Task<T> RunEditExclusiveAsync<T>(Func<Task<T>> action)
     {
-        if (!await TryEnterEditAsync()) throw new BridgeException("谱面已变化，请重新操作。");
+        if (!await TryEnterEditAsync()) throw new BridgeException(BridgeErrorCode.ChartChanged);
         try
         {
             return await action();
@@ -1536,10 +1548,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         }
     }
 
-    private void ReportEdit(string message, bool failed = false)
+    private void ReportEdit(Func<string> message, bool failed = false)
     {
+        // 面板按当前语言显示最近一次操作，日志只记录当时的文本。
         Edit.Report(message, failed);
-        Log.Append(message);
+        Log.Append(message());
     }
 
     private async Task ApplyTransformEditAsync(TransformEditorViewModel editor)
@@ -1552,17 +1565,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
 
             if (outcome.Success)
             {
-                string verb = editor.SelectedKind == TransformEditKind.Translate ? "平移" : "缩放";
-                ReportEdit($"{verb}：修改 {outcome.Applied} 条 arc。");
+                string verbKey = editor.SelectedKind == TransformEditKind.Translate ? "Edit.Move" : "Edit.Scale";
+                ReportEdit(() => Loc.Format("Actions.ArcsModified", Loc.Get(verbKey), outcome.Applied));
             }
             else
             {
-                ReportEdit($"变换失败：{outcome.Error}", failed: true);
+                ReportEdit(() => Loc.Format("Actions.TransformFailed", EditMessages.Describe(outcome.Error)), failed: true);
             }
         }
         catch (Exception ex)
         {
-            ReportEdit(DescribeEditError("变换", ex), failed: true);
+            ReportEdit(() => DescribeEditError(Loc.Get("Edit.Transform"), ex), failed: true);
         }
         finally
         {
@@ -1579,16 +1592,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
                 editor.SelectedKind, editor.CollectParameters(), _stopping));
             if (outcome.Success)
             {
-                ReportEdit($"切分：处理 {outcome.Applied} 条原始 arc，生成 {outcome.Created} 条新 arc。");
+                ReportEdit(() => Loc.Format("Actions.SplitCompleteOriginalArcsNewArcs", outcome.Applied, outcome.Created));
             }
             else
             {
-                ReportEdit($"切分失败：{outcome.Error}", failed: true);
+                ReportEdit(() => Loc.Format("Workspace.SplitFailed", EditMessages.Describe(outcome.Error)), failed: true);
             }
         }
         catch (Exception ex)
         {
-            ReportEdit(DescribeEditError("切分", ex), failed: true);
+            ReportEdit(() => DescribeEditError(Loc.Get("Menu.Split"), ex), failed: true);
         }
         finally
         {
@@ -1606,16 +1619,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
                 _editService.ApplyDockAsync(request, _stopping));
             if (outcome.Success)
             {
-                ReportEdit($"批量吸附：修改 {outcome.Applied} 条 arc。");
+                ReportEdit(() => Loc.Format("Actions.SnapCompleteArcsModified", outcome.Applied));
             }
             else
             {
-                ReportEdit($"批量吸附失败：{outcome.Error}", failed: true);
+                ReportEdit(() => Loc.Format("Actions.SnapFailed", EditMessages.Describe(outcome.Error)), failed: true);
             }
         }
         catch (Exception ex)
         {
-            ReportEdit(DescribeEditError("批量吸附", ex), failed: true);
+            ReportEdit(() => DescribeEditError(Loc.Get("Edit.Snap"), ex), failed: true);
         }
         finally
         {
@@ -1634,11 +1647,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
                 DockEditor.NextReferenceName, _stopping);
             if (source != _session.CurrentChart || group.ChartId != source?.ChartId) return;
             DockEditor.AddReference(new DockReferenceGroupViewModel(group));
-            ReportEdit($"已添加基准组“{group.Name}”：{group.Arcs.Count} 条 arc。");
+            ReportEdit(() => Loc.Format("Actions.AddedReferenceGroupArcs", group.Name, group.Arcs.Count));
         }
         catch (Exception ex)
         {
-            ReportEdit($"添加基准失败：{ex.Message}", failed: true);
+            ReportEdit(() => Loc.Format("Actions.CouldNotAddReference", EditMessages.Describe(ex)), failed: true);
         }
         finally
         {
@@ -1653,11 +1666,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             IReadOnlyList<long> selected = await _editService.SelectReferenceAsync(
                 reference.Group, _stopping);
             await _session.RefreshSelectionAsync(_stopping);
-            ReportEdit($"已在 A+ 中选中基准组“{reference.Name}”（{selected.Count} 个物件）。");
+            ReportEdit(() => Loc.Format("Actions.SelectedReferenceGroupInAObjects", reference.Name, selected.Count));
         }
         catch (Exception ex)
         {
-            ReportEdit($"选择基准失败：{ex.Message}", failed: true);
+            ReportEdit(() => Loc.Format("Actions.CouldNotSelectReference", EditMessages.Describe(ex)), failed: true);
         }
     }
 
@@ -1685,7 +1698,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
     {
         if (string.IsNullOrWhiteSpace(affPath))
         {
-            Log.Append("打开谱面失败：没有选择文件。");
+            Log.Append(Loc.Get("Actions.SelectAChartFileToOpen"));
             return;
         }
 
@@ -1696,25 +1709,25 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         }
         catch (Exception ex)
         {
-            Log.Append($"打开谱面失败：{ex.Message}");
+            Log.Append(Loc.Format("Actions.CouldNotOpenChart", BridgeText.Describe(ex)));
             return;
         }
 
         if (!TryParseDifficulty(fullPath, out int difficulty))
         {
-            Log.Append("打开谱面失败：Arcade-plus 只能打开以难度编号命名的文件（0.aff–4.aff）。");
+            Log.Append(Loc.Get("Actions.ArcadePlusCanOnlyOpenDifficulty"));
             return;
         }
 
         if (!File.Exists(fullPath))
         {
-            Log.Append($"打开谱面失败：文件不存在（{fullPath}）。");
+            Log.Append(Loc.Format("Actions.ChartFileNotFound", fullPath));
             return;
         }
 
         if (!_session.IsConnected)
         {
-            Log.Append("打开谱面失败：尚未连接 Arcade-plus。");
+            Log.Append(Loc.Get("Actions.ConnectToArcadePlusBeforeOpening"));
             return;
         }
 
@@ -1723,20 +1736,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         {
             float? bpm = confirmedBpm ?? await LibraryBpmAsync(folder);
             OpenChartResult result = await _session.OpenChartAsync(folder, difficulty, _stopping, bpm, replaceBpm, separateAudio);
-            if (bpm != null && !result.SupportsBaseBpm)
-                Log.Append("当前桥接不支持基准 BPM 同步，请更新至 1.16.0 或更高版本。");
-            Log.Append($"已请求 Arcade-plus 打开 {result.AffPath ?? fullPath}。");
+            Log.Append(Loc.Format("Startup.AskedArcadePlusToOpen", result.AffPath ?? fullPath));
         }
-        catch (UnknownEditResultException ex) { Log.Append(ex.Message); }
-        catch (BridgeException ex)
-        {
-            Log.Append(ex.Message.Contains("unknown method", StringComparison.OrdinalIgnoreCase)
-                ? "打开谱面失败：Arcade-plus 的桥接补丁版本过旧，请更新 BepInEx 插件。"
-                : $"打开谱面失败：{ex.Message}");
-        }
+        catch (UnknownEditResultException ex) { Log.Append(BridgeText.Describe(ex)); }
         catch (Exception ex)
         {
-            Log.Append($"打开谱面失败：{ex.Message}");
+            Log.Append(Loc.Format("Actions.CouldNotOpenChart", BridgeText.Describe(ex)));
         }
     }
 
@@ -1767,7 +1772,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         if (!RecentChartsStore.Touch(_recentCharts, affPath, DateTimeOffset.Now)) return;
 
         string? error = RecentChartsStore.Save(SettingsPaths.RecentChartsFile, _recentCharts);
-        if (error != null) Log.Append($"保存最近谱面失败：{error}");
+        if (error != null) Log.Append(Loc.Format("Actions.CouldNotSaveRecentCharts", error));
         RefreshRecentMenus();
     }
 
@@ -1776,7 +1781,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         string? folder = _session.Project.Folder;
         if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
         {
-            Log.Append("工程文件夹不存在。");
+            Log.Append(Loc.Get("Actions.ProjectFolderNotFound"));
             return;
         }
 
@@ -1800,31 +1805,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
             DisplayedChart = current;
             Tool = PointerToolMode.Select;
             Selection.SetRows(Array.Empty<AffObjectDto>());
-            Edit.Report("", false);
+            Edit.Report(null, false);
             Overview.ResetChart();
             OnPropertyChanged(nameof(DisplayedChart));
         }
         if (!IsConnected) Tool = PointerToolMode.Select;
         SynchronizeFingeringPreview();
-        StatusText = _session.Connection switch
-        {
-            ConnectionState.Connecting => "连接中…",
-            ConnectionState.Reconnecting => "正在重连…",
-            ConnectionState.Connected when _session.IsSynchronizing => "正在重新同步…",
-            ConnectionState.Connected when _session.IsLoading => "加载中…",
-            ConnectionState.Connected when !_session.SupportsSessionIsolation => "只读，请更新桥接补丁",
-            ConnectionState.Connected => "已连接",
-            _ => "未连接"
-        };
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(ConnectLabel));
 
         var project = IsConnected ? _session.Project : null;
-        Project.Folder = project?.Folder ?? "(未打开工程)";
+        Project.Folder = project?.Folder;
         Project.Difficulty = project?.DifficultyDisplay ?? "-";
-        Project.AffPath = project?.AffPath ?? "(无)";
+        Project.AffPath = project?.AffPath;
         if (IsConnected) RecordRecentChart();
 
         if (Selection.SetRows(IsConnected ? _session.Selection : Array.Empty<AffObjectDto>()))
-            Edit.Report("", false);
+            Edit.Report(null, false);
         RefreshCommands();
     }
 
@@ -1843,12 +1840,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IPanelHost, 
         CutCommand.RaiseCanExecuteChanged();
         CopyCommand.RaiseCanExecuteChanged();
         PasteCommand.RaiseCanExecuteChanged();
-        string? unavailable = EditingCurrentChart ? null : _session.IsSynchronizing ? "等待重新同步谱面…" : _session.IsLoading ? "正在加载谱面…" :
-            !_session.SupportsSessionIsolation ? "请更新桥接补丁至 1.11.0 并重启 A+" : "请在 A+ 中打开谱面";
-        Edit.SetContext(_session.IsConnected, Busy, Selection.ArcCount, unavailable);
+        var reason = !_session.IsConnected ? EditBlockReason.Disconnected
+            : _session.IsSynchronizing ? EditBlockReason.Synchronizing
+            : _session.IsLoading ? EditBlockReason.Loading
+            : EditingCurrentChart ? EditBlockReason.None : EditBlockReason.NoChart;
+        Edit.SetContext(Busy, Selection.ArcCount, reason);
     }
 
-    private string DescribeSelection()
-        => string.Join("|", _session.Selection.Select(n =>
-            $"{n.Id}:{n.Timing}:{n.GetDouble("XStart"):0.####}:{n.GetDouble("XEnd"):0.####}"));
+    // 撤销提示比较原始值，不使用按当前区域格式化的显示字符串。
+    private (long Id, int? Timing, double XStart, double XEnd)[] CaptureSelection()
+        => _session.Selection.Select(n => (n.Id, n.Timing, n.GetDouble("XStart"), n.GetDouble("XEnd"))).ToArray();
 }

@@ -1,3 +1,4 @@
+using Ao.Bridge;
 using System.Globalization;
 using Ao.Core;
 using Ao.Core.Analysis;
@@ -23,7 +24,7 @@ public sealed class StatisticsTreeRowViewModel : ObservableObject
         StatisticsTreeViewModel tree)
     {
         _tree = tree;
-        Name = node.Name;
+        _node = node;
         ObjectCount = node.ObjectCount;
         NoteCount = node.NoteCount;
         Depth = depth;
@@ -38,7 +39,8 @@ public sealed class StatisticsTreeRowViewModel : ObservableObject
     }
 
     /// <summary>显示名。</summary>
-    public string Name { get; }
+    public string Name => _node.Name;
+    private readonly StatisticsTreeNode _node;
 
     /// <summary>物件数。</summary>
     public long ObjectCount { get; }
@@ -222,14 +224,15 @@ public sealed class StatisticsViewModel : ObservableObject
     private bool _isOverviewExpanded = true;
     private bool _isTreeExpanded = true;
     private string _errorMessage = "";
-    private string _statusText = "尚未读取";
+    private string _statusKey = "Statistics.NotLoaded";
+    private DateTime _updated;
+    private Exception? _lastError;
 
     /// <summary>创建统计窗口视图模型。</summary>
     /// <param name="load">读取并计算统计报告。</param>
     public StatisticsViewModel(Func<CancellationToken, Task<ChartStatisticsReport>> load)
     {
         _load = load;
-        TreeModes = new[] { "按语句", "按特征" };
         _statementTree = new StatisticsTreeViewModel(Array.Empty<StatisticsTreeNode>(), 0);
         _featureTree = new StatisticsTreeViewModel(Array.Empty<StatisticsTreeNode>(), 0);
         RefreshCommand = new AsyncRelayCommand(RefreshAsync);
@@ -238,7 +241,7 @@ public sealed class StatisticsViewModel : ObservableObject
     }
 
     /// <summary>排列方式选项。</summary>
-    public IReadOnlyList<string> TreeModes { get; }
+    public IReadOnlyList<string> TreeModes => new[] { Loc.Get("Statistics.ByStatement"), Loc.Get("Statistics.ByFeature") };
 
     /// <summary>排列方式索引：0 按语句，1 按特征。</summary>
     public int SelectedTreeModeIndex
@@ -325,10 +328,30 @@ public sealed class StatisticsViewModel : ObservableObject
     public bool HasError => _errorMessage.Length > 0;
 
     /// <summary>顶部状态文本。</summary>
-    public string StatusText
+    public string StatusText => Loc.Format(_statusKey, _updated);
+
+    private void SetStatus(string key, Exception? error = null)
     {
-        get => _statusText;
-        private set => Set(ref _statusText, value);
+        _statusKey = key;
+        _lastError = error;
+        ErrorMessage = error == null ? "" : FriendlyError(error);
+        OnPropertyChanged(nameof(StatusText));
+    }
+
+    internal void RefreshLanguage()
+    {
+        int mode = SelectedTreeModeIndex;
+        OnPropertyChanged(nameof(TreeModes));
+        SelectedTreeModeIndex = mode;
+        SetStatus(_statusKey, _lastError);
+        if (_report == null) return;
+        Overview = BuildOverview(_report);
+        foreach (var row in _statementTree.Rows.Concat(_featureTree.Rows))
+            row.NotifyLanguage(nameof(row.Name));
+        Distributions = _report.Distributions.Select((d, index) => new StatisticsDistributionViewModel(d)
+        {
+            IsExpanded = Distributions[index].IsExpanded
+        }).ToList();
     }
 
     /// <summary>刷新命令。</summary>
@@ -344,8 +367,7 @@ public sealed class StatisticsViewModel : ObservableObject
         _featureTree = new StatisticsTreeViewModel(Array.Empty<StatisticsTreeNode>(), 0);
         Overview = Array.Empty<StatisticsDetailViewModel>();
         Distributions = Array.Empty<StatisticsDistributionViewModel>();
-        ErrorMessage = "";
-        StatusText = "未打开谱面";
+        SetStatus("Overview.NoChartOpen");
         OnPropertyChanged(nameof(HasData));
         OnPropertyChanged(nameof(Tree));
         IsBusy = false;
@@ -359,20 +381,19 @@ public sealed class StatisticsViewModel : ObservableObject
 
         int generation = _generation;
         IsBusy = true;
-        ErrorMessage = "";
-        StatusText = "读取中…";
+        SetStatus("Statistics.Loading");
         try
         {
             ChartStatisticsReport report = await _load(CancellationToken.None);
             if (_generation != generation) return;
             Apply(report);
-            StatusText = $"已更新 {DateTime.Now:HH:mm:ss}";
+            _updated = DateTime.Now;
+            SetStatus("Statistics.Updated");
         }
         catch (Exception ex)
         {
             if (_generation != generation) return;
-            ErrorMessage = FriendlyError(ex);
-            StatusText = "读取失败";
+            SetStatus("Statistics.CouldNotLoad", ex);
         }
         finally
         {
@@ -398,54 +419,39 @@ public sealed class StatisticsViewModel : ObservableObject
     {
         var rows = new List<StatisticsDetailViewModel>();
 
-        if (!string.IsNullOrWhiteSpace(report.Title)) rows.Add(new("标题", report.Title!));
-        if (!string.IsNullOrWhiteSpace(report.Artist)) rows.Add(new("曲师", report.Artist!));
-        if (!string.IsNullOrWhiteSpace(report.ChartDesigner)) rows.Add(new("谱师", report.ChartDesigner!));
+        if (!string.IsNullOrWhiteSpace(report.Title)) rows.Add(new(Loc.Get("Statistics.Title"), report.Title!));
+        if (!string.IsNullOrWhiteSpace(report.Artist)) rows.Add(new(Loc.Get("Slst.Artist"), report.Artist!));
+        if (!string.IsNullOrWhiteSpace(report.ChartDesigner)) rows.Add(new(Loc.Get("Library.Charter"), report.ChartDesigner!));
 
-        rows.Add(new("难度", report.Difficulty < 0
+        rows.Add(new(Loc.Get("Project.Difficulty"), report.Difficulty < 0
             ? "-"
             : $"{report.Difficulty} ({ProjectState.Name(report.Difficulty)})"));
-        rows.Add(new("时长", FormatDuration(report.ChartLength)));
+        rows.Add(new(Loc.Get("Statistics.Duration"), FormatDuration(report.ChartLength)));
         rows.Add(new("BPM", FormatBpm(report.BpmMin, report.BpmMax)));
-        rows.Add(new("时间点", report.TimingPointCount.ToString("N0", CultureInfo.InvariantCulture)));
-        rows.Add(new("时间组", report.TimingGroupCount.ToString("N0", CultureInfo.InvariantCulture)));
-        rows.Add(new("物量", report.TotalNotes.ToString("N0", CultureInfo.InvariantCulture)));
-        rows.Add(new("物件数", $"{report.TotalNoteObjects:N0} 可判定 / {report.TotalObjects:N0} 全部"));
-        rows.Add(new("平均密度", $"{report.AverageNotesPerSecond:0.00} /s"));
-        rows.Add(new("峰值密度", report.PeakNotesPerSecond <= 0
+        rows.Add(new(Loc.Get("Statistics.TimingPoints"), report.TimingPointCount.ToString("N0", CultureInfo.InvariantCulture)));
+        rows.Add(new(Loc.Get("Statistics.TimingGroups"), report.TimingGroupCount.ToString("N0", CultureInfo.InvariantCulture)));
+        rows.Add(new(Loc.Get("Statistics.Notes"), report.TotalNotes.ToString("N0", CultureInfo.InvariantCulture)));
+        rows.Add(new(Loc.Get("Statistics.Objects"), Loc.Format("Statistics.JudgedTotal", report.TotalNoteObjects, report.TotalObjects)));
+        rows.Add(new(Loc.Get("Statistics.AverageDensity"), $"{report.AverageNotesPerSecond:0.00} /s"));
+        rows.Add(new(Loc.Get("Statistics.PeakDensity"), report.PeakNotesPerSecond <= 0
             ? "-"
             : $"{report.PeakNotesPerSecond:N0} /s @ {FormatTime(report.PeakWindowStart)}"));
-        rows.Add(new("首个物件", FormatTime(report.FirstObjectTiming)));
-        rows.Add(new("最后物件结束", FormatTime(report.LastObjectEndTiming)));
-        rows.Add(new("音频偏移", $"{report.AudioOffset:N0} ms"));
-        rows.Add(new("判定线密度因子", report.TimingPointDensityFactor.ToString("0.###", CultureInfo.InvariantCulture)));
-        rows.Add(new("不计入物量", $"{report.ExcludedNoteCount:N0} 物量"));
-        if (!string.IsNullOrWhiteSpace(report.AffPath)) rows.Add(new("谱面文件", report.AffPath!));
+        rows.Add(new(Loc.Get("Statistics.FirstObject"), FormatTime(report.FirstObjectTiming)));
+        rows.Add(new(Loc.Get("Statistics.LastObjectEnds"), FormatTime(report.LastObjectEndTiming)));
+        rows.Add(new(Loc.Get("Statistics.AudioOffset"), $"{report.AudioOffset:N0} ms"));
+        rows.Add(new(Loc.Get("Statistics.TimingDensityFactor"), report.TimingPointDensityFactor.ToString("0.###", CultureInfo.InvariantCulture)));
+        rows.Add(new(Loc.Get("Statistics.ExcludedNotes"), Loc.Format("Statistics.NoteCount", report.ExcludedNoteCount)));
+        if (!string.IsNullOrWhiteSpace(report.AffPath)) rows.Add(new(Loc.Get("Project.ChartFile"), report.AffPath!));
 
         return rows;
     }
 
-    private static string FriendlyError(Exception exception)
+    private static string FriendlyError(Exception exception) => exception switch
     {
-        string message = exception.Message;
-
-        if (message.Contains("unknown method", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Arcade-plus 的桥接补丁版本过旧，请更新 BepInEx 插件后重启 Arcade-plus。";
-        }
-
-        if (message.Contains("尚未连接", StringComparison.Ordinal))
-        {
-            return "尚未连接 Arcade-plus。";
-        }
-
-        if (message.Contains("尚未加载谱面", StringComparison.Ordinal))
-        {
-            return "Arcade-plus 尚未加载谱面。";
-        }
-
-        return $"读取统计失败：{message}";
-    }
+        BridgeException { Code: BridgeErrorCode.NotConnected or BridgeErrorCode.ChartNotLoaded
+            or BridgeErrorCode.UnknownMethod or BridgeErrorCode.ProtocolMismatch } => BridgeText.Describe(exception),
+        _ => Loc.Format("Statistics.CouldNotLoadStatistics", BridgeText.Describe(exception))
+    };
 
     private static string FormatDuration(int milliseconds) => milliseconds <= 0
         ? "-"

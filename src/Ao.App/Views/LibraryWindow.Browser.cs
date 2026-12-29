@@ -173,8 +173,8 @@ public partial class LibraryWindow
         bool single = many.Length == 1 && row != null;
         SingleInfo.IsVisible = single;
         MultiInfo.IsVisible = !single;
-        MultiInfo.Text = many.Length == 0 ? "未选择谱面" :
-            $"已选择 {many.Length} 首\n\n谱面目录　{many.Count(r => !r.External)}\n外部引用　{many.Count(r => r.External)}\n文件缺失　{many.Count(r => r.Song.Missing)}";
+        MultiInfo.Text = many.Length == 0 ? Loc.Get("Library.NoChartSelected") :
+            Loc.Format("Library.SelectedInLibraryExternalMissingFiles", many.Length, many.Count(r => !r.External), many.Count(r => r.External), many.Count(r => r.Song.Missing));
         LevelTabs.Children.Clear();
         if (!single || row == null) { DetailCover.ShowCover(null); return; }
         var song = row.Song;
@@ -186,7 +186,7 @@ public partial class LibraryWindow
             button.Click += (_, _) => LevelPicker.SelectedItem = level;
             LevelTabs.Children.Add(button);
         }
-        DetailTitle.Text = song.Title;
+        DetailTitle.Text = row.DisplayTitle;
         DetailArtist.Text = song.Artist;
         DetailCover.IsEnabled = !song.Missing;
         DetailCover.ShowCover(selected?.Cover ?? song.SharedCover, selected?.Cover != null);
@@ -194,13 +194,13 @@ public partial class LibraryWindow
         Designer.Text = selected?.Designer ?? "—";
         Illustrator.Text = selected?.Illustrator ?? "—";
         DetailFile.Text = selected is { } l ? $"{l.Number}.aff  →  " + (song.Destination(l.Number) is >= 0 and <= 4
-            ? new Difficulty(song.Destination(l.Number), "").Label : "不导出") : "文件缺失";
+            ? new Difficulty(song.Destination(l.Number), "").Label : Loc.Get("Library.Exclude")) : Loc.Get("Library.MissingFiles");
         Modified.Text = selected?.Modified?.ToString("yyyy-MM-dd HH:mm") ?? "—";
         var previous = Song.ValidBpm(selected == null ? null : song.ProjectBpm(selected));
         var bpm = Song.ValidBpm(song.SlstBpm);
         UseSlstBpm.IsVisible = previous != null && bpm != null && previous != bpm;
         UseSlstBpm.IsEnabled = _host.IsConnected;
-        UseSlstBpm.Content = $"用 SLST 的 {bpm} BPM 打开…";
+        UseSlstBpm.Content = Loc.Format("Library.OpenAtBPMFromSLST", bpm);
         DetailBpm.Text = UseSlstBpm.IsVisible ? $"SLST {bpm} · A+ {previous}" : (bpm ?? previous)?.ToString() ?? "—";
         DetailLocation.Text = row.Location;
         ToolTip.SetTip(DetailLocation, row.Folder);
@@ -208,18 +208,18 @@ public partial class LibraryWindow
         DetailBg.Text = song.Background ?? "—";
         PreviewRange.IsEnabled = !song.Missing;
         bool valid = song.PreviewEnd > song.PreviewStart && song.PreviewStart >= 0;
-        Duration.Text = valid ? $"{(song.PreviewEnd - song.PreviewStart) / 1000d:0.###} 秒" : "";
-        PreviewRange.Content = valid ? $"▶   {PreviewWave.Stamp(song.PreviewStart)} – {PreviewWave.Stamp(song.PreviewEnd)}" : "设置试听片段…";
-        ToolTip.SetTip(PreviewRange, valid ? "循环播放并编辑试听片段" : "打开试听编辑器");
+        Duration.Text = valid ? Loc.Format("Library.PreviewDuration", (song.PreviewEnd - song.PreviewStart) / 1000d) : "";
+        PreviewRange.Content = valid ? $"▶   {PreviewWave.Stamp(song.PreviewStart)} – {PreviewWave.Stamp(song.PreviewEnd)}" : Loc.Get("Library.SetPreviewRange");
+        ToolTip.SetTip(PreviewRange, valid ? Loc.Get("Library.LoopAndEditThePreviewRange") : Loc.Get("Library.OpenPreviewEditor"));
     }
     private void OnOpenWithBpm(object? sender, RoutedEventArgs e)
     {
-        if (Selected is not { Song: var song } || LevelPicker.SelectedItem is not Difficulty level ||
+        if (Selected is not { Song: var song } row || LevelPicker.SelectedItem is not Difficulty level ||
             Song.ValidBpm(song.SlstBpm) is not { } bpm || Song.ValidBpm(song.ProjectBpm(level)) is not { } old) return;
         _ = RunAsync(async () =>
         {
-            string target = level.SeparateAudio ? level.Label : "共用音频的所有难度";
-            if (await Ask("替换 A+ 工程的基准 BPM？", $"{song.Title} · {target}\n{old} → {bpm} BPM", "替换并打开", safeDefault: true) != null)
+            string target = level.SeparateAudio ? level.Label : Loc.Get("Library.AllDifficultiesWithSharedAudio");
+            if (await Ask(Loc.Get("Library.ReplaceTheAProjectsBaseBPM"), $"{row.DisplayTitle} · {target}\n{old} → {bpm} BPM", Loc.Get("Library.ReplaceAndOpen"), safeDefault: true) != null)
                 await _host.OpenLibraryChartAsync(Path.Combine(song.Folder, $"{level.Number}.aff"), bpm, old, level.SeparateAudio);
         });
     }

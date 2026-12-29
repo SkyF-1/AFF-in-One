@@ -17,7 +17,7 @@ internal sealed record ShellCatalog(ShellChoice[] Packs, ShellChoice[] Backgroun
         if (File.Exists(packlist))
         {
             var rows = JsonNode.Parse(File.ReadAllText(packlist))?["packs"] as JsonArray
-                ?? throw new InvalidDataException("packlist 缺少 packs 数组。");
+                ?? throw new InvalidDataException(Loc.Get("Export.ThePacksArrayIsMissingFrom"));
             foreach (var row in rows.OfType<JsonObject>())
             {
                 if (row["id"]?.ToString() is not { Length: > 0 } id) continue;

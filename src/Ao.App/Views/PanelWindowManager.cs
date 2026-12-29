@@ -102,7 +102,7 @@ internal sealed class PanelWindowManager : IDisposable
             window.CapturePlacement();
             window.RestorePlacement(target, panel.FloatingWindow, false, count++);
         }
-        _model.Log.Append(count > 0 ? $"已找回 {count} 个浮窗。" : "全部浮窗都在屏幕内。");
+        _model.Log.Append(count > 0 ? Loc.Format("Window.FloatingWindowsRecovered", count) : Loc.Get("Window.AllFloatingWindowsAreOnScreen"));
     }
 
     public void Dispose()

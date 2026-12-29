@@ -17,7 +17,7 @@ public sealed partial class MainWindowViewModel
         try { return await Task.Run(() => Song.ValidBpm(ChartLibrary.Create().ReadSong(folder).SlstBpm), _stopping); }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Log.Append($"读取 SLST 失败，保留 A+ 工程设置。{ex.Message}");
+            Log.Append(Loc.Format("Library.InvalidSlst", ex.Message));
             return null;
         }
     }
@@ -31,14 +31,14 @@ public sealed partial class MainWindowViewModel
             var info = await _session.RefreshProjectAsync(_stopping);
             if (info == null || info.Loading || _session.IsLoading || _session.IsSynchronizing || !_session.IsConnected ||
                 (info.ChartLoaded && string.IsNullOrEmpty(_session.Project.Folder)))
-                throw new IOException("A+ 正在切换工程，暂时无法确认占用状态。");
+                throw new IOException(Loc.Get("Library.AIsSwitchingProjectsCannotCheck"));
             return _session.Project.Folder;
         }
 
         if (_session.Connection != ConnectionState.Disconnected ||
             IsProcessRunning(GetArcadeProcessName(_preferences.Connection.ArcadePlusPath)) ||
             IsProcessRunning("Arcade-plus"))
-            throw new IOException("A+ 正在运行，暂时无法确认占用状态。请连接 A+ 或关闭它后再试。");
+            throw new IOException(Loc.Get("Library.ActiveFolderUnknown"));
         return null;
     }
 
@@ -53,7 +53,7 @@ public sealed partial class MainWindowViewModel
         }
         _lastRecordedAffPath = null;
         if (RecentChartsStore.Save(SettingsPaths.RecentChartsFile, _recentCharts) is { } error)
-            Log.Append($"保存最近谱面失败：{error}");
+            Log.Append(Loc.Format("Actions.CouldNotSaveRecentCharts", error));
         RefreshRecentMenus();
     }
 }

@@ -19,17 +19,18 @@ internal static class Slst
         if (node is JsonObject wrapper && wrapper["songs"] != null) node = wrapper["songs"];
         if (node is JsonArray array)
         {
-            if (array.Count != 1) throw new InvalidDataException("请粘贴一首歌的 SLST。");
+            if (array.Count != 1) throw new InvalidDataException(Loc.Get("Slst.PasteTheSLSTForOneSong"));
             node = array[0]?.DeepClone();
         }
-        return node as JsonObject ?? throw new InvalidDataException("单曲 SLST 必须是 JSON 对象。");
+        return node as JsonObject ?? throw new InvalidDataException(Loc.Get("Slst.ASingleSongSLSTMustBe"));
     }
 
     public static JsonObject For(Song song)
     {
         var data = (song.Slst ?? song.Imported) is { } json ? ParseOne(json) : new JsonObject();
         data["id"] ??= song.Id;
-        data["title_localized"] ??= new JsonObject { ["en"] = song.Title };
+        // 新建 SLST 时只取源曲名，已有多语言对象按原样保存，包括缺少 en 的情况。
+        data["title_localized"] ??= new JsonObject { ["en"] = song.SourceTitle };
         data["artist"] ??= song.Artist;
         data["bpm"] ??= data["bpm_base"]?.ToString() ?? (Song.ValidBpm(song.BaseBpm) != null ? song.BaseBpm : "");
         if (decimal.TryParse(song.BaseBpm, NumberStyles.Float, CultureInfo.InvariantCulture, out var bpm) && bpm > 0)
@@ -68,47 +69,47 @@ internal static class Slst
 
     public static int Number(JsonNode? node, string name)
     {
-        if (node is not JsonValue v || !v.TryGetValue<int>(out int n)) throw new InvalidDataException($"{name} 必须是整数。");
+        if (node is not JsonValue v || !v.TryGetValue<int>(out int n)) throw new InvalidDataException(Loc.Format("Slst.MustBeAnInteger", name));
         return n;
     }
 
     public static string Required(JsonNode? value, string name)
     {
         if (value is JsonValue val && val.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text)) return text;
-        throw new InvalidDataException($"请填写{name}。");
+        throw new InvalidDataException(Loc.Format("Slst.RequiredField", name));
     }
 
     public static string Validate(JsonObject data, bool complete)
     {
-        string id = Required(data["id"], "曲目 ID");
+        string id = Required(data["id"], Loc.Get("Slst.SongID"));
         LibraryPath.ValidateName(id);
         if (id.StartsWith('.') || id.Equals("pack", StringComparison.OrdinalIgnoreCase) ||
             id.Equals("songlist", StringComparison.OrdinalIgnoreCase) || id.Equals("packlist", StringComparison.OrdinalIgnoreCase) ||
             id.Equals("unlocks", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("曲目 ID 与系统目录或文件冲突。");
+            throw new InvalidDataException(Loc.Get("Slst.ReservedSongId"));
         if (data["difficulties"] is not JsonArray array || array.Count == 0)
-            throw new InvalidDataException("请至少配置一个难度。");
+            throw new InvalidDataException(Loc.Get("Slst.SetUpAtLeastOneDifficulty"));
         var used = new HashSet<int>();
         foreach (var entry in array)
         {
-            int n = Number(entry?["ratingClass"], "难度编号");
-            if (n is < 0 or > 4 || !used.Add(n)) throw new InvalidDataException("难度编号越界或重复。");
-            if (Number(entry?["rating"], "等级") < -1) throw new InvalidDataException("等级不能低于 -1。");
+            int n = Number(entry?["ratingClass"], Loc.Get("Export.DifficultyIndex"));
+            if (n is < 0 or > 4 || !used.Add(n)) throw new InvalidDataException(Loc.Get("Slst.InvalidDifficulty"));
+            if (Number(entry?["rating"], Loc.Get("Slst.Rating")) < -1) throw new InvalidDataException(Loc.Get("Slst.TheRatingMustBeAtLeast"));
             if (entry?["ratingPlus"] is JsonNode plus && plus.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
-                throw new InvalidDataException("ratingPlus 必须是布尔值。");
+                throw new InvalidDataException(Loc.Get("Slst.RatingPlusMustBeABoolean"));
         }
         if (!complete) return id;
-        Required(data["title_localized"]?["en"], "曲名");
-        Required(data["artist"], "曲师");
-        Required(data["set"], "曲包");
-        Required(data["bg"], "背景");
-        Required(data["bpm"], "显示 BPM");
+        Required(data["title_localized"]?["en"], Loc.Get("Slst.Title"));
+        Required(data["artist"], Loc.Get("Slst.Artist"));
+        Required(data["set"], Loc.Get("Library.Pack"));
+        Required(data["bg"], Loc.Get("Library.Background"));
+        Required(data["bpm"], Loc.Get("Slst.DisplayBPM"));
         if (data["bpm_base"]?.GetValueKind() != JsonValueKind.Number ||
             !decimal.TryParse(data["bpm_base"]?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var bpm) || bpm <= 0)
-            throw new InvalidDataException("基础 BPM 必须大于 0。");
-        int start = Number(data["audioPreview"], "试听起点"), end = Number(data["audioPreviewEnd"], "试听终点");
-        if (start < 0 || end <= start) throw new InvalidDataException("请检查试听起止时间（毫秒）。");
-        if (Number(data["side"], "Side") is < 0 or > 2) throw new InvalidDataException("Side 必须为 0、1 或 2。");
+            throw new InvalidDataException(Loc.Get("Slst.BaseBPMMustBePositive"));
+        int start = Number(data["audioPreview"], Loc.Get("Slst.PreviewStart")), end = Number(data["audioPreviewEnd"], Loc.Get("Slst.PreviewEnd"));
+        if (start < 0 || end <= start) throw new InvalidDataException(Loc.Get("Slst.CheckThePreviewStartAndEnd"));
+        if (Number(data["side"], "Side") is < 0 or > 2) throw new InvalidDataException(Loc.Get("Slst.InvalidSide"));
         return id;
     }
 }

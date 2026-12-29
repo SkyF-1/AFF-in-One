@@ -19,12 +19,12 @@ internal sealed record SongPackage(Song Source, string Id, JsonObject Metadata, 
             string path = Path.Combine(song.Folder, source);
             if (!File.Exists(path))
             {
-                if (required) throw new IOException($"{song.Title} 缺少 {source}。");
+                if (required) throw new IOException(Loc.Format("Package.IsMissing", song.Title, source));
                 return;
             }
             var file = new FileInfo(path);
             if (file.Attributes.HasFlag(FileAttributes.ReparsePoint) || file.Length == 0)
-                throw new IOException($"资源为空或是链接：{path}");
+                throw new IOException(Loc.Format("Package.InvalidAsset", path));
             files.Add(target, path);
         }
 
@@ -35,7 +35,7 @@ internal sealed record SongPackage(Song Source, string Id, JsonObject Metadata, 
             if (onlySource != null && source != onlySource) continue;
             int n = song.Destination(source);
             if (n is < 0 or > 4) continue;
-            if (levels.ContainsKey(n)) throw new InvalidDataException($"导出难度 {n} 重复。");
+            if (levels.ContainsKey(n)) throw new InvalidDataException(Loc.Format("Package.DuplicateExportDifficulty", n));
             levels[n] = Slst.Level(data, n)?.DeepClone().AsObject() ?? Slst.EmptyLevel(n);
             if (!requireAssets) continue;
             foreach (string suffix in new[] { ".aff", ".ogg", ".jpg", "_256.jpg" })
@@ -43,18 +43,18 @@ internal sealed record SongPackage(Song Source, string Id, JsonObject Metadata, 
             foreach (string suffix in new[] { ".jpg", "_256.jpg" })
                 Add($"1080_{source}{suffix}", $"1080_{n}{suffix}");
         }
-        if (levels.Count == 0) throw new InvalidDataException("所选难度已设为不导出。");
+        if (levels.Count == 0) throw new InvalidDataException(Loc.Get("Package.TheSelectedDifficultyIsExcludedFrom"));
         if (onlySource == null)
             foreach (var item in data["difficulties"]!.AsArray().OfType<JsonObject>())
             {
-                int n = Slst.Number(item["ratingClass"], "难度编号");
-                if (Slst.Number(item["rating"], "等级") > 0 && !levels.ContainsKey(n))
-                    throw new InvalidDataException($"SLST 的 {n}.aff 没有对应文件，请在表单中核对导出难度。");
+                int n = Slst.Number(item["ratingClass"], Loc.Get("Export.DifficultyIndex"));
+                if (Slst.Number(item["rating"], Loc.Get("Slst.Rating")) > 0 && !levels.ContainsKey(n))
+                    throw new InvalidDataException(Loc.Format("Package.MissingDifficultyFile", n));
             }
         if (requireAssets)
         {
-            if (!levels.Values.Any(v => Slst.Number(v["rating"], "等级") > 0))
-                throw new InvalidDataException("请在 SLST 中填写至少一个可玩等级。");
+            if (!levels.Values.Any(v => Slst.Number(v["rating"], Loc.Get("Slst.Rating")) > 0))
+                throw new InvalidDataException(Loc.Get("Package.SetAtLeastOnePlayableRating"));
             Add("base.ogg", "base.ogg", true);
             Add("base.jpg", "base.jpg", true);
             foreach (var file in new[] { "base_256.jpg", "1080_base.jpg", "1080_base_256.jpg", "preview.ogg" })
@@ -64,7 +64,7 @@ internal sealed record SongPackage(Song Source, string Id, JsonObject Metadata, 
         for (int i = 0; i <= Math.Max(2, levels.Keys.Max()); i++)
         {
             var old = Slst.Level(data, i);
-            array.Add(levels.GetValueOrDefault(i) ?? (old != null && Slst.Number(old["rating"], "等级") <= 0
+            array.Add(levels.GetValueOrDefault(i) ?? (old != null && Slst.Number(old["rating"], Loc.Get("Slst.Rating")) <= 0
                 ? old.DeepClone().AsObject() : Slst.EmptyLevel(i)));
         }
         data["difficulties"] = array;
@@ -83,9 +83,9 @@ internal sealed record SongPackage(Song Source, string Id, JsonObject Metadata, 
         }
         if (!Files.ContainsKey("base_256.jpg"))
         {
-            using var image = SKBitmap.Decode(Path.Combine(folder, "base.jpg")) ?? throw new IOException($"曲绘无法读取：{Id}");
+            using var image = SKBitmap.Decode(Path.Combine(folder, "base.jpg")) ?? throw new IOException(Loc.Format("Package.CannotReadCover", Id));
             using var small = image.Resize(new SKImageInfo(256,256), SKFilterQuality.High);
-            using var jpeg = small?.Encode(SKEncodedImageFormat.Jpeg, 90) ?? throw new IOException("无法生成缩略图。");
+            using var jpeg = small?.Encode(SKEncodedImageFormat.Jpeg, 90) ?? throw new IOException(Loc.Get("Package.CouldNotCreateThumbnail"));
             using var stream = File.Open(Path.Combine(folder, "base_256.jpg"), FileMode.CreateNew);
             jpeg.SaveTo(stream);
         }
@@ -96,11 +96,11 @@ internal sealed record SongPackage(Song Source, string Id, JsonObject Metadata, 
     {
         output = Full(output);
         CheckPlainDirectory(output);
-        if (Contains(song.Folder, output)) throw new IOException("请选择原谱面文件夹以外的导出目录。");
+        if (Contains(song.Folder, output)) throw new IOException(Loc.Get("Package.InvalidExportFolder"));
         if (kind == ExportKind.Aff)
         {
-            int number = source ?? throw new InvalidDataException("请选择原谱面难度。");
-            if (!song.Levels.Any(l => l.Number == number)) throw new InvalidDataException("原谱面文件不存在。");
+            int number = source ?? throw new InvalidDataException(Loc.Get("Package.SelectTheSourceDifficulty"));
+            if (!song.Levels.Any(l => l.Number == number)) throw new InvalidDataException(Loc.Get("Package.SourceChartFileNotFound"));
             string target = Child(output, $"{number}.aff");
             File.Copy(Path.Combine(song.Folder, $"{number}.aff"), target);
             return target;
@@ -111,7 +111,7 @@ internal sealed record SongPackage(Song Source, string Id, JsonObject Metadata, 
             ExportKind.Folder => package.Id,
             ExportKind.Slst => package.Id + ".slst.json",
             ExportKind.Zip => package.Id + ".zip",
-            _ => throw new ArgumentException("不支持此导出格式。")
+            _ => throw new ArgumentException(Loc.Get("Package.UnsupportedExportFormat"))
         };
         string result = Child(output, filename);
         using var stage = new ExportStage(output);

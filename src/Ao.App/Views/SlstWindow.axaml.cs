@@ -35,7 +35,7 @@ public partial class SlstWindow : Window
 
     internal SlstWindow(Song song, Func<SongEdit, Task> save, bool preview = false, PreviewSource? source = null) : this()
     {
-        Title = $"编辑 · {song.Title}";
+        Title = Loc.Format("Slst.Edit", song.Title);
         _save = save;
         _song = song;
         _mapping = song.Mapping;
@@ -121,12 +121,12 @@ public partial class SlstWindow : Window
     {
         var bpm = Song.ValidBpm(BaseBpm.Text);
         var saved = Song.ValidBpm(_song.BaseBpm);
-        BpmInfo.Text = bpm == null ? "基准 BPM 尚未设置" :
-            saved == null ? $"从 AO 打开时，将为未设置的 A+ 工程填入 {bpm} BPM" :
-            saved == bpm ? $"与 A+ 工程一致　{saved} BPM" : $"A+ 工程已有 {saved} BPM，默认保留";
+        BpmInfo.Text = bpm == null ? Loc.Get("Slst.NoBaseBPMSet") :
+            saved == null ? Loc.Format("Slst.OpeningFromAOFillsInBPM", bpm) :
+            saved == bpm ? Loc.Format("Slst.MatchesAProjectBPM", saved) : Loc.Format("Slst.AAlreadyHasBPMThisWill", saved);
         var own = _song.Levels.Where(l => l.SeparateAudio).Select(l =>
-            $"{l.Number}.aff　{Song.ValidBpm(l.BaseBpm)?.ToString() ?? "未设置"}");
-        if (own.Any()) BpmInfo.Text += "\n独立音频　" + string.Join("　", own);
+            $"{l.Number}.aff　{Song.ValidBpm(l.BaseBpm)?.ToString() ?? Loc.Get("Common.Unassigned")}");
+        if (own.Any()) BpmInfo.Text += Loc.Get("Slst.SeparateAudio") + string.Join("　", own);
     }
 
     private void LoadShellList()
@@ -142,9 +142,9 @@ public partial class SlstWindow : Window
     {
         var pack = _catalog?.Packs.FirstOrDefault(x => x.Id == Pack.Text);
         var bg = _catalog?.Backgrounds.FirstOrDefault(x => x.Id == BackgroundId.Text);
-        PackHint.Text = _catalog == null ? "" : pack?.Name ?? (_catalog.Packs.Length == 0 ? "无法核对曲包" : "当前壳子缺少此曲包");
-        BgHint.Text = _catalog == null ? "" : bg == null ? (_catalog.HasBackgroundFolder ? "当前壳子缺少此背景" : "无法核对背景")
-            : bg.Used ? "总表使用中" : "其他图片，请核对兼容性";
+        PackHint.Text = _catalog == null ? "" : pack?.Name ?? (_catalog.Packs.Length == 0 ? Loc.Get("Slst.CannotCheckPacks") : Loc.Get("Slst.PackMissingFromCurrentShell"));
+        BgHint.Text = _catalog == null ? "" : bg == null ? (_catalog.HasBackgroundFolder ? Loc.Get("Slst.BackgroundMissingFromCurrentShell") : Loc.Get("Slst.CannotCheckBackgrounds"))
+            : bg.Used ? Loc.Get("Shell.InSonglist") : Loc.Get("Slst.OtherImageCheckCompatibility");
         BackgroundPreview.CoverPath = bg?.Image;
         BgFrame.IsVisible = bg != null;
     }
@@ -154,20 +154,20 @@ public partial class SlstWindow : Window
         int request = ++_request;
         _catalog = null;
         PackOptions.IsEnabled = BgOptions.IsEnabled = false;
-        ResourceStatus.Text = "正在读取壳子…";
+        ResourceStatus.Text = Loc.Get("Slst.ReadingShell");
         ShowResources();
         try
         {
             var catalog = await Task.Run(() =>
             {
-                if (!Directory.Exists(root)) throw new IOException("参考壳子目录不可用。");
+                if (!Directory.Exists(root)) throw new IOException(Loc.Get("Slst.ReferenceShellFolderUnavailable"));
                 return ShellCatalog.Read(root);
             });
             if (request != _request) return;
             _catalog = catalog;
             PackOptions.IsEnabled = catalog.Packs.Length > 0;
             BgOptions.IsEnabled = catalog.Backgrounds.Length > 0;
-            ResourceStatus.Text = $"{catalog.Packs.Length} 个曲包　{catalog.Backgrounds.Count(c => c.Used)} 个已使用背景　共 {catalog.Backgrounds.Length} 张图片";
+            ResourceStatus.Text = Loc.Format("Slst.PacksBackgroundsInUseImages", catalog.Packs.Length, catalog.Backgrounds.Count(c => c.Used), catalog.Backgrounds.Length);
             ShowResources();
         }
         catch (Exception ex) { if (request == _request) ResourceStatus.Text = ex.Message; }
@@ -204,7 +204,7 @@ public partial class SlstWindow : Window
     private void LoadForm()
     {
         string Get(string key) => _data[key]?.ToString() ?? "";
-        SongTitle.Text = (_data["title_localized"] as JsonObject)?["en"]?.ToString() ?? _song.Title;
+        SongTitle.Text = (_data["title_localized"] as JsonObject)?["en"]?.ToString() ?? "";
         Artist.Text = Get("artist");
         SongId.Text = Get("id");
         Pack.Text = Get("set");
@@ -224,7 +224,7 @@ public partial class SlstWindow : Window
             var config = Slst.Level(_data, target);
             var row = new LevelRow(level.Number, new ComboBox
             {
-                ItemsSource = new[] { "PST", "PRS", "FTR", "BYD", "ETR", "不导出" },
+                ItemsSource = new[] { "PST", "PRS", "FTR", "BYD", "ETR", Loc.Get("Library.Exclude") },
                 SelectedIndex = target is >= 0 and <= 4 ? target : 5,
                 HorizontalAlignment = HorizontalAlignment.Stretch
             }, new TextBox
@@ -246,30 +246,34 @@ public partial class SlstWindow : Window
         }
         var missing = Enumerable.Range(0, 5).Where(n => int.TryParse(Slst.Level(_data, n)?["rating"]?.ToString(), out int r)
             && r > 0 && !_rows.Any(row => row.Target.SelectedIndex == n)).ToArray();
-        _missingNotice = missing.Length == 0 ? null : $"缺少对应文件的难度 {string.Join("、", missing)} 将在保存表单时停用。";
+        _missingNotice = missing.Length == 0 ? null : Loc.Format("Slst.DifficultiesWithMissingFilesWillBe", string.Join(Loc.Get("Common.ListSeparator"), missing));
         if (!_rangeOnly && _missingNotice != null) Error.Text = _missingNotice;
     }
 
     private static int Integer(string? value, string name) => int.TryParse(value, out int n)
-        ? n : throw new InvalidDataException($"{name} 必须是整数。");
+        ? n : throw new InvalidDataException(Loc.Format("Slst.MustBeAnInteger", name));
 
     private void ReadForm()
     {
         var data = _data.DeepClone().AsObject();
-        if (data["title_localized"] is not JsonObject) data["title_localized"] = new JsonObject();
-        data["title_localized"]!["en"] = SongTitle.Text?.Trim();
+        var titles = data["title_localized"] as JsonObject;
+        if ((SongTitle.Text ?? "") != (titles?["en"]?.ToString() ?? ""))
+        {
+            if (titles == null) data["title_localized"] = titles = new JsonObject();
+            titles["en"] = SongTitle.Text?.Trim();
+        }
         data["artist"] = Artist.Text?.Trim();
         data["id"] = SongId.Text?.Trim();
         data["set"] = Pack.Text?.Trim();
         data["bpm"] = DisplayBpm.Text?.Trim();
         if (decimal.TryParse(BaseBpm.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var bpm)) data["bpm_base"] = bpm;
         else if (string.IsNullOrWhiteSpace(BaseBpm.Text)) data.Remove("bpm_base");
-        else throw new InvalidDataException("基础 BPM 请填写数值。");
+        else throw new InvalidDataException(Loc.Get("Slst.EnterANumberForBaseBPM"));
         data["side"] = Side.SelectedIndex;
         data["bg"] = BackgroundId.Text?.Trim();
         ReadRange(data);
         data["version"] = Version.Text ?? "";
-        if (!long.TryParse(Date.Text, out var date)) throw new InvalidDataException("日期请填写 Unix 秒。");
+        if (!long.TryParse(Date.Text, out var date)) throw new InvalidDataException(Loc.Get("Slst.UseUnixSecondsForTheDate"));
         data["date"] = date;
         var mapping = "xxxxx".ToCharArray();
         var levels = new Dictionary<int, JsonObject>();
@@ -277,10 +281,10 @@ public partial class SlstWindow : Window
         {
             int target = row.Target.SelectedIndex;
             if (target is < 0 or > 4) continue;
-            if (levels.ContainsKey(target)) throw new InvalidDataException("同一导出难度只能对应一个文件。");
+            if (levels.ContainsKey(target)) throw new InvalidDataException(Loc.Get("Slst.DuplicateMapping"));
             string label = row.Rating.Text?.Trim() ?? "";
             bool plus = label.EndsWith('+');
-            int rating = Integer(plus ? label[..^1] : label, "等级");
+            int rating = Integer(plus ? label[..^1] : label, Loc.Get("Slst.Rating"));
             var item = Slst.Level(_data, _mapping[row.Source] - '0')?.DeepClone().AsObject() ?? Slst.EmptyLevel(target);
             item["ratingClass"] = target;
             item["rating"] = rating;
@@ -290,7 +294,7 @@ public partial class SlstWindow : Window
             levels[target] = item;
             mapping[row.Source] = (char)('0' + target);
         }
-        if (levels.Count == 0) throw new InvalidDataException("至少选择一个导出难度。");
+        if (levels.Count == 0) throw new InvalidDataException(Loc.Get("Slst.NoDifficultySelected"));
         var output = new JsonArray();
         for (int n = 0; n <= Math.Max(2, levels.Keys.Max()); n++)
         {
@@ -306,9 +310,9 @@ public partial class SlstWindow : Window
 
     private void ReadRange(JsonObject data)
     {
-        int start = Integer(Begin.Text, "试听起点"), end = Integer(End.Text, "试听终点");
+        int start = Integer(Begin.Text, Loc.Get("Slst.PreviewStart")), end = Integer(End.Text, Loc.Get("Slst.PreviewEnd"));
         if (start < 0 || (start != 0 || end != 0) && start >= end)
-            throw new InvalidDataException("请检查试听区间，终点须晚于起点。");
+            throw new InvalidDataException(Loc.Get("Slst.InvalidPreviewRange"));
         data["audioPreview"] = start;
         data["audioPreviewEnd"] = end;
     }
@@ -341,13 +345,13 @@ public partial class SlstWindow : Window
             {
                 ReadJson();
                 LoadForm();
-                Mode.Content = "编辑 JSON";
+                Mode.Content = Loc.Get("Slst.EditJSON");
             }
             else
             {
                 ReadForm();
                 Raw.Text = _data.ToJsonString(Slst.Format);
-                Mode.Content = "返回表单";
+                Mode.Content = Loc.Get("Slst.BackToForm");
             }
             Form.IsVisible = Raw.IsVisible;
             Raw.IsVisible = !Raw.IsVisible;

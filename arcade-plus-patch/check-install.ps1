@@ -118,7 +118,12 @@ if (-not (Test-Path $plugins)) {
             $flavor = if ($txt.Contains('BepInEx.Unity.Mono')) { 'BepInEx6' }
                       elseif ($txt.Contains('BepInEx')) { 'BepInEx5' }
                       else { 'unknown' }
-            Ok "plugin: $($dll.Name) -> $flavor"
+            $version = [Reflection.AssemblyName]::GetAssemblyName($dll.FullName).Version
+            if ($version.Major -ne 2) {
+                Fail "Incompatible bridge $($dll.Name) ($version). Install the matching AO plugin from arcade-plus-patch\dist."
+            } else {
+                Ok "plugin: $($dll.Name) -> $flavor ($version)"
+            }
         }
     }
 }

@@ -52,7 +52,10 @@ public enum NavigationScope
     Lanes
 }
 /// <summary>导航操作及其默认绑定。</summary>
-public sealed record NavigationShortcutDefinition(string Id, string DisplayName, NavigationTrigger Trigger, NavigationScope Scope, string DefaultGesture);
+public sealed record NavigationShortcutDefinition(string Id, NavigationTrigger Trigger, NavigationScope Scope, string DefaultGesture);
+
+/// <summary>在同一命中区域绑定了相同输入的两个动作。</summary>
+public sealed record NavigationShortcutConflict(NavigationShortcutDefinition First, NavigationShortcutDefinition Second);
 
 /// <summary>可保存的鼠标与修饰键组合，不依赖界面框架。</summary>
 public readonly record struct NavigationGesture(NavigationInput Input, NavigationModifiers Modifiers)
@@ -106,16 +109,16 @@ public static class NavigationShortcutCatalog
     /// <summary>所有导航操作。</summary>
     public static IReadOnlyList<NavigationShortcutDefinition> All { get; } = new[]
     {
-        new NavigationShortcutDefinition(PanView, "拖动视图", NavigationTrigger.Drag, NavigationScope.Canvas, "Middle"),
-        new NavigationShortcutDefinition(DragTrack, "拖动轨道（滑块外）", NavigationTrigger.Drag, NavigationScope.Track, "Left"),
-        new NavigationShortcutDefinition(DragSlider, "拖动滑块", NavigationTrigger.Drag, NavigationScope.Slider, "Left"),
-        new NavigationShortcutDefinition(SummonSlider, "双击呼叫滑块", NavigationTrigger.DoubleClick, NavigationScope.Canvas, "Left"),
-        new NavigationShortcutDefinition(ZoomView, "纵向缩放视图", NavigationTrigger.Wheel, NavigationScope.Canvas, "Wheel"),
-        new NavigationShortcutDefinition(ScrollTime, "滚动 A+ 时间", NavigationTrigger.Wheel, NavigationScope.Canvas, "Shift+Wheel"),
-        new NavigationShortcutDefinition(ChangeVelocity, "调整音符流速", NavigationTrigger.Wheel, NavigationScope.Canvas, "Ctrl+Wheel"),
-        new NavigationShortcutDefinition(TimeRange, "时间尺定位 / 划定范围", NavigationTrigger.Drag, NavigationScope.Ruler, "Left"),
-        new NavigationShortcutDefinition(SelectRange, "框选段落物件", NavigationTrigger.Drag, NavigationScope.Lanes, "Shift+Left"),
-        new NavigationShortcutDefinition(AppendRange, "追加段落物件", NavigationTrigger.Drag, NavigationScope.Lanes, "Ctrl+Shift+Left")
+        new NavigationShortcutDefinition(PanView, NavigationTrigger.Drag, NavigationScope.Canvas, "Middle"),
+        new NavigationShortcutDefinition(DragTrack, NavigationTrigger.Drag, NavigationScope.Track, "Left"),
+        new NavigationShortcutDefinition(DragSlider, NavigationTrigger.Drag, NavigationScope.Slider, "Left"),
+        new NavigationShortcutDefinition(SummonSlider, NavigationTrigger.DoubleClick, NavigationScope.Canvas, "Left"),
+        new NavigationShortcutDefinition(ZoomView, NavigationTrigger.Wheel, NavigationScope.Canvas, "Wheel"),
+        new NavigationShortcutDefinition(ScrollTime, NavigationTrigger.Wheel, NavigationScope.Canvas, "Shift+Wheel"),
+        new NavigationShortcutDefinition(ChangeVelocity, NavigationTrigger.Wheel, NavigationScope.Canvas, "Ctrl+Wheel"),
+        new NavigationShortcutDefinition(TimeRange, NavigationTrigger.Drag, NavigationScope.Ruler, "Left"),
+        new NavigationShortcutDefinition(SelectRange, NavigationTrigger.Drag, NavigationScope.Lanes, "Shift+Left"),
+        new NavigationShortcutDefinition(AppendRange, NavigationTrigger.Drag, NavigationScope.Lanes, "Ctrl+Shift+Left")
     };
     /// <summary>补齐旧设置并规范化有效组合，保留显式禁用。</summary>
     public static Dictionary<string, string> Normalize(IReadOnlyDictionary<string, string>? bindings)
@@ -141,7 +144,7 @@ public static class NavigationShortcutCatalog
             a.Scope != NavigationScope.Ruler && b.Scope != NavigationScope.Ruler &&
             (a.Scope == NavigationScope.Lanes || b.Scope == NavigationScope.Lanes));
     /// <summary>同类输入与重叠命中范围的冲突；轨道与滑块可共用左键。</summary>
-    public static string? FindConflict(IReadOnlyDictionary<string, string> bindings)
+    public static NavigationShortcutConflict? FindConflict(IReadOnlyDictionary<string, string> bindings)
     {
         var normalized = Normalize(bindings);
         for (int i = 0; i < All.Count; i++)
@@ -149,7 +152,7 @@ public static class NavigationShortcutCatalog
         {
             var a = All[i]; var b = All[j];
             if (!Overlaps(a, b)) continue;
-            if (normalized[a.Id].Length > 0 && normalized[a.Id] == normalized[b.Id]) return $"“{a.DisplayName}”与“{b.DisplayName}”的谱面导览快捷键冲突。";
+            if (normalized[a.Id].Length > 0 && normalized[a.Id] == normalized[b.Id]) return new(a, b);
         }
         return null;
     }

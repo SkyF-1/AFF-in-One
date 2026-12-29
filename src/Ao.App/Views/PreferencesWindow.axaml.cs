@@ -28,14 +28,14 @@ public partial class PreferencesWindow : Window
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "导入并安装界面皮肤",
+                Title = Loc.Get("Preferences.ImportAndInstallSkin"),
                 AllowMultiple = false,
-                FileTypeFilter = new[] { new FilePickerFileType("AO 皮肤包") { Patterns = new[] { "*.aoskin" } } }
+                FileTypeFilter = new[] { new FilePickerFileType(Loc.Get("Preferences.AOSkinPackage")) { Patterns = new[] { "*.aoskin" } } }
             });
             if (!IsVisible || files.Count == 0) return;
             using var selected = files[0];
             if (selected.TryGetLocalPath() is { Length: > 0 } path) vm.RequestSkinImport(path);
-            else vm.ReportSkinImportError("请选择本地 .aoskin 文件。");
+            else vm.ReportSkinImportError(Loc.Get("Preferences.ChooseALocalAoskinFile"));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -61,11 +61,11 @@ public partial class PreferencesWindow : Window
 
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "选择 Arcade-plus.exe",
+            Title = Loc.Get("Preferences.SelectArcadePlusExe"),
             AllowMultiple = false,
             FileTypeFilter = new[]
             {
-                new FilePickerFileType("可执行文件")
+                new FilePickerFileType(Loc.Get("Preferences.ExecutableFiles"))
                 {
                     Patterns = new[] { "*.exe" }
                 }

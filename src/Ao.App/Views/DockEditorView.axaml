@@ -16,16 +16,16 @@
       </ComboBox>
 
       <DockPanel>
-        <TextBlock Text="基准物件" Classes="caption" />
+        <TextBlock Text="{DynamicResource Text.Snap.References}" Classes="caption" />
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
-          <Button Content="添加当前选择" Command="{Binding AddReferenceCommand}" />
-          <Button Content="移除" Command="{Binding RemoveReferenceCommand}" />
+          <Button Content="{DynamicResource Text.Snap.AddSelection}" Command="{Binding AddReferenceCommand}" />
+          <Button Content="{DynamicResource Text.Common.Remove}" Command="{Binding RemoveReferenceCommand}" />
         </StackPanel>
       </DockPanel>
       <ListBox Classes="padded" ItemsSource="{Binding ReferenceGroups}"
                SelectedItem="{Binding SelectedReference}"
                DoubleTapped="OnReferenceDoubleTapped"
-               ToolTip.Tip="双击基准组在 A+ 中选中它" Height="104">
+               ToolTip.Tip="{DynamicResource Text.Snap.ReferenceGroupHint}" Height="104">
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="vm:DockReferenceGroupViewModel">
             <StackPanel>
@@ -37,9 +37,9 @@
         </ListBox.ItemTemplate>
       </ListBox>
       <Grid ColumnDefinitions="64,*" RowDefinitions="Auto,Auto" RowSpacing="6" ColumnSpacing="6">
-        <TextBlock Text="第一基准" FontSize="13" Foreground="{DynamicResource SubtleForeground}" VerticalAlignment="Center" />
+        <TextBlock Text="{DynamicResource Text.Snap.Reference1}" FontSize="13" Foreground="{DynamicResource SubtleForeground}" VerticalAlignment="Center" />
         <ComboBox Grid.Column="1" ItemsSource="{Binding ReferenceGroups}"
-                  PlaceholderText="选择基准" IsEnabled="{Binding !!ReferenceGroups.Count}"
+                  PlaceholderText="{DynamicResource Text.Snap.SelectReference}" IsEnabled="{Binding !!ReferenceGroups.Count}"
                   SelectedItem="{Binding ReferenceA}" HorizontalAlignment="Stretch">
           <ComboBox.ItemTemplate>
             <DataTemplate x:DataType="vm:DockReferenceGroupViewModel">
@@ -47,10 +47,10 @@
             </DataTemplate>
           </ComboBox.ItemTemplate>
         </ComboBox>
-        <TextBlock Grid.Row="1" Text="第二基准" IsVisible="{Binding IsDual}" FontSize="13" Foreground="{DynamicResource SubtleForeground}"
+        <TextBlock Grid.Row="1" Text="{DynamicResource Text.Snap.Reference2}" IsVisible="{Binding IsDual}" FontSize="13" Foreground="{DynamicResource SubtleForeground}"
                    VerticalAlignment="Center" />
         <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding ReferenceGroups}"
-                  PlaceholderText="选择基准" IsEnabled="{Binding !!ReferenceGroups.Count}"
+                  PlaceholderText="{DynamicResource Text.Snap.SelectReference}" IsEnabled="{Binding !!ReferenceGroups.Count}"
                   SelectedItem="{Binding ReferenceB}" IsVisible="{Binding IsDual}"
                   HorizontalAlignment="Stretch">
           <ComboBox.ItemTemplate>
@@ -68,7 +68,7 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <TextBlock Text="组内 Arc 的时间不能重叠，相接端点的坐标须一致。"
+      <TextBlock Text="{DynamicResource Text.Snap.ArcsInAGroupCannotOverlap}"
                  TextWrapping="Wrap" Foreground="{DynamicResource SubtleForeground}" FontSize="12" />
     </StackPanel>
   </ScrollViewer>

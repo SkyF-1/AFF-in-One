@@ -9,6 +9,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Threading;
+using Ao.Bridge;
 using Arcade.Compose;
 using Arcade.Compose.Command;
 using Arcade.Compose.Editing;
@@ -38,7 +39,7 @@ namespace AFFinOne.AoBridge
 		public const int DefaultPort = 40513;
 
 		/// <summary>协议版本号，需与 AO 端一致。</summary>
-		public const string ProtocolVersion = "ao-bridge-5";
+		public const string ProtocolVersion = "ao-bridge-6";
 
 		private readonly Action<string> log;
 		private readonly int port;
@@ -382,7 +383,8 @@ namespace AFFinOne.AoBridge
 				owner.Send(new JObject
 				{
 					["Event"] = "fingering.failed",
-					["Data"] = new JObject { ["ChartId"] = chartId, ["Error"] = "手序预览已停止，" + ex.Message }
+					["Data"] = Failure.From(ex, BridgeErrorCode.FingeringFailed)
+						.WriteTo(new JObject { ["ChartId"] = chartId })
 				});
 			}
 		}
@@ -393,9 +395,9 @@ namespace AFFinOne.AoBridge
 			RequireChart();
 			bool enabled = (bool)parameters["Enabled"];
 			if (previewOwner != null && previewOwner != session && !previewOwner.IsClosed)
-				throw new Exception("另一个 AO 连接正在预览手序。");
+				throw new BridgeFault(BridgeErrorCode.FingeringBusy);
 			if (enabled && parameters.Value<long?>("BaseRevision") != revision)
-				throw new Exception("stale_revision: 谱面已变化，请重新分析手序。");
+				throw new BridgeFault(BridgeErrorCode.StaleRevision);
 			ClearFingering();
 			if (enabled)
 			{
@@ -409,7 +411,7 @@ namespace AFFinOne.AoBridge
 				{
 					ClearFingering();
 					log("[AO] 无法开启手序预览 " + ex);
-					throw new Exception("无法开启手序预览，" + ex.Message);
+					throw new BridgeFault(Failure.From(ex, BridgeErrorCode.FingeringFailed), ex);
 				}
 			}
 			return new JObject { ["Enabled"] = enabled, ["Count"] = fingering?.Count ?? 0 };
@@ -444,26 +446,34 @@ namespace AFFinOne.AoBridge
 
 		private void OnLine(Session session, string line)
 		{
-			JObject request;
+			long id = 0;
+			string method = null;
+			JObject parameters;
+			long? deadline;
 			try
 			{
-				request = JObject.Parse(line);
+				var request = JObject.Parse(line);
+				id = request.Value<long?>("Id") ?? 0L;
+				method = request.Value<string>("Method");
+				if (request.Value<string>("Version") != ProtocolVersion)
+				{
+					session.Send(ErrorJson(id, method, new Failure(BridgeErrorCode.ProtocolMismatch,
+						args: new[] { ProtocolVersion })));
+					return;
+				}
+				parameters = request["Params"] as JObject ?? new JObject();
+				deadline = request.Value<long?>("DeadlineUtcMs");
 			}
-			catch (Exception)
+			catch (Exception ex)
 			{
-				session.Send(ErrorJson(0, "invalid json"));
+				session.Send(ErrorJson(id, method, new Failure(BridgeErrorCode.InvalidRequest, ex.Message)));
 				return;
 			}
-
-			long id = request.Value<long?>("Id") ?? 0L;
-			string method = request.Value<string>("Method") ?? "";
-			JObject parameters = request["Params"] as JObject ?? new JObject();
-
-			long? deadline = request.Value<long?>("DeadlineUtcMs");
+			session.Compatible = true;
 			if (Interlocked.Increment(ref queued) > 128)
 			{
 				Interlocked.Decrement(ref queued);
-				session.Send(ErrorJson(id, "bridge_busy: 请求队列已满，本次请求未执行"));
+				session.Send(ErrorJson(id, method, new Failure(BridgeErrorCode.BridgeBusy)));
 				return;
 			}
 			mainThreadQueue.Enqueue(() =>
@@ -477,20 +487,22 @@ namespace AFFinOne.AoBridge
 				}
 				catch (Exception ex)
 				{
-					session.Send(ErrorJson(id, ex.Message));
+					session.Send(ErrorJson(id, method, Failure.From(ex, BridgeErrorCode.Unknown)));
 				}
 			});
 		}
+
+		private static bool UsesReceipts(string method) =>
+			method is "edit.transaction" or "clipboard.cut" or "clipboard.paste" or "undo" or "redo";
 
 		private JObject Dispatch(Session session, string method, JObject parameters, bool expired)
 		{
 			JObject Run()
 			{
-				if (expired) throw new Exception("request_expired: 请求排队超时，未执行");
+				if (expired) throw new BridgeFault(BridgeErrorCode.RequestExpired);
 				return DispatchCore(session, method, parameters);
 			}
-			if (method == "edit.transaction" || method == "clipboard.cut" || method == "clipboard.paste" ||
-				method == "undo" || method == "redo")
+			if (UsesReceipts(method))
 			{
 				RequireChartId(parameters);
 				return receipts.Execute(method, parameters, Run);
@@ -507,14 +519,14 @@ namespace AFFinOne.AoBridge
 			}
 			if (Loading && method != "ping" && method != "chart.info" && method != "selection.get" &&
 				method != "clipboard.configure" && method != "shortcuts.configure")
-				throw new Exception("chart_loading: 正在加载谱面，请稍后再试");
+				throw new BridgeFault(BridgeErrorCode.ChartLoading);
 
 			// 拖动期间 A+ 正在预备同一条撤销命令，不让其他写入读到中间坐标再提交。
 			if (AoPointerTool.Instance != null && AoPointerTool.Instance.DraggingEndpoint &&
 				(method == "edit.transaction" || method == "chart.open" || method == "undo" || method == "redo" ||
 				 method == "clipboard.cut" || method == "clipboard.paste" || method == "clipboard.nativeCut" ||
 				 method == "clipboard.nativeCopy" || method == "selection.range"))
-				throw new Exception("请先完成或取消端点拖动");
+				throw new BridgeFault(BridgeErrorCode.OperationBusy);
 
 			switch (method)
 			{
@@ -609,15 +621,16 @@ namespace AFFinOne.AoBridge
 				case "pointer.endpoint":
 					RequireChartId(parameters);
 					RequireChart();
-					if (AoPointerTool.Instance == null) throw new Exception("鼠标工具尚未就绪");
-					if (AdeOperationManager.Instance.HasOngoingOperation) throw new Exception("请先结束当前操作");
+					if (AoPointerTool.Instance == null) throw new BridgeFault(BridgeErrorCode.EditorNotReady);
+					if (AdeOperationManager.Instance.HasOngoingOperation) throw new BridgeFault(BridgeErrorCode.OperationBusy);
 					AoPointerTool.Instance.SetTool(method == "pointer.endpoint" ? MouseTool.Endpoint :
 						parameters.Value<bool>("Splitting") ? MouseTool.Split : MouseTool.Select);
 					return new JObject { ["Ok"] = true };
 				case "pointer.complete":
 					RequireChartId(parameters);
 					if (AoPointerTool.Instance != null)
-						AoPointerTool.Instance.Complete((string)parameters["RequestId"], (string)parameters["Error"]);
+						AoPointerTool.Instance.Complete((string)parameters["RequestId"],
+							(string)parameters["ErrorCode"], (string)parameters["DisplayMessage"]);
 					return new JObject { ["Ok"] = true };
 
 				case "undo":
@@ -626,12 +639,12 @@ namespace AFFinOne.AoBridge
 					RequireChart();
 					EnsureCommandCallbacks();
 					if (AdeOperationManager.Instance != null && AdeOperationManager.Instance.HasOngoingOperation)
-						throw new Exception("operation_busy: 请先结束当前操作");
+						throw new BridgeFault(BridgeErrorCode.OperationBusy);
 					AffEditCommand.NavigateHistory(method == "undo");
 					return new JObject { ["Ok"] = true, ["ChartId"] = chartId, ["Revision"] = revision };
 
 				default:
-					throw new Exception("unknown method: " + method);
+					throw new BridgeFault(BridgeErrorCode.UnknownMethod, null, method ?? "");
 			}
 		}
 
@@ -658,7 +671,7 @@ namespace AFFinOne.AoBridge
 
 		private static void RequireChart()
 		{
-			if (!IsChartLoaded) throw new Exception("A+ 尚未加载谱面");
+			if (!IsChartLoaded) throw new BridgeFault(BridgeErrorCode.ChartNotLoaded);
 		}
 
 		/// <summary>
@@ -695,39 +708,39 @@ namespace AFFinOne.AoBridge
 		/// </summary>
 		private JObject OpenChart(JObject parameters)
 		{
-			if (!IsEditorReady) throw new Exception("A+ 编辑器尚未就绪");
+			if (!IsEditorReady) throw new BridgeFault(BridgeErrorCode.EditorNotReady);
 
 			AdeProjectManager manager = AdeProjectManager.Instance;
-			if (manager == null) throw new Exception("A+ 工程管理器尚未就绪");
+			if (manager == null) throw new BridgeFault(BridgeErrorCode.EditorNotReady);
 
 			string folder = (string)parameters["Folder"];
 			int difficulty = parameters.Value<int?>("Difficulty") ?? -1;
-			if (string.IsNullOrWhiteSpace(folder)) throw new Exception("缺少谱面文件夹");
+			if (string.IsNullOrWhiteSpace(folder)) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "missing Folder");
 			folder = Path.GetFullPath(folder);
-			if (!Directory.Exists(folder)) throw new Exception("谱面文件夹不存在: " + folder);
+			if (!Directory.Exists(folder)) throw new BridgeFault(BridgeErrorCode.ChartFolderMissing, null, folder);
 			if (difficulty < 0 || difficulty >= AdeProjectManager.DIFFICULTY_COUNT)
 			{
-				throw new Exception("难度编号无效: " + difficulty);
+				throw new BridgeFault(BridgeErrorCode.InvalidDifficulty, null, difficulty.ToString(System.Globalization.CultureInfo.InvariantCulture));
 			}
 
 			string affPath = Path.Combine(folder, difficulty + ".aff");
-			if (!File.Exists(affPath)) throw new Exception("谱面文件不存在: " + affPath);
+			if (!File.Exists(affPath)) throw new BridgeFault(BridgeErrorCode.ChartFileMissing, null, affPath);
 
 			if (CreateDirectoriesMethod == null || LoadMetadataMethod == null || LoadDifficultyMethod == null || LoadingCoroutineField == null)
 			{
-				throw new Exception("当前 Arcade-plus 版本不支持从外部打开谱面");
+				throw new BridgeFault(BridgeErrorCode.ChartOpenUnsupported);
 			}
 
 			if (LoadingCoroutineField.GetValue(manager) != null)
 			{
-				throw new Exception("Arcade-plus 正在加载谱面，请稍后再试");
+				throw new BridgeFault(BridgeErrorCode.ChartLoading);
 			}
 
 			RequireChartId(parameters);
 			if (AdeOperationManager.Instance != null && AdeOperationManager.Instance.HasOngoingOperation)
-				throw new Exception("请先完成或取消 A+ 当前操作。");
+				throw new BridgeFault(BridgeErrorCode.OperationBusy);
 			Coroutine coroutine = manager.StartCoroutine(OpenChartRoutine(manager, folder, difficulty, chartId, parameters));
-			if (coroutine == null) throw new Exception("无法启动谱面加载。");
+			if (coroutine == null) throw new BridgeFault(BridgeErrorCode.ChartOpenFailed);
 			LoadingCoroutineField.SetValue(manager, coroutine);
 			SyncChartSession();
 
@@ -747,7 +760,7 @@ namespace AFFinOne.AoBridge
 		{
 			yield return null; // 等待 StartCoroutine 返回并设置 loadingCoroutine。
 			AdeShutterManager shutter = AdeShutterManager.Instance;
-			string error = null;
+			Failure error = null;
 			try
 			{
 				if (shutter != null) yield return shutter.CloseCoroutine();
@@ -755,7 +768,7 @@ namespace AFFinOne.AoBridge
 				{
 					if (chartId != sourceId || chartLoadObserved || ArcGameplayManager.Instance == null ||
 						!ReferenceEquals(ArcGameplayManager.Instance.Chart, sessionChart))
-						throw new Exception("等待加载期间谱面已变化，请重新打开。");
+						throw new BridgeFault(BridgeErrorCode.ChartChanged);
 					LoadTarget(manager, folder, difficulty);
 					// 可选的工程设置失败时保持已载入的谱面，不执行半加载清理。
 					try { ApplyLibraryBpm(manager, difficulty, request); }
@@ -763,7 +776,7 @@ namespace AFFinOne.AoBridge
 				}
 				catch (Exception ex)
 				{
-					error = ex.GetBaseException().Message;
+					error = Failure.From(ex, BridgeErrorCode.ChartOpenFailed);
 				}
 				if (shutter != null) yield return shutter.OpenCoroutine();
 			}
@@ -773,11 +786,11 @@ namespace AFFinOne.AoBridge
 				SyncChartSession();
 				if (error != null)
 				{
-					log("[AO] chart.open failed: " + error);
-					Broadcast("chart.open.failed", new JObject
+					log("[AO] chart.open failed: " + error.Code + " " + error.Diagnostic);
+					Broadcast("chart.open.failed", error.WriteTo(new JObject
 					{
-						["Folder"] = folder, ["Difficulty"] = difficulty, ["Error"] = error
-					});
+						["Folder"] = folder, ["Difficulty"] = difficulty
+					}));
 				}
 			}
 		}
@@ -812,7 +825,7 @@ namespace AFFinOne.AoBridge
 		{
 			ArcGameplayManager gameplay = ArcGameplayManager.Instance;
 			if (AdeOperationManager.Instance != null && AdeOperationManager.Instance.HasOngoingOperation)
-				throw new Exception("请先结束 A+ 当前操作。");
+				throw new BridgeFault(BridgeErrorCode.OperationBusy);
 
 			// 校验和实际加载在同一主线程步骤内完成，期间禁止目标文件被替换、改写或删除。
 			using (File.Open(Path.Combine(folder, difficulty + ".aff"), FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -823,7 +836,7 @@ namespace AFFinOne.AoBridge
 				// 仅执行 LoadProject 的工程初始化步骤，跳过 LastWorkingDifficulty 的隐式加载。
 				// 旧谱还在内存时绝不切换保存路径。
 				manager.CleanProject();
-				if (gameplay.Chart != null) throw new Exception("无法安全关闭当前谱面。");
+				if (gameplay.Chart != null) throw new BridgeFault(BridgeErrorCode.ChartCloseFailed);
 				try
 				{
 					manager.CurrentProjectMetadata = null;
@@ -834,7 +847,7 @@ namespace AFFinOne.AoBridge
 					LoadDifficultyMethod.Invoke(manager, new object[] { difficulty });
 					if (!chartLoadObserved || gameplay.Chart == null || ReferenceEquals(gameplay.Chart, sessionChart) ||
 						manager.CurrentProjectFolder != folder || manager.CurrentDifficulty != difficulty)
-						throw new Exception("目标谱面未能载入，请检查谱面格式和音频。");
+						throw new BridgeFault(BridgeErrorCode.ChartOpenFailed);
 				}
 				catch
 				{
@@ -1014,7 +1027,7 @@ namespace AFFinOne.AoBridge
 			List<QueryEntry> entries = new List<QueryEntry>();
 			IEnumerable<object> candidates = AffObjectCodec.AllObjects(chart);
 			if (parameters["ParentIds"] != null && (parentId.HasValue || !(parameters["ParentIds"] is JArray)))
-				throw new Exception("invalid ParentIds");
+				throw new BridgeFault(BridgeErrorCode.InvalidRequest, "invalid ParentIds");
 			if (parameters["ParentIds"] is JArray || parentId.HasValue)
 			{
 				var requestedParents = parentId.HasValue ? new[] { parentId.Value } :
@@ -1024,7 +1037,7 @@ namespace AFFinOne.AoBridge
 				foreach (long id in requestedParents)
 				{
 					if (!objectIds.TryGetObject(id, out var value) || !(value is ArcArc arc) || !live.Contains(arc))
-						throw new Exception("父弧已失效，请重新选择");
+						throw new BridgeFault(BridgeErrorCode.InvalidArcParent);
 					arcs.Add(arc);
 				}
 				candidates = arcs.SelectMany(arc => arc.ArcTaps.Where(tap => tap.Arc == arc));
@@ -1113,7 +1126,7 @@ namespace AFFinOne.AoBridge
 			ArcChart chart = ArcGameplayManager.Instance.Chart;
 			if (grid == null || timingManager == null)
 			{
-				throw new Exception("A+ 网格或 timing 管理器尚未就绪");
+				throw new BridgeFault(BridgeErrorCode.EditorNotReady);
 			}
 
 			bool useCurrent = parameters.Value<bool?>("Current") ?? false;
@@ -1131,10 +1144,10 @@ namespace AFFinOne.AoBridge
 					object value;
 					if (!objectIds.TryGetObject(groupId, out value) || !AffObjectCodec.IsAlive(value, chart))
 					{
-						throw new Exception("unknown TimingGroupId: " + groupId);
+						throw new BridgeFault(BridgeErrorCode.InvalidTimingGroup, null, groupId.ToString(System.Globalization.CultureInfo.InvariantCulture));
 					}
 					group = value as ArcTimingGroup;
-					if (group == null) throw new Exception("TimingGroupId is not a TimingGroup");
+					if (group == null) throw new BridgeFault(BridgeErrorCode.InvalidTimingGroup, null, groupId.ToString(System.Globalization.CultureInfo.InvariantCulture));
 				}
 			}
 
@@ -1267,14 +1280,14 @@ namespace AFFinOne.AoBridge
 			RequireChartId(parameters);
 			RequireChart();
 			if (parameters.Value<long?>("BaseRevision") != revision)
-				throw new Exception("谱面已变化，请重新框选。");
+				throw new BridgeFault(BridgeErrorCode.StaleRevision);
 			if (AdeOperationManager.Instance != null && AdeOperationManager.Instance.HasOngoingOperation)
-				throw new Exception("请先结束 A+ 中的编辑操作。");
+				throw new BridgeFault(BridgeErrorCode.OperationBusy);
 			AdeSelectionManager selection = AdeSelectionManager.Instance;
-			if (selection == null) throw new Exception("A+ 选择工具尚未就绪");
-			int from = parameters.Value<int?>("From") ?? throw new Exception("缺少起点");
-			int to = parameters.Value<int?>("To") ?? throw new Exception("缺少终点");
-			if (from >= to) throw new Exception("请选择非空的时间范围。");
+			if (selection == null) throw new BridgeFault(BridgeErrorCode.EditorNotReady);
+			int from = parameters.Value<int?>("From") ?? throw new BridgeFault(BridgeErrorCode.InvalidRequest, "missing From");
+			int to = parameters.Value<int?>("To") ?? throw new BridgeFault(BridgeErrorCode.InvalidRequest, "missing To");
+			if (from >= to) throw new BridgeFault(BridgeErrorCode.InvalidTimeRange);
 			return ChangeSelection(selection, () =>
 			{
 				if (parameters.Value<bool?>("Append") != true) selection.DeselectAllNotes();
@@ -1290,13 +1303,13 @@ namespace AFFinOne.AoBridge
 
 			AdeSelectionManager selection = AdeSelectionManager.Instance;
 			ArcChart chart = ArcGameplayManager.Instance.Chart;
-			if (selection == null) throw new Exception("A+ 选择管理器尚未就绪");
+			if (selection == null) throw new BridgeFault(BridgeErrorCode.EditorNotReady);
 
 			if (parameters.Value<long?>("BaseRevision") != revision)
-				throw new Exception("stale_revision: 谱面已变化，请重新选择。");
+				throw new BridgeFault(BridgeErrorCode.StaleRevision);
 			if (parameters["ExpectedIds"] is JArray expected &&
 				!new HashSet<long>(SelectionIds().Values<long>()).SetEquals(expected.Values<long>()))
-				throw new Exception("选择已变化，请重新选择。");
+				throw new BridgeFault(BridgeErrorCode.SelectionChanged);
 
 			JArray requested = parameters["Ids"] as JArray ?? new JArray();
 			List<ArcNote> notes = new List<ArcNote>();
@@ -1307,11 +1320,11 @@ namespace AFFinOne.AoBridge
 				object value;
 				if (!objectIds.TryGetObject(id, out value) || !alive(value))
 				{
-					throw new Exception("待选物件已失效，请重新选择。");
+					throw new BridgeFault(BridgeErrorCode.ObjectNotFound, null, id.ToString(System.Globalization.CultureInfo.InvariantCulture));
 				}
 
 				ArcNote note = value as ArcNote;
-				if (note == null) throw new Exception("待选物件不是音符。");
+				if (note == null) throw new BridgeFault(BridgeErrorCode.InvalidSelection);
 				notes.Add(note);
 			}
 
@@ -1341,7 +1354,7 @@ namespace AFFinOne.AoBridge
 				}
 				catch (Exception rollback)
 				{
-					throw new AggregateException("rollback_failed: 无法恢复原选择，请检查 A+ 当前选择", ex, rollback);
+					throw BridgeFault.Unconfirmed(BridgeErrorCode.RollbackFailed, new AggregateException(ex, rollback));
 				}
 				throw;
 			}
@@ -1352,7 +1365,7 @@ namespace AFFinOne.AoBridge
 			string requested = (string)parameters["ChartId"];
 			if (requested != chartId)
 			{
-				throw new Exception("chart_changed: expected " + chartId);
+				throw new BridgeFault(BridgeErrorCode.ChartChanged);
 			}
 		}
 
@@ -1365,17 +1378,17 @@ namespace AFFinOne.AoBridge
 			string pointerRequestId = (string)parameters["PointerRequestId"];
 			if (!string.IsNullOrEmpty(pointerRequestId) &&
 				(AoPointerTool.Instance == null || !AoPointerTool.Instance.IsPending(pointerRequestId)))
-				throw new Exception("本轮鼠标切分已取消");
+				throw new BridgeFault(BridgeErrorCode.PointerCancelled);
 
 			long baseRevision = parameters["BaseRevision"] != null ? (long)parameters["BaseRevision"] : -1;
 			if (baseRevision != revision)
 			{
-				throw new Exception("stale_revision: current revision is " + revision);
+				throw new BridgeFault(BridgeErrorCode.StaleRevision);
 			}
 
 			if (AdeOperationManager.Instance != null && AdeOperationManager.Instance.HasOngoingOperation)
 			{
-				throw new Exception("operation_busy: cancel the active A+ operation first");
+				throw new BridgeFault(BridgeErrorCode.OperationBusy);
 			}
 
 			AffTransactionPlan plan = AffTransactionPlanner.Plan(
@@ -1447,6 +1460,7 @@ namespace AFFinOne.AoBridge
 		private JObject ConfigureShortcuts(JObject parameters)
 		{
 			AoShortcuts.Configure(parameters["Bindings"] as JArray);
+			PluginText.Configure((string)parameters["UiLanguage"]);
 			Broadcast("pointer.tool", AoPointerTool.Instance != null ? AoPointerTool.Instance.State :
 				new JObject { ["Splitting"] = false, ["EditingEndpoints"] = false });
 			return new JObject { ["Ok"] = true };
@@ -1626,7 +1640,7 @@ namespace AFFinOne.AoBridge
 		{
 			get
 			{
-				lock (sessions) return sessions.Count > 0;
+				lock (sessions) return sessions.Exists(s => s.Compatible && !s.IsClosed);
 			}
 		}
 
@@ -1645,7 +1659,7 @@ namespace AFFinOne.AoBridge
 			{
 				try
 				{
-					snapshot[i].Send(json);
+					if (snapshot[i].Compatible) snapshot[i].Send(json);
 				}
 				catch (Exception)
 				{
@@ -1665,14 +1679,11 @@ namespace AFFinOne.AoBridge
 			};
 		}
 
-		private static JObject ErrorJson(long id, string message)
+		private static JObject ErrorJson(long id, string method, Failure failure)
 		{
-			return new JObject
-			{
-				["Id"] = id,
-				["Ok"] = false,
-				["Error"] = message
-			};
+			var response = failure.WriteTo(new JObject { ["Id"] = id, ["Ok"] = false });
+			if (UsesReceipts(method)) response["TransactionState"] = failure.State.ToString().ToLowerInvariant();
+			return response;
 		}
 
 		private sealed class Session
@@ -1682,6 +1693,7 @@ namespace AFFinOne.AoBridge
 			private readonly BlockingCollection<JObject> outgoing = new BlockingCollection<JObject>(32);
 			private Thread writingThread;
 			private volatile bool closed;
+			public volatile bool Compatible;
 			public bool IsClosed => closed;
 			private Thread readingThread;
 

@@ -16,7 +16,7 @@ internal sealed class ShellExport
     public readonly List<string> Errors = [];
     public string? Backup { get; private set; }
     public bool CanExport => _jobs.Count > 0 && Errors.Count == 0;
-    public string Summary => $"新增 {_jobs.Count(j => !j.Update)} 首，更新 {_jobs.Count(j => j.Update)} 首";
+    public string Summary => Loc.Format("Export.NewUpdated", _jobs.Count(j => !j.Update), _jobs.Count(j => j.Update));
 
     private static bool IsLegacyShell(string root)
     {
@@ -38,41 +38,41 @@ internal sealed class ShellExport
         _root = Full(output);
         CheckPlainDirectory(_root);
         _list = Path.Combine(_root, "songlist");
-        if (!File.Exists(_list)) throw new IOException("请选择包含 songlist 的壳子 songs 文件夹。");
+        if (!File.Exists(_list)) throw new IOException(Loc.Get("Export.SelectTheShellsSongsFolderContaining"));
         _before = File.ReadAllText(_list);
-        _after = JsonNode.Parse(_before) as JsonObject ?? throw new InvalidDataException("总 songlist 必须是 JSON 对象。");
-        if (_after["songs"] is not JsonArray songs) throw new InvalidDataException("总 songlist 缺少 songs 数组。");
+        _after = JsonNode.Parse(_before) as JsonObject ?? throw new InvalidDataException(Loc.Get("Export.InvalidSonglist"));
+        if (_after["songs"] is not JsonArray songs) throw new InvalidDataException(Loc.Get("Export.TheSongsArrayIsMissingFrom"));
         Catalog = ShellCatalog.Read(_root, songs);
         var packs = Catalog.Packs.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
         var backgrounds = Catalog.HasBackgroundFolder
             ? Catalog.Backgrounds.Select(c => c.Id).ToHashSet(StringComparer.Ordinal) : null;
-        if (profile != null && !Comparer.Equals(Full(profile.Folder), _root)) throw new IOException("壳子配置与导出目录不符。");
-        if (packs.Count == 0) Issues.Add("缺少有效的 packlist，无法核对曲包。");
-        if (backgrounds == null) Issues.Add("未找到 img/bg，无法核对背景。");
+        if (profile != null && !Comparer.Equals(Full(profile.Folder), _root)) throw new IOException(Loc.Get("Export.TheShellSettingsDoNotMatch"));
+        if (packs.Count == 0) Issues.Add(Loc.Get("Export.NoValidPacklistFoundPacksCould"));
+        if (backgrounds == null) Issues.Add(Loc.Get("Export.FolderImgBgNotFoundBackgrounds"));
         var existing = new Dictionary<string, List<int>>(Comparer);
         for (int i = 0; i < songs.Count; i++)
         {
-            var entry = songs[i] as JsonObject ?? throw new InvalidDataException($"songlist 第 {i+1} 条不是曲目对象。");
-            string id = Slst.Required(entry["id"], $"第 {i+1} 条曲目 ID");
+            var entry = songs[i] as JsonObject ?? throw new InvalidDataException(Loc.Format("Export.InvalidSongEntry", i+1));
+            string id = Slst.Required(entry["id"], Loc.Format("Export.SongIDAtEntry", i+1));
             if (!existing.TryGetValue(id, out var indices)) existing[id] = indices = [];
             indices.Add(i);
-            if (indices.Count == 2) Issues.Add($"重复 ID　{id}");
+            if (indices.Count == 2) Issues.Add(Loc.Format("Export.DuplicateID", id));
             try
             {
                 string dir = Child(_root, id, true);
-                if (!Directory.Exists(dir)) { Issues.Add($"{id}　缺少曲目目录"); continue; }
+                if (!Directory.Exists(dir)) { Issues.Add(Loc.Format("Export.MissingSongFolder", id)); continue; }
                 foreach (string file in new[] { "base.ogg", "base.jpg", "base_256.jpg" })
-                    if (!File.Exists(Path.Combine(dir, file))) Issues.Add($"{id}　缺少 {file}");
+                    if (!File.Exists(Path.Combine(dir, file))) Issues.Add(Loc.Format("Export.Missing", id, file));
                 if (entry["difficulties"] is JsonArray levels)
                 {
                     foreach (var item in levels.OfType<JsonObject>())
                     {
-                        int n = Slst.Number(item["ratingClass"], "难度编号");
-                        if (Slst.Number(item["rating"], "等级") > 0 && !File.Exists(Path.Combine(dir, $"{n}.aff")))
-                            Issues.Add($"{id}　缺少 {n}.aff");
+                        int n = Slst.Number(item["ratingClass"], Loc.Get("Export.DifficultyIndex"));
+                        if (Slst.Number(item["rating"], Loc.Get("Slst.Rating")) > 0 && !File.Exists(Path.Combine(dir, $"{n}.aff")))
+                            Issues.Add(Loc.Format("Export.MissingAff", id, n));
                     }
                 }
-                else Issues.Add($"{id}　缺少难度列表");
+                else Issues.Add(Loc.Format("Export.MissingDifficultyList", id));
                 VerifyReferences(entry);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException)
@@ -83,11 +83,11 @@ internal sealed class ShellExport
 
         void VerifyReferences(JsonObject entry)
         {
-            string set = Slst.Required(entry["set"], "曲包");
-            if (packs.Count > 0 && !packs.Contains(set)) throw new InvalidDataException($"找不到曲包 {set}");
-            string background = Slst.Required(entry["bg"], "背景");
+            string set = Slst.Required(entry["set"], Loc.Get("Library.Pack"));
+            if (packs.Count > 0 && !packs.Contains(set)) throw new InvalidDataException(Loc.Format("Export.PackNotFound", set));
+            string background = Slst.Required(entry["bg"], Loc.Get("Library.Background"));
             if (backgrounds != null && !backgrounds.Contains(background))
-                throw new InvalidDataException($"找不到背景 {background}");
+                throw new InvalidDataException(Loc.Format("Export.BackgroundNotFound", background));
         }
 
         bool legacy = IsLegacyShell(_root);
@@ -97,9 +97,9 @@ internal sealed class ShellExport
             try
             {
                 var job = SongPackage.Prepare(song);
-                if (!seen.Add(job.Id)) throw new InvalidDataException($"所选谱面重复使用 ID {job.Id}");
+                if (!seen.Add(job.Id)) throw new InvalidDataException(Loc.Format("Export.MultipleSelectedChartsUseID", job.Id));
                 if (job.Files.ContainsKey("4.aff") && legacy)
-                    throw new InvalidDataException("4.1.0 壳子不支持 ETR，请在 SLST 中重新映射难度。");
+                    throw new InvalidDataException(Loc.Get("Export.Shell410DoesNot"));
                 // 仅改本次生成的副本，原 SLST 以及单曲导出仍保留原 ID。
                 void Map(bool pack, string key, HashSet<string> available)
                 {
@@ -109,7 +109,7 @@ internal sealed class ShellExport
                     if (replacement != null && available.Contains(replacement))
                     {
                         job.Metadata[key] = replacement;
-                        Changes.Add($"{song.Title}　{(pack ? "曲包" : "背景")} {value} → {replacement}");
+                        Changes.Add($"{song.Title}　{(pack ? Loc.Get("Library.Pack") : Loc.Get("Library.Background"))} {value} → {replacement}");
                     }
                     else Missing.Add((pack, value));
                 }
@@ -119,14 +119,14 @@ internal sealed class ShellExport
                 bool update = existing.TryGetValue(job.Id, out var positions);
                 var dir = Child(_root, job.Id, true);
                 if (selected.Any(s => Contains(dir, s.Folder) || Contains(s.Folder, dir)))
-                    throw new IOException("目标和源工程重叠。");
-                if (File.Exists(dir) || !update && Directory.Exists(dir)) throw new IOException("目标已有同名文件或未登记的目录。");
+                    throw new IOException(Loc.Get("Export.TheDestinationOverlapsTheSourceProject"));
+                if (File.Exists(dir) || !update && Directory.Exists(dir)) throw new IOException(Loc.Get("Export.TheDestinationContainsAFileWith"));
                 if (update)
                 {
-                    if (positions!.Count != 1) throw new InvalidDataException("总表中 ID 重复，无法确定要更新哪一条。");
+                    if (positions!.Count != 1) throw new InvalidDataException(Loc.Get("Export.DuplicateIDInTheMainSonglist"));
                     int index = positions[0];
                     var previous = songs[index]!.AsObject();
-                    if (previous["id"]?.ToString() != job.Id) throw new InvalidDataException("曲目 ID 大小写冲突。");
+                    if (previous["id"]?.ToString() != job.Id) throw new InvalidDataException(Loc.Get("Export.SongIDsDifferOnlyInCase"));
                     foreach (var (key, value) in job.Metadata)
                     {
                         if (key == "idx" && previous.ContainsKey(key)) continue;
@@ -135,8 +135,8 @@ internal sealed class ShellExport
                 }
                 else songs.Add(job.Metadata.DeepClone());
                 _jobs.Add((job, update));
-                Changes.Add($"{(update ? "更新" : "新增")}　{job.Id}　{song.Title}" +
-                    (job.Files.ContainsKey("base_256.jpg") ? "" : "　生成缩略图"));
+                Changes.Add($"{(update ? Loc.Get("Export.Update") : Loc.Get("Export.Add"))}　{job.Id}　{song.Title}" +
+                    (job.Files.ContainsKey("base_256.jpg") ? "" : Loc.Get("Export.GenerateThumbnail")));
             }
             catch (Exception ex) { Errors.Add($"{song.Title}　{ex.Message}"); }
         }
@@ -144,7 +144,7 @@ internal sealed class ShellExport
 
     public async Task ApplyAsync(Func<Task<string?>> activeFolder, CancellationToken ct)
     {
-        if (!CanExport) throw new InvalidOperationException("导出检查未通过。");
+        if (!CanExport) throw new InvalidOperationException(Loc.Get("Export.ExportChecksFailed"));
         using var stage = new ExportStage(_root);
         var writes = new List<(string File, string Target, string Relative)>();
         foreach (var (job, _) in _jobs)
@@ -167,13 +167,13 @@ internal sealed class ShellExport
             ChartLibrary.CheckOccupancy(dir, active);
             if (Directory.Exists(dir)) CheckPlainDirectory(dir);
         }
-        if (_before != File.ReadAllText(_list)) throw new IOException("预览后 songlist 已变化，请重新导出。");
+        if (_before != File.ReadAllText(_list)) throw new IOException(Loc.Get("Export.TheSonglistChangedAfterPreviewStart"));
         var current = ShellCatalog.Read(_root);
         foreach (var (job, _) in _jobs)
         {
             if (Catalog.Packs.Length > 0 && !current.Packs.Any(x => x.Id == job.Metadata["set"]!.ToString()) ||
                 Catalog.HasBackgroundFolder && !current.Backgrounds.Any(x => x.Id == job.Metadata["bg"]!.ToString()))
-                throw new IOException("预览后曲包或背景资源已变化，请重新导出。");
+                throw new IOException(Loc.Get("Export.PackOrBackgroundAssetsChangedAfter"));
         }
         ct.ThrowIfCancellationRequested();
         string backup = Child(_root, $".ao-backup-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
@@ -192,7 +192,7 @@ internal sealed class ShellExport
                 if (File.Exists(target))
                 {
                     if (File.GetAttributes(target).HasFlag(FileAttributes.ReparsePoint))
-                        throw new IOException($"无法覆盖链接：{target}");
+                        throw new IOException(Loc.Format("Export.CannotOverwriteLink", target));
                     string old = Path.Combine(backup, relative);
                     Directory.CreateDirectory(Path.GetDirectoryName(old)!);
                     File.Replace(file, target, old);
@@ -205,7 +205,7 @@ internal sealed class ShellExport
                 }
             }
             if (!JsonNode.DeepEquals(_after, JsonNode.Parse(File.ReadAllText(_list))) || writes.Any(w => !File.Exists(w.Target)))
-                throw new IOException("导出后校验失败。");
+                throw new IOException(Loc.Get("Export.ExportVerificationFailed"));
         }
         catch (Exception error)
         {
@@ -213,8 +213,8 @@ internal sealed class ShellExport
             while (undo.TryPop(out var rollback))
                 try { rollback(); } catch (Exception ex) { failures.Add(ex.Message); }
             if (failures.Count > 0)
-                throw new IOException($"回滚未完成，备份位于 {backup}。{error.Message} {string.Join(" ", failures)}", error);
-            throw new IOException($"本次导出已回滚。{error.Message}", error);
+                throw new IOException(Loc.Format("Export.RollbackIncompleteBackupFolder", backup, error.Message, string.Join(" ", failures)), error);
+            throw new IOException(Loc.Format("Export.ExportRolledBack", error.Message), error);
         }
     }
 }

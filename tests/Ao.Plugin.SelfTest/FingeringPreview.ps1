@@ -52,7 +52,7 @@ function Invoke-FingeringPreviewChecks {
     $stale.BaseRevision++
     $rejected = $false
     try { $null = Invoke-ChartTestRequest 'fingering.preview' $stale }
-    catch { if ($_.Exception.Message -notmatch 'stale_revision') { throw }; $rejected = $true }
+    catch { if ($_.Exception.Data['Reply'].ErrorCode -cne 'StaleRevision') { throw }; $rejected = $true }
     Assert-LiveCheck '拒绝版本不匹配的手序' $rejected
     Assert-PreviewStage 'active' '普通天键与 FX 天键两层贴图均呈双色，未选中的同弧天键保持原材质'
     Assert-PreviewStage 'reskinned' '预览中使用 A+ 原生接口切换地键皮肤，手序贴图随之更新'

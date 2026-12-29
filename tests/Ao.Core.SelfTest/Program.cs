@@ -1,9 +1,10 @@
+using Ao.Core.Localization;
 using Ao.Core.Transforms;
 using Ao.Core.Editing;
 using Ao.Core.Analysis;
 using Ao.Core.Preferences;
 using Ao.Core.Navigation;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 
 int failures = 0;
 
@@ -60,9 +61,9 @@ try
 {
     ArcGeometry.Split(arc, 1001);
 }
-catch (InvalidOperationException)
+catch (EditValidationException ex)
 {
-    tooManyRejected = true;
+    tooManyRejected = ex.Error.Code == EditErrorCode.ArcTooShort && ex.Error.Arguments is [42L, 1000, 1001];
 }
 Check("份数超过毫秒数时拒绝", tooManyRejected);
 
@@ -91,12 +92,14 @@ Check("基准组首尾相接且坐标连续时合法",
 
 var disconnected = referenceB with { XStart = 9, YStart = 9 };
 Check("基准组首尾相接但坐标不连续时拒绝",
-    EditService.ValidateReferenceGroup(new[] { referenceA, disconnected }) != null);
+    EditService.ValidateReferenceGroup(new[] { referenceA, disconnected }) is
+        { Code: EditErrorCode.DiscontinuousReferences, Arguments: [1L, 2L] });
 
 var overlapping = new ArcObjectData(
     3, 50, 150, 0, 0, 1, 1, "s", 0, "none", "false", null);
 Check("基准组时间重叠时拒绝",
-    EditService.ValidateReferenceGroup(new[] { referenceA, overlapping }) != null);
+    EditService.ValidateReferenceGroup(new[] { referenceA, overlapping }) is
+        { Code: EditErrorCode.OverlappingReferences, Arguments: [1L, 3L] });
 
 // ------------------------------------------------------------ 选择筛选
 
@@ -295,6 +298,22 @@ Check("按特征树父子合计一致", statistics.FeatureTree.All(TreeSumsMatch
 Check("两套树总物量一致",
     statistics.StatementTree[0].NoteCount == statistics.FeatureTree[0].NoteCount);
 
+Check("系统语言回退及显式选择", Loc.Resolve("system", new("zh-TW")) == "zh-Hans" &&
+    Loc.Resolve("system", new("ja-JP")) == "en" && Loc.Resolve("en", new("zh-CN")) == "en" &&
+    Loc.Resolve("zh-Hans", new("en-US")) == "zh-Hans" && Loc.Normalize("bad") == "system");
+var originalCulture = System.Globalization.CultureInfo.CurrentCulture;
+var translationKeys = Loc.Strings.Keys.Order(StringComparer.Ordinal).ToArray();
+foreach (var message in Loc.Strings.Values) System.Text.CompositeFormat.Parse(message);
+Loc.Apply(Loc.English);
+foreach (var message in Loc.Strings.Values) System.Text.CompositeFormat.Parse(message);
+Check("内嵌资源键完全一致，未知键可回退", Loc.Strings.Keys.Order(StringComparer.Ordinal).SequenceEqual(translationKeys) &&
+    Loc.Get("Missing.Test") == "Missing.Test");
+Check("切换语言时统计快照仍有效且数字与元数据不变",
+    statistics.StatementTree[0].Name == "Total" && statistics.TotalNotes == 16 && statistics.Title == "Test" &&
+    statistics.Distributions[0].Items[0].Label == "Lane 0" &&
+    System.Globalization.CultureInfo.CurrentCulture == originalCulture);
+Loc.Apply(Loc.Chinese);
+
 var mappedRaw = new ChartStatisticsResult
 {
     ChartLength = 1000,
@@ -387,11 +406,14 @@ try
     Check("新增段落绑定不覆盖用户已设置的滑块手势", migrated[NavigationShortcutCatalog.SelectRange] == "" &&
         migrated[NavigationShortcutCatalog.DragSlider] == "Shift+Left" && NavigationShortcutCatalog.FindConflict(migrated) == null);
     migrated[NavigationShortcutCatalog.SelectRange] = "Shift+Left";
-    Check("段落框选覆盖滑块，重复手势需要提示", NavigationShortcutCatalog.FindConflict(migrated) != null);
+    Check("段落框选覆盖滑块，返回冲突的两个动作 ID", NavigationShortcutCatalog.FindConflict(migrated) is
+        { First.Id: NavigationShortcutCatalog.DragSlider, Second.Id: NavigationShortcutCatalog.SelectRange });
     var collision = NavigationShortcutCatalog.Normalize(null); collision[NavigationShortcutCatalog.PanView] = "Left";
-    Check("覆盖整画布的重复拖动绑定会报告冲突", NavigationShortcutCatalog.FindConflict(collision) != null);
+    Check("覆盖整画布的重复拖动绑定会报告冲突", NavigationShortcutCatalog.FindConflict(collision) is
+        { First.Id: NavigationShortcutCatalog.PanView, Second.Id: NavigationShortcutCatalog.DragTrack });
     collision = NavigationShortcutCatalog.Normalize(null); collision[NavigationShortcutCatalog.ZoomView] = "Shift+Wheel";
-    Check("重复滚轮组合会报告冲突", NavigationShortcutCatalog.FindConflict(collision) != null);
+    Check("重复滚轮组合会报告冲突", NavigationShortcutCatalog.FindConflict(collision) is
+        { First.Id: NavigationShortcutCatalog.ZoomView, Second.Id: NavigationShortcutCatalog.ScrollTime });
     collision[NavigationShortcutCatalog.ZoomView] = "";
     Check("禁用后的滚轮组合不冲突", NavigationShortcutCatalog.FindConflict(collision) == null);
     collision[NavigationShortcutCatalog.PanView] = "Wheel";

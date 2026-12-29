@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Using Include="Ao.Core.Localization" />
     <ProjectReference Include="..\Ao.Bridge\Ao.Bridge.csproj" />
     <ProjectReference Include="..\Ao.Core\Ao.Core.csproj" />
   </ItemGroup>

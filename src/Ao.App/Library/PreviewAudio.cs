@@ -9,10 +9,10 @@ internal readonly record struct PreviewRange(int Start, int End)
     public int Duration => End - Start;
     public static PreviewRange FromChart(int from, int to, int offset, int length)
     {
-        if (length <= 0) throw new InvalidDataException("无法取得当前音频长度。");
+        if (length <= 0) throw new InvalidDataException(Loc.Get("Audio.CannotDetermineTheAudioDuration"));
         int Clip(int time) => (int)Math.Clamp((long)time + offset, 0, length);
         var range = new PreviewRange(Clip(Math.Min(from, to)), Clip(Math.Max(from, to)));
-        if (range.End <= range.Start) throw new InvalidDataException("选区在音频范围外，请重新选择。");
+        if (range.End <= range.Start) throw new InvalidDataException(Loc.Get("Audio.TheSelectionIsOutsideTheAudio"));
         return range;
     }
 
@@ -42,10 +42,10 @@ internal sealed class PreviewAudio
     public static PreviewAudio Load(string folder, CancellationToken token)
     {
         var file = new[] { "base.ogg", "base.mp3", "base.wav" }.Select(name => Path.Combine(folder, name))
-            .FirstOrDefault(File.Exists) ?? throw new IOException("未找到 base.ogg、base.mp3 或 base.wav，可手动填写时间。");
+            .FirstOrDefault(File.Exists) ?? throw new IOException(Loc.Get("Audio.MissingBaseAudio"));
         token.ThrowIfCancellationRequested();
         using var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-        if (stream.Length > 256L * 1024 * 1024) throw new IOException("音频文件过大，无法预览。");
+        if (stream.Length > 256L * 1024 * 1024) throw new IOException(Loc.Get("Audio.TheAudioFileIsTooLarge"));
         switch (Path.GetExtension(file))
         {
             case ".ogg":
@@ -65,7 +65,7 @@ internal sealed class PreviewAudio
         PreviewAudio Decode(int rate, int channels, Func<float[], int, int, int> read)
         {
             if (rate is < 8000 or > 192000 || channels is < 1 or > 2)
-                throw new InvalidDataException("仅支持单声道或双声道歌曲。");
+                throw new InvalidDataException(Loc.Get("Audio.OnlyMonoAndStereoAudioAre"));
             var clip = new PreviewAudio { SampleRate = rate, Channels = channels, FileName = Path.GetFileName(file) };
             while (true)
             {
@@ -79,7 +79,7 @@ internal sealed class PreviewAudio
                     count += n;
                 }
                 if (count == 0) break;
-                if (clip._samples.Count >= 3072) throw new InvalidDataException("音频过长，请手动填写试听时间。");
+                if (clip._samples.Count >= 3072) throw new InvalidDataException(Loc.Get("Audio.TheAudioIsTooLongEnter"));
                 clip._samples.Add(buffer);
                 clip.Frames += count / channels;
                 const int stride = 256;
@@ -92,7 +92,7 @@ internal sealed class PreviewAudio
                 }
                 if (count < Block) break;
             }
-            if (clip.Frames == 0) throw new InvalidDataException("音频中没有可解码的采样。");
+            if (clip.Frames == 0) throw new InvalidDataException(Loc.Get("Audio.TheAudioContainsNoDecodableSamples"));
             return clip;
         }
     }
@@ -126,7 +126,7 @@ internal sealed class PreviewStream(PreviewAudio clip) : ISampleProvider
         {
             _start = Frame(range.Start);
             _end = Frame(range.End);
-            if (_end <= _start) throw new InvalidDataException("试听终点应晚于起点。");
+            if (_end <= _start) throw new InvalidDataException(Loc.Get("Audio.InvalidPreviewRange"));
             _loop = loop;
             _fade = fade;
             if (seek != null) _cursor = Frame(seek.Value);

@@ -1,3 +1,5 @@
+using Ao.Core.Localization;
+using Ao.Bridge;
 using Ao.App.Settings;
 using Ao.App.ViewModels;
 using Ao.App.Views;
@@ -46,12 +48,58 @@ internal static class WindowLifecycleSmoke
         preferences.UpdateLayout();
         Preview(preferences, "preferences");
         TitleBarSmoke.Check(preferences, check);
+
+        var language = preferences.FindControl<ComboBox>("LanguagePicker")!;
+        var settings = (PreferencesViewModel)preferences.DataContext!;
+        var operation = model.TransformEditor.SelectedOperation;
+        var parameter = model.TransformEditor.Parameters.First();
+        string previousLog = model.Log.Latest;
+        string originalMenu = main.FindControl<MenuItem>("FileMenuItem")!.Header!.ToString()!;
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        language.SelectedItem = settings.LanguageOptions.Single(option => option.Id == Loc.English);
+        check("选择语言不提前更改界面", Loc.Current == Loc.Chinese && settings.SelectedLanguage.Id == Loc.English);
+        settings.ApplyCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        preferences.UpdateLayout();
+        main.UpdateLayout();
+        check("应用后在原窗口切换英文菜单、首选项和面板",
+            Loc.Current == Loc.English && preferences.Title == "Preferences" &&
+            main.FindControl<MenuItem>("FileMenuItem")!.Header?.ToString() == "_File" &&
+            model.RightPanel?.Title == "Edit" && model.Overview.Status == "Disconnected" &&
+            model.Project.DisplayName == "Chart library" && model.Edit.Categories.First().Title == "Transform" &&
+            settings.ThemeOptions[0] == "System" && settings.SkinOptions[0].Label == "Default");
+        check("语言选择持久化，保留编辑参数、区域格式和日志",
+            new PreferencesStore(SettingsPaths.PreferencesFile).Load(out _).Appearance.Language == Loc.English &&
+            model.TransformEditor.SelectedOperation == operation && operation?.DisplayName == "Move" &&
+            model.TransformEditor.Parameters.First() == parameter && parameter.DisplayName == "X offset" &&
+            culture == System.Globalization.CultureInfo.CurrentCulture && model.Log.Text.Contains(previousLog) &&
+            model.Log.Latest.Contains("Preferences saved."));
+        check("英文错误映射忽略原始诊断", BridgeText.Describe(new BridgeFailure
+            { ErrorCode = BridgeErrorCode.NotConnected, Diagnostic = "尚未就绪" }) == "Not connected to Arcade-plus.");
+        var transformTab = editor.GetVisualDescendants().OfType<TextBlock>().First(t => t.Text == "Transform");
+        check("英文编辑标签完整", transformTab.Bounds.Width > 55);
+        var skinPicker = preferences.FindControl<ComboBox>("SkinPicker")!;
+        check("默认皮肤仍被选中且显示英文名称", skinPicker.SelectedIndex == 0 &&
+            skinPicker.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Default"));
+        Preview(main, "workspace-en");
+        Preview(preferences, "preferences-en");
+        language.SelectedItem = settings.LanguageOptions.Single(option => option.Id == Loc.Chinese);
+        settings.ApplyCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        check("切回中文仍保留原编辑器和主题", Loc.Current == Loc.Chinese &&
+            main.FindControl<MenuItem>("FileMenuItem")!.Header?.ToString() == originalMenu &&
+            settings.ThemeIndex == (int)model.Preferences.Appearance.Theme && operation?.DisplayName == "平移");
+        language.SelectedIndex = 0;
+        settings.ApplyCommand.Execute(null);
+        language.SelectedItem = settings.LanguageOptions.Single(option => option.Id == Loc.English);
         preferences.FindControl<TabControl>("PreferenceTabs")!.SelectedIndex = 1;
         Dispatcher.UIThread.RunJobs();
         preferences.UpdateLayout();
         Preview(preferences, "preferences-edit");
         preferences.Close();
         Dispatcher.UIThread.RunJobs();
+        check("关闭时放弃待提交的语言", Loc.Current == Loc.Chinese &&
+            model.Preferences.Appearance.Language == Loc.SystemLanguage);
         var selection = main.GetVisualDescendants().OfType<SelectionView>().Single();
         var columns = selection.FindControl<Panel>("ColumnHeaders")!.Children;
         check("宽表格显示全部列", columns.Count == 8 && columns.All(c => c.IsVisible));
@@ -83,6 +131,16 @@ internal static class WindowLifecycleSmoke
         check("浮窗保持独立，统计窗口跟随主窗口", Floating(edit).Owner == null &&
             desktop.Windows.OfType<StatisticsWindow>().Single().Owner == main);
         TitleBarSmoke.Check(desktop.Windows.OfType<StatisticsWindow>().Single(), check);
+        var statistics = desktop.Windows.OfType<StatisticsWindow>().Single();
+        var originalSettings = model.Preferences.Clone();
+        var english = originalSettings.Clone();
+        english.Appearance.Language = Loc.English;
+        model.CommitPreferences(english);
+        Dispatcher.UIThread.RunJobs();
+        check("浮窗和统计窗口即时切换", Floating(edit).Title == "Edit" &&
+            ((StatisticsViewModel)statistics.DataContext!).TreeModes[0] == "By statement");
+        model.CommitPreferences(originalSettings);
+        Dispatcher.UIThread.RunJobs();
         LogPanelSmoke.Check(Floating(log), model, check);
         main.WindowState = WindowState.Minimized;
         Dispatcher.UIThread.RunJobs();
@@ -154,7 +212,7 @@ internal static class WindowLifecycleSmoke
         model.Preferences.Connection.Port = bridge.Port;
         model.ConnectCommand.Execute(null);
         PumpUntil(() => model.IsConnected && !model.Busy && model.Overview.Scene != null);
-        model.ApplyLayout(MainWindowViewModel.StandardLayout);
+        model.ApplyLayout(LayoutPreset.Standard);
         Dispatcher.UIThread.RunJobs();
         main.UpdateLayout();
         var table = main.GetVisualDescendants().OfType<SelectionView>().Single();
@@ -162,6 +220,21 @@ internal static class WindowLifecycleSmoke
             table.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Arc" && t.IsEffectivelyVisible) &&
             model.Project.DisplayName.Contains("Aurora") && model.Project.DisplayName.Contains("Future"));
         Preview(main, "workspace-connected");
+        PumpUntil(() => bridge.UiLanguage == Loc.Chinese);
+        string[] actionIds = bridge.ShortcutBindings.Select(b => b.Action).ToArray();
+        var oldSettings = model.Preferences.Clone();
+        var updated = oldSettings.Clone();
+        updated.Appearance.Language = Loc.English;
+        var firstRow = model.Selection.Rows.First();
+        model.CommitPreferences(updated);
+        PumpUntil(() => bridge.UiLanguage == Loc.English);
+        main.UpdateLayout();
+        check("连接中同步显示语言，快捷键、选区、编辑权限保持不变",
+            actionIds.SequenceEqual(bridge.ShortcutBindings.Select(b => b.Action)) && model.Edit.CanEdit &&
+            model.Selection.Rows.First() == firstRow && model.Selection.Summary.StartsWith("Selected:"));
+        Preview(main, "workspace-connected-en");
+        model.CommitPreferences(oldSettings);
+        PumpUntil(() => bridge.UiLanguage == Loc.Chinese);
         LibrarySmoke.CheckActive(main, desktop, check);
         var expand = main.GetVisualDescendants().OfType<OverviewView>().Single().FindControl<Button>("ExpandChart")!;
         check("谱面导览右上角提供展开入口", expand.IsEffectivelyVisible && expand.IsEffectivelyEnabled &&
@@ -187,7 +260,7 @@ internal static class WindowLifecycleSmoke
         Preview(main, "workspace-light");
         ControlStyleSmoke.CheckEditor(main, check);
         model.PreviewTheme(model.Preferences.Appearance.Theme);
-        model.ApplyLayout("多窗");
+        model.ApplySavedLayout("多窗");
         Dispatcher.UIThread.RunJobs();
         model.TransformEditor.ApplyCommand.Execute(null);
         PumpUntil(() => bridge.EditReceived.Task.IsCompleted);

@@ -52,6 +52,30 @@ public sealed class BridgeClient : IAsyncDisposable
     /// <exception cref="SocketException">无法建立连接。</exception>
     public static async Task<BridgeClient> ConnectAsync(string host, int port, CancellationToken ct)
     {
+        BridgeClient client = await OpenSocketAsync(host, port, ct).ConfigureAwait(false);
+        try
+        {
+            await client.HandshakeAsync(ct).ConfigureAwait(false);
+            return client;
+        }
+        catch
+        {
+            await client.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    internal async Task<PingInfo> HandshakeAsync(CancellationToken ct)
+    {
+        var ping = await RequestAsync<PingInfo>("ping", null, ct).ConfigureAwait(false);
+        if (ping.Version != Wire.Version)
+            throw new BridgeException(BridgeErrorCode.ProtocolMismatch, Wire.Version, ping.Version);
+        return ping;
+    }
+
+    // 探测启动中的 Unity 时可在同一个套接字上重复握手，业务连接只从 ConnectAsync 返回。
+    internal static async Task<BridgeClient> OpenSocketAsync(string host, int port, CancellationToken ct)
+    {
         var tcp = new TcpClient { NoDelay = true };
         try
         {
@@ -82,12 +106,12 @@ public sealed class BridgeClient : IAsyncDisposable
         JsonElement element = await RequestRawAsync(method, args, ct).ConfigureAwait(false);
         try
         {
-            if (element.ValueKind == JsonValueKind.Undefined) throw new JsonException();
+            if (element.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null) throw new JsonException();
             return element.Deserialize<T>(Wire.Options) ?? throw new JsonException();
         }
         catch (JsonException ex)
         {
-            throw new BridgeTransportException($"{method} 返回的数据不完整", true, ex);
+            throw new BridgeTransportException(method, true, ex);
         }
     }
 
@@ -104,7 +128,7 @@ public sealed class BridgeClient : IAsyncDisposable
     private async Task<JsonElement> RequestRawAsync(string method, object? args, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (!IsConnected) throw new BridgeException("未连接到 Arcade-plus");
+        if (!IsConnected) throw new BridgeTransportException(method, false, new IOException("Bridge disconnected"));
         long id = Interlocked.Increment(ref _nextId);
         var tcs = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -114,7 +138,7 @@ public sealed class BridgeClient : IAsyncDisposable
         {
             var envelope = new Dictionary<string, object?>
             {
-                ["Id"] = id, ["Method"] = method,
+                ["Id"] = id, ["Version"] = Wire.Version, ["Method"] = method,
                 ["DeadlineUtcMs"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + RequestTimeoutMs
             };
             if (args != null) envelope["Params"] = args;
@@ -124,7 +148,7 @@ public sealed class BridgeClient : IAsyncDisposable
             {
                 timeout.Token.ThrowIfCancellationRequested();
                 _pending[id] = tcs;
-                if (!IsConnected) throw new IOException("连接已断开");
+                if (!IsConnected) throw new IOException("Bridge disconnected");
                 started = true;
                 try { await _stream.WriteAsync(bytes, timeout.Token).ConfigureAwait(false); }
                 catch
@@ -140,16 +164,16 @@ public sealed class BridgeClient : IAsyncDisposable
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            throw new BridgeTransportException($"{method} 请求超时", started, new TimeoutException(method, ex));
+            throw new BridgeTransportException(method, started, new TimeoutException(method, ex));
         }
         catch (OperationCanceledException ex) when (started &&
-            method is "edit.transaction" or "clipboard.cut" or "clipboard.paste" or "undo" or "redo")
+            method is "chart.open" or "edit.transaction" or "clipboard.cut" or "clipboard.paste" or "undo" or "redo")
         {
-            throw new BridgeTransportException($"{method} 已发送，等待响应时被取消", true, ex);
+            throw new BridgeTransportException(method, true, ex);
         }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
         {
-            throw new BridgeTransportException($"{method} 连接已断开", started, ex);
+            throw new BridgeTransportException(method, started, ex);
         }
         finally { _pending.TryRemove(id, out _); }
     }
@@ -198,21 +222,27 @@ public sealed class BridgeClient : IAsyncDisposable
                     if (root.TryGetProperty("Id", out JsonElement idEl) && idEl.TryGetInt64(out long id) &&
                         _pending.TryRemove(id, out TaskCompletionSource<JsonElement>? tcs))
                     {
-                        bool ok = !root.TryGetProperty("Ok", out JsonElement okEl) || okEl.ValueKind != JsonValueKind.False;
-                        if (!ok)
+                        if (root.TryGetProperty("Ok", out var ok) && ok.ValueKind == JsonValueKind.False)
                         {
-                            string message = root.TryGetProperty("Error", out JsonElement errEl) && errEl.ValueKind == JsonValueKind.String
-                                ? errEl.GetString() ?? "未知错误"
-                                : "未知错误";
-                            tcs.TrySetException(new BridgeException(message));
+                            try
+                            {
+                                var failure = root.Deserialize<BridgeFailure>(Wire.Options);
+                                if (failure?.ErrorCode == null) throw new JsonException();
+                                tcs.TrySetException(new BridgeException(failure));
+                            }
+                            catch (JsonException ex)
+                            {
+                                // 不完整的失败包不能证明写入已被拒绝。
+                                tcs.TrySetException(new IOException("Invalid bridge failure", ex));
+                            }
                         }
-                        else if (root.TryGetProperty("Result", out JsonElement result))
+                        else if (ok.ValueKind == JsonValueKind.True && root.TryGetProperty("Result", out JsonElement result))
                         {
                             tcs.TrySetResult(result.Clone());
                         }
                         else
                         {
-                            tcs.TrySetResult(default);
+                            tcs.TrySetException(new IOException("Invalid bridge response"));
                         }
                     }
                 }
@@ -244,7 +274,7 @@ public sealed class BridgeClient : IAsyncDisposable
     private void FailPending()
     {
         foreach (long id in _pending.Keys)
-            if (_pending.TryRemove(id, out var pending)) pending.TrySetException(new IOException("连接已断开"));
+            if (_pending.TryRemove(id, out var pending)) pending.TrySetException(new IOException("Bridge disconnected"));
     }
 
     /// <summary>关闭连接、取消挂起请求，并等待读循环退出。</summary>

@@ -147,8 +147,8 @@ public static class ChartStatisticsCalculator
             designantArcCount,
             designantArcTapCount,
             designantExcludedNotes,
-            new[] { new StatisticsTreeNode("合计", totalObjects, totalNotes, statementChildren) },
-            new[] { new StatisticsTreeNode("合计", totalObjects, totalNotes, featureChildren) },
+            new[] { new StatisticsTreeNode("Statistics.Total", totalObjects, totalNotes, statementChildren) },
+            new[] { new StatisticsTreeNode("Statistics.Total", totalObjects, totalNotes, featureChildren) },
             distributions);
     }
 
@@ -172,15 +172,15 @@ public static class ChartStatisticsCalculator
     {
         var arcChildren = new List<StatisticsTreeNode>
         {
-            new("实音弧（false）", visibleArcCount, visibleArcBodyNotes, EmptyNodes),
-            new("虚音弧（true）", voidArcCount, voidArcBodyNotes, EmptyNodes),
-            new("装饰音弧（designant）", designantArcCount, 0, EmptyNodes),
-            new("音弧点（ArcTap）", arcTapCount, judgedArcTapNotes, EmptyNodes)
+            new("Statistics.SolidArcsFalse", visibleArcCount, visibleArcBodyNotes, EmptyNodes),
+            new("Statistics.TracesTrue", voidArcCount, voidArcBodyNotes, EmptyNodes),
+            new("Statistics.DecorativeArcsDesignant", designantArcCount, 0, EmptyNodes),
+            new("Statistics.ArcTaps", arcTapCount, judgedArcTapNotes, EmptyNodes)
         };
 
         if (variousArcTapNotes > 0)
         {
-            arcChildren.Add(new StatisticsTreeNode("特殊音弧点", 0, variousArcTapNotes, EmptyNodes));
+            arcChildren.Add(new StatisticsTreeNode("Statistics.SpecialArcTaps", 0, variousArcTapNotes, EmptyNodes));
         }
 
         long arcNoteTotal = visibleArcBodyNotes + voidArcBodyNotes + judgedArcTapNotes + variousArcTapNotes;
@@ -188,10 +188,10 @@ public static class ChartStatisticsCalculator
 
         return new List<StatisticsTreeNode>
         {
-            new("单键（Tap）", taps.Count, tapNotes, EmptyNodes),
-            new("音轨（Hold）", holds.Count, holdNotes, EmptyNodes),
-            new("音弧（Arc）", arcObjectTotal, arcNoteTotal, arcChildren),
-            new("其他", (long)timingCount + cameraCount + sceneControlCount + timingGroupCount, 0,
+            new("Statistics.Taps", taps.Count, tapNotes, EmptyNodes),
+            new("Statistics.Holds", holds.Count, holdNotes, EmptyNodes),
+            new("Statistics.Arcs", arcObjectTotal, arcNoteTotal, arcChildren),
+            new("Statistics.Other", (long)timingCount + cameraCount + sceneControlCount + timingGroupCount, 0,
                 BuildOtherChildren(timingCount, cameraCount, sceneControlCount, timingGroupCount))
         };
     }
@@ -218,22 +218,22 @@ public static class ChartStatisticsCalculator
 
         return new List<StatisticsTreeNode>
         {
-            new("点击键", (long)tapCount + arcTapCount, clickNotes, new List<StatisticsTreeNode>
+            new("Statistics.TapsAndArcTaps", (long)tapCount + arcTapCount, clickNotes, new List<StatisticsTreeNode>
             {
-                new("单键（Tap）", tapCount, tapNotes, EmptyNodes),
-                new("音弧点（ArcTap）", arcTapCount, judgedArcTapNotes, EmptyNodes)
+                new("Statistics.Taps", tapCount, tapNotes, EmptyNodes),
+                new("Statistics.ArcTaps", arcTapCount, judgedArcTapNotes, EmptyNodes)
             }),
-            new("长按键", (long)visibleArcCount + holdCount, longPressNotes, new List<StatisticsTreeNode>
+            new("Statistics.SustainedNotes", (long)visibleArcCount + holdCount, longPressNotes, new List<StatisticsTreeNode>
             {
-                new("实音弧（false）", visibleArcCount, visibleArcBodyNotes + variousArcTapNotes, EmptyNodes),
-                new("音轨（Hold）", holdCount, holdNotes, EmptyNodes)
+                new("Statistics.SolidArcsFalse", visibleArcCount, visibleArcBodyNotes + variousArcTapNotes, EmptyNodes),
+                new("Statistics.Holds", holdCount, holdNotes, EmptyNodes)
             }),
-            new("装饰", (long)voidArcCount + designantArcCount, 0, new List<StatisticsTreeNode>
+            new("Statistics.Decorations", (long)voidArcCount + designantArcCount, 0, new List<StatisticsTreeNode>
             {
-                new("虚音弧（true）", voidArcCount, 0, EmptyNodes),
-                new("装饰音弧（designant）", designantArcCount, 0, EmptyNodes)
+                new("Statistics.TracesTrue", voidArcCount, 0, EmptyNodes),
+                new("Statistics.DecorativeArcsDesignant", designantArcCount, 0, EmptyNodes)
             }),
-            new("其他", (long)timingCount + cameraCount + sceneControlCount + timingGroupCount, 0,
+            new("Statistics.Other", (long)timingCount + cameraCount + sceneControlCount + timingGroupCount, 0,
                 BuildOtherChildren(timingCount, cameraCount, sceneControlCount, timingGroupCount))
         };
     }
@@ -244,10 +244,10 @@ public static class ChartStatisticsCalculator
         int sceneControlCount,
         int timingGroupCount) => new List<StatisticsTreeNode>
     {
-        new("时间点", timingCount, 0, EmptyNodes),
-        new("摄像机", cameraCount, 0, EmptyNodes),
-        new("场景控制", sceneControlCount, 0, EmptyNodes),
-        new("时间组", timingGroupCount, 0, EmptyNodes)
+        new("Statistics.TimingPoints", timingCount, 0, EmptyNodes),
+        new("Statistics.Camera", cameraCount, 0, EmptyNodes),
+        new("Statistics.SceneControl", sceneControlCount, 0, EmptyNodes),
+        new("Statistics.TimingGroups", timingGroupCount, 0, EmptyNodes)
     };
 
     private static IReadOnlyList<StatisticsDistribution> BuildDistributions(
@@ -272,29 +272,29 @@ public static class ChartStatisticsCalculator
         for (int track = 0; track < 6; track++)
         {
             trackItems.Add(new StatisticsDistributionItem(
-                $"轨道 {track}",
+                "Statistics.Lane",
                 taps.Count(t => t.Track == track),
-                holds.Count(h => h.Track == track)));
+                holds.Count(h => h.Track == track), track));
         }
 
-        distributions.Add(new StatisticsDistribution("轨道分布", "单键", "音轨", trackItems));
+        distributions.Add(new StatisticsDistribution("Statistics.LaneDistribution", "Statistics.TapCount", "Statistics.HoldCount", trackItems));
 
-        distributions.Add(new StatisticsDistribution("音弧线型", "音弧数", null, new List<StatisticsDistributionItem>
+        distributions.Add(new StatisticsDistribution("Statistics.ArcTypes", "Statistics.ArcCount", null, new List<StatisticsDistributionItem>
         {
-            new("实音弧（false）", visibleArcCount, null),
-            new("虚音弧（true）", voidArcCount, null),
-            new("装饰音弧（designant）", designantArcCount, null)
+            new("Statistics.SolidArcsFalse", visibleArcCount, null),
+            new("Statistics.TracesTrue", voidArcCount, null),
+            new("Statistics.DecorativeArcsDesignant", designantArcCount, null)
         }));
 
         var colorItems = arcs
             .GroupBy(a => a.ArcColor ?? -1)
             .OrderBy(group => group.Key)
             .Select(group => new StatisticsDistributionItem(
-                ArcColorName(group.Key),
+                ArcColorKey(group.Key),
                 group.Count(),
-                null))
+                null, group.Key))
             .ToList();
-        distributions.Add(new StatisticsDistribution("音弧颜色", "音弧数", null, colorItems));
+        distributions.Add(new StatisticsDistribution("Statistics.ArcColors", "Statistics.ArcCount", null, colorItems));
 
         var curveOrder = new[] { "b", "s", "si", "so", "sisi", "siso", "sosi", "soso" };
         var curveItems = arcs
@@ -305,40 +305,40 @@ public static class ChartStatisticsCalculator
                 return index >= 0 ? index : curveOrder.Length;
             })
             .ThenBy(group => group.Key, StringComparer.Ordinal)
-            .Select(group => new StatisticsDistributionItem(group.Key, group.Count(), null))
+            .Select(group => new StatisticsDistributionItem(group.Key, group.Count(), null, IsLiteral: true))
             .ToList();
-        distributions.Add(new StatisticsDistribution("音弧曲线", "音弧数", null, curveItems));
+        distributions.Add(new StatisticsDistribution("Statistics.ArcCurves", "Statistics.ArcCount", null, curveItems));
 
         int nonNoneEffects = arcs.Count(a =>
             !string.IsNullOrWhiteSpace(a.Effect) &&
             !string.Equals(a.Effect, "none", StringComparison.OrdinalIgnoreCase));
-        distributions.Add(new StatisticsDistribution("音弧特效", "音弧数", null, new List<StatisticsDistributionItem>
+        distributions.Add(new StatisticsDistribution("Statistics.ArcEffects", "Statistics.ArcCount", null, new List<StatisticsDistributionItem>
         {
-            new("非 none", nonNoneEffects, null),
-            new("none / 未设置", arcs.Count - nonNoneEffects, null)
+            new("Statistics.HasEffect", nonNoneEffects, null),
+            new("Statistics.NoneOrUnset", arcs.Count - nonNoneEffects, null)
         }));
 
-        distributions.Add(new StatisticsDistribution("长条数量", "物件数", "物量", new List<StatisticsDistributionItem>
+        distributions.Add(new StatisticsDistribution("Statistics.SustainedNoteCounts", "Statistics.Objects", "Statistics.Notes", new List<StatisticsDistributionItem>
         {
-            new("音轨（Hold）", holds.Count, holdNotes),
-            new("实音弧（false）", visibleArcCount, visibleArcBodyNotes + variousArcTapNotes),
-            new("虚音弧（true）", voidArcCount, voidArcBodyNotes),
-            new("装饰音弧（designant）", designantArcCount, 0)
+            new("Statistics.Holds", holds.Count, holdNotes),
+            new("Statistics.SolidArcsFalse", visibleArcCount, visibleArcBodyNotes + variousArcTapNotes),
+            new("Statistics.TracesTrue", voidArcCount, voidArcBodyNotes),
+            new("Statistics.DecorativeArcsDesignant", designantArcCount, 0)
         }));
 
-        distributions.Add(new StatisticsDistribution("长条时长", "平均 (ms)", "最长 (ms)", new List<StatisticsDistributionItem>
+        distributions.Add(new StatisticsDistribution("Statistics.SustainedNoteDuration", "Statistics.MeanMs", "Statistics.MaxMs", new List<StatisticsDistributionItem>
         {
-            DurationItem("音轨（Hold）", holds),
-            DurationItem("实音弧（false）", arcs.Where(a => !a.Designant && !a.IsVoid)),
-            DurationItem("虚音弧（true）", arcs.Where(a => !a.Designant && a.IsVoid)),
-            DurationItem("装饰音弧（designant）", arcs.Where(a => a.Designant))
+            DurationItem("Statistics.Holds", holds),
+            DurationItem("Statistics.SolidArcsFalse", arcs.Where(a => !a.Designant && !a.IsVoid)),
+            DurationItem("Statistics.TracesTrue", arcs.Where(a => !a.Designant && a.IsVoid)),
+            DurationItem("Statistics.DecorativeArcsDesignant", arcs.Where(a => a.Designant))
         }));
 
-        distributions.Add(new StatisticsDistribution("不计物量", "物件数", "排除物量", new List<StatisticsDistributionItem>
+        distributions.Add(new StatisticsDistribution("Statistics.NotCounted", "Statistics.Objects", "Statistics.Excluded", new List<StatisticsDistributionItem>
         {
-            new("NoInput 物件", noInputObjectCount, noInputExcludedNotes),
-            new("装饰音弧", designantArcCount, designantExcludedNotes),
-            new("其中装饰音弧点", designantArcTapCount, null)
+            new("Statistics.NoInputObjects", noInputObjectCount, noInputExcludedNotes),
+            new("Statistics.DecorativeArcs", designantArcCount, designantExcludedNotes),
+            new("Statistics.DecorativeArcTaps", designantArcTapCount, null)
         }));
 
         return distributions;
@@ -448,14 +448,14 @@ public static class ChartStatisticsCalculator
         return (peak, peakStart);
     }
 
-    private static string ArcColorName(int color) => color switch
+    private static string ArcColorKey(int color) => color switch
     {
-        0 => "蓝（0）",
-        1 => "红（1）",
-        2 => "绿（2）",
-        3 => "特殊（3）",
-        -1 => "未设置",
-        _ => $"颜色 {color}"
+        0 => "Statistics.Blue0",
+        1 => "Statistics.Red1",
+        2 => "Statistics.Green2",
+        3 => "Statistics.Special3",
+        -1 => "Common.Unassigned",
+        _ => "Statistics.Color"
     };
 
     private static string? MetadataValue(IReadOnlyDictionary<string, string> metadata, params string[] keys)

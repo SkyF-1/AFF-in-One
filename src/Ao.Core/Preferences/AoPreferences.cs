@@ -53,7 +53,7 @@ public sealed class AoPreferences
     public AoPreferences Clone() => new()
     {
         SchemaVersion = SchemaVersion,
-        Appearance = new AppearancePreferences { Theme = Appearance.Theme, Skin = Appearance.Skin },
+        Appearance = new AppearancePreferences { Theme = Appearance.Theme, Language = Appearance.Language, Skin = Appearance.Skin },
         Connection = new ConnectionPreferences
         {
             Host = Connection.Host,
@@ -95,6 +95,7 @@ public sealed class AoPreferences
         Shortcuts ??= new ShortcutPreferences();
         Logs ??= new LogPreferences();
 
+        Appearance.Language = Loc.Normalize(Appearance.Language);
         if (!Enum.IsDefined(Appearance.Theme)) Appearance.Theme = ThemePreference.System;
         if (!SkinCatalog.IsValidId(Appearance.Skin)) Appearance.Skin = "";
         if (!Enum.IsDefined(Clipboard.PasteMode)) Clipboard.PasteMode = PastePreference.Native;
@@ -140,6 +141,9 @@ public sealed class AppearancePreferences
 {
     /// <summary>主题。</summary>
     public ThemePreference Theme { get; set; } = ThemePreference.System;
+
+    /// <summary>界面语言标识，默认跟随系统。</summary>
+    public string Language { get; set; } = Loc.SystemLanguage;
 
     /// <summary>界面皮肤包的稳定标识。空字符串使用默认外观，不影响谱面导览的 A+ 皮肤。</summary>
     public string Skin { get; set; } = "";

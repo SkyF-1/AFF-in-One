@@ -1,4 +1,4 @@
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 
 namespace Ao.Core.Analysis.Fingering;
 
@@ -18,7 +18,7 @@ internal static class ContactBuilder
             var key = new ContactKey(note.Id);
             if (!seen.Add(note.Id))
             {
-                Invalid(key, note.Timing, "物件 ID 重复，已跳过重复项。");
+                Invalid(key, note.Timing, Loc.Get("Fingering.DuplicateObjectIDSkippedDuplicate"));
                 continue;
             }
 
@@ -27,7 +27,7 @@ internal static class ContactBuilder
                 bool hold = note.Kind == "hold";
                 if (note.Track is < 0 or > 5 || hold && note.EndTiming <= note.Timing)
                 {
-                    Invalid(key, note.Timing, "地键轨道或长条时长无效。");
+                    Invalid(key, note.Timing, Loc.Get("Fingering.InvalidLaneOrHoldDuration"));
                     continue;
                 }
                 TouchPoint point = TouchPoint.Ground(note.Track);
@@ -41,7 +41,7 @@ internal static class ContactBuilder
                 note.EndTiming < note.Timing || !float.IsFinite((float)note.XStart) || !float.IsFinite((float)note.XEnd) ||
                 !float.IsFinite((float)note.YStart) || !float.IsFinite((float)note.YEnd))
             {
-                Invalid(key, note.Timing, "物件类型、音弧时间、坐标或曲线无效。");
+                Invalid(key, note.Timing, Loc.Get("Fingering.InvalidObjectTypeArcTimeCoordinates"));
                 continue;
             }
 
@@ -54,13 +54,13 @@ internal static class ContactBuilder
                 var child = new ContactKey(note.Id, i);
                 if (timing < note.Timing || timing > note.EndTiming)
                 {
-                    Invalid(child, timing, "天键不在所属音弧的时间范围内。");
+                    Invalid(child, timing, Loc.Get("Fingering.ArcTapOutsideArc"));
                     continue;
                 }
                 segment ??= Segment(note);
                 if (note.Timing == note.EndTiming && segment.From != segment.To)
                 {
-                    Invalid(child, timing, "零时长父弧有多个位置，无法确定天键落点。");
+                    Invalid(child, timing, Loc.Get("Fingering.AmbiguousArcTap"));
                     continue;
                 }
                 Add(ContactKind.ArcTap, child, timing, timing, segment.At(timing));
@@ -106,8 +106,8 @@ internal static class ContactBuilder
             if (previous.Length != 1)
             {
                 Report(b.Timing, b, previous, previous.Length == 0
-                    ? "未能在同一时间组找到对应前段，按独立音弧处理。"
-                    : "多段音弧汇合，无法唯一确定接续手序。");
+                    ? Loc.Get("Fingering.NoPrecedingSegmentInTheSame")
+                    : Loc.Get("Fingering.MultipleArcsMergeHereTheContinuing"));
                 continue;
             }
             NavigationNote a = previous[0];
@@ -116,7 +116,7 @@ internal static class ContactBuilder
             if (following.Length > 1)
             {
                 forks.Add(a);
-                Report(a.EndTiming, a, following, "音弧在此处分叉，无法唯一确定接续手序。");
+                Report(a.EndTiming, a, following, Loc.Get("Fingering.TheArcBranchesHereTheContinuing"));
                 continue;
             }
             if (following.Length != 1 || following[0] != b) continue;

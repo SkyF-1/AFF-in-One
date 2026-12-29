@@ -26,17 +26,17 @@ public abstract class BindingRowViewModel : ObservableObject
     /// <summary>保存到首选项的值。空值表示禁用。</summary>
     public string Gesture => _gesture;
 
-    internal virtual string Prompt => "请按新的快捷键…";
+    internal virtual string Prompt => Loc.Get("Shortcut.PressAShortcut");
     internal virtual string FormattedGesture => Gesture;
 
     /// <summary>当前绑定或录入提示。</summary>
-    public string GestureText => IsCapturing ? Prompt : Gesture.Length == 0 ? "未设置" : FormattedGesture;
+    public string GestureText => IsCapturing ? Prompt : Gesture.Length == 0 ? Loc.Get("Common.Unassigned") : FormattedGesture;
 
     /// <summary>是否正在等待输入。</summary>
     public bool IsCapturing => _isCapturing;
 
     /// <summary>再次点击取消录入。</summary>
-    public string ChangeLabel => IsCapturing ? "取消" : "更改";
+    public string ChangeLabel => IsCapturing ? Loc.Get("Common.Cancel") : Loc.Get("Common.Change");
 
     /// <summary>开始或取消更改。</summary>
     public RelayCommand ChangeCommand { get; }
@@ -71,7 +71,23 @@ public sealed class ShortcutRowViewModel : BindingRowViewModel
     public string ActionId => Definition.Id;
 
     /// <inheritdoc />
-    public override string DisplayName => Definition.DisplayName;
+    public override string DisplayName => ActionId switch
+    {
+        EditShortcutCatalog.TranslateLeft => Loc.Get("Shortcut.MoveLeft"),
+        EditShortcutCatalog.TranslateRight => Loc.Get("Shortcut.MoveRight"),
+        EditShortcutCatalog.TranslateUp => Loc.Get("Shortcut.MoveUp"),
+        EditShortcutCatalog.TranslateDown => Loc.Get("Shortcut.MoveDown"),
+        EditShortcutCatalog.SplitTool => Loc.Get("Shortcut.ToolSplit"),
+        EditShortcutCatalog.EndpointTool => Loc.Get("Shortcut.ToolEditEndpoints"),
+        EditShortcutCatalog.SelectTool => Loc.Get("Shortcut.ToolSelect"),
+        EditShortcutCatalog.QuickSplit => Loc.Get("Shortcut.SplitByBeat"),
+        EditShortcutCatalog.FilterTap => Loc.Get("Shortcut.FilterTap"),
+        EditShortcutCatalog.FilterHold => Loc.Get("Shortcut.FilterHold"),
+        EditShortcutCatalog.FilterArc => Loc.Get("Shortcut.FilterArc"),
+        EditShortcutCatalog.SelectAll => Loc.Get("Selection.SelectAll"),
+        EditShortcutCatalog.SelectSameTypes => Loc.Get("Selection.SelectSameTypes"),
+        _ => ActionId
+    };
 }
 
 /// <summary>快捷键设置对话框。只有按下确定才将草稿提交给应用。</summary>
@@ -193,13 +209,13 @@ public sealed class ShortcutSettingsViewModel : ObservableObject
         string? text = ShortcutGestureHelper.Format(key, modifiers);
         if (!ShortcutGestureHelper.TryParse(text, out var gesture) || gesture == null || text == null)
         {
-            ErrorMessage = "请使用字母单键，或 Ctrl/Alt/Shift 加字母、数字、方向键或 F1–F12。";
+            ErrorMessage = Loc.Get("Shortcut.UseALetterOrCombineCtrl");
             return true;
         }
 
         if (IsReserved(gesture))
         {
-            ErrorMessage = "该快捷键已被系统菜单占用。";
+            ErrorMessage = Loc.Get("Shortcut.ReservedBySystem");
             return true;
         }
 
@@ -211,7 +227,7 @@ public sealed class ShortcutSettingsViewModel : ObservableObject
                 existing.Key == gesture.Key &&
                 existing.KeyModifiers == gesture.KeyModifiers)
             {
-                ErrorMessage = $"该快捷键已被“{row.DisplayName}”占用。";
+                ErrorMessage = Loc.Format("Shortcut.ThisShortcutIsAssignedTo", row.DisplayName);
                 return true;
             }
         }
@@ -226,12 +242,12 @@ public sealed class ShortcutSettingsViewModel : ObservableObject
         if (_recording != row) return false;
         if (input == NavigationInput.None || (input == NavigationInput.Wheel) != row.UsesWheel)
         {
-            ErrorMessage = row.UsesWheel ? "请在高亮区域滚动滚轮。" : "请在高亮区域按下鼠标左键、中键或右键。";
+            ErrorMessage = row.UsesWheel ? Loc.Get("Shortcut.ScrollInTheHighlightedArea") : Loc.Get("Shortcut.ClickTheLeftMiddleOrRight");
             return true;
         }
         if (!ShortcutGestureHelper.TryNavigationModifiers(modifiers, out var keys))
         {
-            ErrorMessage = "可使用 Ctrl、Shift 和 Alt 作为修饰键。";
+            ErrorMessage = Loc.Get("Shortcut.ModifierHint");
             return true;
         }
 
@@ -241,7 +257,7 @@ public sealed class ShortcutSettingsViewModel : ObservableObject
         if (NavigationShortcutCatalog.FindConflict(proposed) is { } conflict)
         {
             // 冲突时继续等待输入，Esc 可无损退出。
-            ErrorMessage = conflict;
+            ErrorMessage = DescribeConflict(conflict);
             return true;
         }
         row.SetGesture(candidate);
@@ -315,11 +331,14 @@ public sealed class ShortcutSettingsViewModel : ObservableObject
 
     private bool ValidateNavigation()
     {
-        string? conflict = NavigationShortcutCatalog.FindConflict(NavigationBindings());
-        ErrorMessage = conflict ?? "";
+        var conflict = NavigationShortcutCatalog.FindConflict(NavigationBindings());
+        ErrorMessage = conflict == null ? "" : DescribeConflict(conflict);
         CanSave = conflict == null;
         return CanSave;
     }
+
+    internal static string DescribeConflict(NavigationShortcutConflict conflict)
+        => Loc.Format("Shortcut.AndUseTheSameOverviewShortcut", NavigationShortcutRowViewModel.NameOf(conflict.First), NavigationShortcutRowViewModel.NameOf(conflict.Second));
 
     private static bool IsReserved(KeyGesture gesture)
     {

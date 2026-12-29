@@ -1,6 +1,6 @@
 using Ao.App.Shortcuts;
 using Ao.App.ViewModels;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 using Ao.Core.Session;
 using Avalonia;
 using Avalonia.Controls;
@@ -81,7 +81,7 @@ internal static class WindowShortcuts
         {
             if (_host()?.ShortcutSession is not { } session) return;
             try { await session.RefreshNativeShortcutsAsync(CancellationToken.None); }
-            catch (Exception ex) { if (session.IsConnected) _host()?.Log.Append("获取 A+ 快捷键失败：" + ex.Message); }
+            catch (Exception ex) { if (session.IsConnected) _host()?.Log.Append(Loc.Get("Shortcut.CouldNotLoadAShortcuts") + BridgeText.Describe(ex)); }
         }
 
         internal bool IsHeld(Key key) => _held.ContainsKey(key);
@@ -150,7 +150,7 @@ internal static class WindowShortcuts
             {
                 if (!chart.Ended.IsCancellationRequested && kind == "down")
                 {
-                    _host()?.Log.Append("A+ 快捷键未执行：" + ex.Message);
+                    _host()?.Log.Append(Loc.Get("Shortcut.AShortcutNotExecuted") + BridgeText.Describe(ex));
                     Refresh();
                 }
             }

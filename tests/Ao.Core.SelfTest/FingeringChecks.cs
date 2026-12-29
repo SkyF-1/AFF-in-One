@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 using Ao.Core.Analysis.Fingering;
 
 internal static class FingeringChecks

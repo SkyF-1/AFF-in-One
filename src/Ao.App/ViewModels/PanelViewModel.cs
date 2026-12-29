@@ -58,7 +58,7 @@ public sealed class PanelViewModel : ObservableObject
     public PanelViewModel(string id, string title, object content, DockPosition dock, IPanelHost host)
     {
         Id = id;
-        Title = title;
+        _titleKey = title;
         Content = content;
         _dock = dock;
         DefaultDock = dock;
@@ -72,7 +72,8 @@ public sealed class PanelViewModel : ObservableObject
     public string Id { get; }
 
     /// <summary>标题。</summary>
-    public string Title { get; }
+    public string Title => Loc.Get(_titleKey);
+    private readonly string _titleKey;
 
     /// <summary>内容视图模型。</summary>
     public object Content { get; }
@@ -108,7 +109,7 @@ public sealed class PanelViewModel : ObservableObject
     }
 
     /// <summary>标题栏按钮的下一步操作。</summary>
-    public string FloatLabel => IsFloating ? "停靠到主窗口" : "浮动窗口";
+    public string FloatLabel => IsFloating ? Loc.Get("Overview.DockToMainWindow") : Loc.Get("Overview.FloatPanel");
 
     /// <summary>浮动时是否始终置顶。</summary>
     public bool IsTopmost

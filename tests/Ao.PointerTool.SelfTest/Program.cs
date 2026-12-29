@@ -15,6 +15,11 @@ void Check(string name, bool ok)
     Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {name}");
     if (!ok) failures++;
 }
+PluginText.Configure("en");
+Check("插件英文切分预览和剪贴板", PluginText.Format("SplitPreview", 2, 3) == "Split points: 2 · Objects: 3" &&
+    PluginText.Format("Pasted", 100, 2) == "Pasted at 100 ms. Objects: 2");
+PluginText.Configure("zh-Hans");
+Check("插件可切回简体中文", PluginText.Format("PointerPreview", 500, 2) == "500 ms · 2 个物件");
 bool connected = true;
 long revision = 1;
 string chart = "test";

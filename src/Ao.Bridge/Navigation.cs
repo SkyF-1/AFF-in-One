@@ -1,4 +1,4 @@
-namespace Ao.Bridge.V5;
+namespace Ao.Bridge.V6;
 
 /// <summary>导航的轻量运行状态；时间统一为 AFF 谱面时间，不是音频时间。</summary>
 public sealed class NavigationState

@@ -31,7 +31,7 @@ public partial class SlstWindow
         _source = source;
         _autoPlay = source != null || preview && _song.PreviewEnd > _song.PreviewStart;
         if (source != null) SetFields(source.Range);
-        AudioStatus.Text = "正在读取音频…";
+        AudioStatus.Text = Loc.Get("Audio.LoadingAudio");
         MarkIn.IsEnabled = MarkOut.IsEnabled = Transport.IsEnabled = FitWave.IsEnabled = false;
         Wave.Snap = SnapTime;
         Wave.RangeChanged += range =>
@@ -113,13 +113,13 @@ public partial class SlstWindow
             {
                 Wave.Focus();
                 if (_autoPlay && ValidFields(out _) && _source?.Playing != true) TogglePlayback(false);
-                else if (_source?.Playing == true) AudioHint.Text = "A+ 正在播放，暂停后即可试听选段。";
+                else if (_source?.Playing == true) AudioHint.Text = Loc.Get("Audio.PausePlaybackInAToPreview");
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            if (!token.IsCancellationRequested) AudioStatus.Text = $"无法预览　{ex.Message}";
+            if (!token.IsCancellationRequested) AudioStatus.Text = Loc.Format("Audio.PreviewUnavailable", ex.Message);
         }
         finally { _autoPlay = false; _loading = false; }
     }
@@ -174,7 +174,7 @@ public partial class SlstWindow
         {
             StopAudio();
             RangeLabel.Text = "";
-            AudioHint.Text = "请将起点和终点设在音频范围内，终点应晚于起点。";
+            AudioHint.Text = Loc.Get("Audio.SetBothTimesWithinTheAudio");
             if (Wave.Range.Duration == 0) Wave.Range = new(0, Wave.Audio!.Duration);
         }
     }
@@ -182,8 +182,8 @@ public partial class SlstWindow
     private void SetRange(PreviewRange range)
     {
         Wave.Range = range;
-        RangeLabel.Text = $"{Stamp(range.Start)} – {Stamp(range.End)}　{range.Duration / 1000d:0.###} 秒";
-        AudioHint.Text = _source?.BeatGrid.Length > 0 ? "吸附使用导览节拍线" : "吸附按基准 BPM 从音频起点计算";
+        RangeLabel.Text = Loc.Format("Audio.PreviewRange", Stamp(range.Start), Stamp(range.End), range.Duration / 1000d);
+        AudioHint.Text = _source?.BeatGrid.Length > 0 ? Loc.Get("Audio.SnappingToOverviewBeatlines") : Loc.Get("Audio.BeatSnapHint");
         Snap.IsEnabled = _source?.BeatGrid.Length > 0 || Song.ValidBpm(BaseBpm.Text) != null;
         if (!_whole) _stream?.Configure(range, Loops.IsChecked == true, Fade.IsChecked == true);
     }
@@ -191,9 +191,9 @@ public partial class SlstWindow
     private void ValidateAudio()
     {
         if (Wave.Audio == null) return;
-        int start = Slst.Number(_data["audioPreview"], "试听起点"), end = Slst.Number(_data["audioPreviewEnd"], "试听终点");
+        int start = Slst.Number(_data["audioPreview"], Loc.Get("Slst.PreviewStart")), end = Slst.Number(_data["audioPreviewEnd"], Loc.Get("Slst.PreviewEnd"));
         if (start < 0 || start >= end || end > Wave.Audio.Duration)
-            throw new InvalidDataException($"请检查试听区间，音频总长 {Wave.Audio.Duration} ms。");
+            throw new InvalidDataException(Loc.Format("Audio.CheckThePreviewRangeAudioDuration", Wave.Audio.Duration));
     }
 
     private void SetCursor(int ms)
@@ -213,7 +213,7 @@ public partial class SlstWindow
         if (start && pos < Wave.Audio!.Duration)
             range = new(pos, pos < range.End ? range.End : Wave.Audio.Duration);
         else if (!start && pos > range.Start) range = range with { End = pos };
-        else { AudioHint.Text = "起点须早于终点。"; return; }
+        else { AudioHint.Text = Loc.Get("Audio.StartMustBeBeforeEnd"); return; }
         SetFields(range);
         SetRange(range);
     }
@@ -239,13 +239,13 @@ public partial class SlstWindow
                     _output.Pause();
                     _clock.Stop();
                     SetCursor(CurrentTime());
-                    (full ? Full : Play).Content = "继续";
+                    (full ? Full : Play).Content = Loc.Get("Audio.Resume");
                 }
                 else
                 {
                     _output.Play();
                     _clock.Start();
-                    (full ? Full : Play).Content = "暂停";
+                    (full ? Full : Play).Content = Loc.Get("Audio.Pause");
                 }
                 return;
             }
@@ -265,13 +265,13 @@ public partial class SlstWindow
             };
             _output.Init(new SampleToWaveProvider16(_stream));
             _output.Play();
-            (full ? Full : Play).Content = "暂停";
+            (full ? Full : Play).Content = Loc.Get("Audio.Pause");
             _clock.Start();
         }
         catch (Exception ex)
         {
             StopAudio();
-            AudioHint.Text = $"播放失败　{ex.Message}";
+            AudioHint.Text = Loc.Format("Audio.PlaybackFailed", ex.Message);
         }
     }
 
@@ -281,8 +281,8 @@ public partial class SlstWindow
         var output = _output;
         _output = null;
         _stream = null;
-        Play.Content = "试听选段";
-        Full.Content = "从光标播放";
+        Play.Content = Loc.Get("Slst.PlayRange");
+        Full.Content = Loc.Get("Slst.PlayFromCursor");
         output?.Dispose();
     }
 }

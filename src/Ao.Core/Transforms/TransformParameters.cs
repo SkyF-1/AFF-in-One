@@ -17,14 +17,14 @@ public enum TransformParameterKind
 }
 
 /// <summary>一个枚举选项及其对应值。</summary>
-/// <param name="Label">显示文本。</param>
+/// <param name="LabelKey">显示文本资源键。</param>
 /// <param name="Value">传给业务层的数值。</param>
-/// <param name="Description">可选的补充说明。</param>
-public sealed record TransformChoice(string Label, double Value, string? Description = null);
+/// <param name="DescriptionKey">补充说明的资源键。</param>
+public sealed record TransformChoice(string LabelKey, double Value, string? DescriptionKey = null);
 
 /// <summary>一个可编辑参数：界面据此生成输入项。</summary>
 /// <param name="Key">参数键。</param>
-/// <param name="DisplayName">显示名称。</param>
+/// <param name="DisplayNameKey">显示名称资源键。</param>
 /// <param name="DefaultValue">默认值。</param>
 /// <param name="Minimum">最小值。</param>
 /// <param name="Maximum">最大值。</param>
@@ -33,7 +33,7 @@ public sealed record TransformChoice(string Label, double Value, string? Descrip
 /// <param name="Choices">枚举参数的可选项。</param>
 public sealed record TransformParameter(
     string Key,
-    string DisplayName,
+    string DisplayNameKey,
     double DefaultValue,
     double Minimum,
     double Maximum,
@@ -57,14 +57,3 @@ public readonly record struct ArcTransformOutput(
     double YStart,
     double XEnd,
     double YEnd);
-
-/// <summary>一次 Arc 坐标写回的结果。</summary>
-/// <param name="Success">A+ 是否成功应用。</param>
-/// <param name="Requested">请求修改的 Arc 数量。</param>
-/// <param name="Applied">A+ 实际修改的 Arc 数量。</param>
-/// <param name="Error">失败原因。</param>
-public sealed record TransformOutcome(bool Success, int Requested, int Applied, string? Error)
-{
-    /// <summary>构造失败结果。</summary>
-    public static TransformOutcome Fail(string error) => new(false, 0, 0, error);
-}

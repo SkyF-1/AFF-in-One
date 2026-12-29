@@ -7,6 +7,7 @@ namespace Ao.App.ViewModels;
 /// <summary>枚举/标志参数中的一个可勾选项。</summary>
 public sealed class ParameterOptionViewModel : ObservableObject
 {
+    private readonly TransformChoice _choice;
     private readonly Action<ParameterOptionViewModel>? _changed;
     private bool _isSelected;
 
@@ -15,17 +16,16 @@ public sealed class ParameterOptionViewModel : ObservableObject
     /// <param name="changed">勾选状态变化时的回调。</param>
     public ParameterOptionViewModel(TransformChoice choice, Action<ParameterOptionViewModel>? changed)
     {
-        Label = choice.Label;
-        Description = choice.Description ?? "";
+        _choice = choice;
         Value = choice.Value;
         _changed = changed;
     }
 
     /// <summary>显示文本。</summary>
-    public string Label { get; }
+    public string Label => Loc.Get(_choice.LabelKey);
 
     /// <summary>补充说明。</summary>
-    public string Description { get; }
+    public string Description => _choice.DescriptionKey == null ? "" : Loc.Get(_choice.DescriptionKey);
 
     /// <summary>选项对应的数值。</summary>
     public double Value { get; }
@@ -96,7 +96,7 @@ public sealed class OperationParameterViewModel : ObservableObject
     public string Key => Definition.Key;
 
     /// <summary>显示名称。</summary>
-    public string DisplayName => Definition.DisplayName;
+    public string DisplayName => Loc.Get(Definition.DisplayNameKey);
 
     /// <summary>是否为数字参数。</summary>
     public bool IsNumeric => Definition.Kind is TransformParameterKind.Number or TransformParameterKind.Integer;

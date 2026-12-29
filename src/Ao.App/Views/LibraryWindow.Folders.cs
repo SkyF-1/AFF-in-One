@@ -39,37 +39,37 @@ public partial class LibraryWindow
         var menu = new ContextMenu();
         if (!row.Song.Missing)
         {
-            menu.Items.Add(ActionItem("在 A+ 打开", () => OnOpen(null, new RoutedEventArgs()), _host.IsConnected));
-            menu.Items.Add(ActionItem("编辑…", () => EditSong(row.Song)));
-            menu.Items.Add(ActionItem("导出单曲 ZIP…", () => ExportOne(row.Song, ExportKind.Zip)));
-            menu.Items.Add(ActionItem("打开所在文件夹", () => Explore(row.Folder)));
-            if (!row.External) menu.Items.Add(ActionItem("重命名文件夹…", () => Rename(row.Folder, false)));
+            menu.Items.Add(ActionItem(Loc.Get("Library.OpenInArcadeMenu"), () => OnOpen(null, new RoutedEventArgs()), _host.IsConnected));
+            menu.Items.Add(ActionItem(Loc.Get("Library.Edit"), () => EditSong(row.Song)));
+            menu.Items.Add(ActionItem(Loc.Get("Library.ExportSongZIP"), () => ExportOne(row.Song, ExportKind.Zip)));
+            menu.Items.Add(ActionItem(Loc.Get("Library.OpenContainingFolder"), () => Explore(row.Folder)));
+            if (!row.External) menu.Items.Add(ActionItem(Loc.Get("Library.RenameFolder"), () => Rename(row.Folder, false)));
             if (row.External)
-                menu.Items.Add(ActionItem("移入谱面目录…", () => _ = RunAsync(() => ConfirmMovesAsync([row.Folder], _browser.Root))));
-            var destinations = new MenuItem { Header = "移动到…" };
+                menu.Items.Add(ActionItem(Loc.Get("Library.MoveToLibrary"), () => _ = RunAsync(() => ConfirmMovesAsync([row.Folder], _browser.Root))));
+            var destinations = new MenuItem { Header = Loc.Get("Library.MoveTo") };
             foreach (var section in _browser.Sections().Where(s => s.Kind == SectionKind.Managed &&
                          !Comparer.Equals(Path.GetDirectoryName(row.Folder), s.Path)))
             {
                 string parent = section.Path!;
-                destinations.Items.Add(ActionItem(section.IsRoot ? "谱面目录" : Path.GetRelativePath(_browser.Root, parent),
+                destinations.Items.Add(ActionItem(section.IsRoot ? Loc.Get("Library.LibraryFolder") : Path.GetRelativePath(_browser.Root, parent),
                     () => _ = RunAsync(() => ConfirmMovesAsync([row.Folder], parent))));
             }
             if (destinations.Items.Count > 0) menu.Items.Add(destinations);
         }
-        menu.Items.Add(ActionItem("从谱面库移除", () => _ = RunAsync(async () =>
+        menu.Items.Add(ActionItem(Loc.Get("Library.RemoveFromLibrary"), () => _ = RunAsync(async () =>
         {
-            if (await Ask($"从谱面库移除「{row.Song.Title}」？", "原始文件不会删除。再次拖入此文件夹即可重新收录。",
-                    "移除", safeDefault: true) == null) return;
+            if (await Ask(Loc.Format("Library.RemoveFromTheLibrary", row.DisplayTitle), Loc.Get("Library.TheOriginalFilesWillBeKept"),
+                    Loc.Get("Common.Remove"), safeDefault: true) == null) return;
             await Task.Run(() => _library.Remove(row.Folder), Token);
             await ReloadAsync();
         })));
         if (!row.Song.Missing)
         {
             menu.Items.Add(new Separator());
-            menu.Items.Add(ActionItem("删除谱面文件…", () => _ = RunAsync(async () =>
+            menu.Items.Add(ActionItem(Loc.Get("Library.DeleteChartFiles"), () => _ = RunAsync(async () =>
             {
-                if (await Ask($"将「{row.Song.Title}」移入回收站？",
-                        $"整个文件夹将被移走，包括全部难度、音频、曲绘及其他文件。\n\n{row.Folder}", "移入回收站",
+                if (await Ask(Loc.Format("Library.MoveToTheRecycleBin", row.DisplayTitle),
+                        Loc.Format("Library.TheEntireFolderWillBeMoved", row.Folder), Loc.Get("Library.MoveToRecycleBin"),
                         safeDefault: true) == null) return;
                 await Task.Run(() => _library.DeleteAsync(row.Folder, _host.CheckLibraryOccupancyAsync, Token), Token);
                 _host.LibraryFolderChanged(row.Folder, null);
@@ -86,9 +86,9 @@ public partial class LibraryWindow
         e.Handled = true;
         Locations.SelectedItem = section;
         var menu = new ContextMenu();
-        menu.Items.Add(ActionItem("打开文件夹", () => Explore(path)));
-        if (section.Kind == SectionKind.Managed) menu.Items.Add(ActionItem("新建文件夹…", () => CreateFolder(path)));
-        if (section.IsCategory) menu.Items.Add(ActionItem("重命名文件夹…", () => Rename(path, true)));
+        menu.Items.Add(ActionItem(Loc.Get("Library.OpenFolder"), () => Explore(path)));
+        if (section.Kind == SectionKind.Managed) menu.Items.Add(ActionItem(Loc.Get("Library.NewFolderMenu"), () => CreateFolder(path)));
+        if (section.IsCategory) menu.Items.Add(ActionItem(Loc.Get("Library.RenameFolder"), () => Rename(path, true)));
         menu.Open(item);
     }
 
@@ -96,7 +96,7 @@ public partial class LibraryWindow
     {
         try
         {
-            if (!Directory.Exists(folder)) throw new IOException($"找不到文件夹：{folder}");
+            if (!Directory.Exists(folder)) throw new IOException(Loc.Format("Library.FolderNotFound", folder));
             Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true, ArgumentList = { folder } })?.Dispose();
         }
         catch (Exception ex) { Message(ex.Message); }
@@ -107,7 +107,7 @@ public partial class LibraryWindow
 
     private void CreateFolder(string parent) => _ = RunAsync(async () =>
     {
-        var name = await Ask("新建文件夹", parent, "新建", name: "");
+        var name = await Ask(Loc.Get("Library.NewFolder"), parent, Loc.Get("Library.Create"), name: "");
         if (name == null) return;
         string path = await Task.Run(() => _library.CreateFolder(parent, name), Token);
         await ReloadAsync(category: path);
@@ -115,7 +115,7 @@ public partial class LibraryWindow
 
     private void Rename(string source, bool category) => _ = RunAsync(async () =>
     {
-        var name = await Ask("重命名文件夹", source, "重命名", name: Path.GetFileName(source));
+        var name = await Ask(Loc.Get("Library.ConfirmRename"), source, Loc.Get("Library.Rename"), name: Path.GetFileName(source));
         if (name == null || name == Path.GetFileName(source)) return;
         string path = await MoveAsync(source, Path.GetDirectoryName(source)!, name, category);
         await ReloadAsync(locate: category ? null : path, category: category ? path : null);
@@ -168,7 +168,7 @@ public partial class LibraryWindow
                 if (!drag.Category) await ConfirmMovesAsync([drag.Path], parent);
                 else
                 {
-                    if (await Ask("移动整个文件夹？", $"{drag.Path}\n移至\n{parent}", "移动", safeDefault: true) == null) return;
+                    if (await Ask(Loc.Get("Library.MoveEntireFolder"), Loc.Format("Library.MoveDestination", drag.Path, parent), Loc.Get("Library.ConfirmMove"), safeDefault: true) == null) return;
                     string path = await MoveAsync(drag.Path, parent, Path.GetFileName(drag.Path), true);
                     await ReloadAsync(category: path);
                 }

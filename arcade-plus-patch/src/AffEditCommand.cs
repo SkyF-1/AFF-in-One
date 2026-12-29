@@ -1,4 +1,5 @@
 using System;
+using Ao.Bridge;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -39,7 +40,7 @@ namespace AFFinOne.AoBridge
 				if (!present) return;
 				if (index < 0 || index >= list.Count || !ReferenceEquals(list[index], item))
 					index = list.IndexOf(item);
-				if (index < 0) throw new InvalidOperationException("物件已不在原列表中");
+				if (index < 0) throw new BridgeFault(BridgeErrorCode.ObjectNotFound);
 				list.RemoveAt(index);
 				present = false;
 				removed?.Invoke();
@@ -123,14 +124,14 @@ namespace AFFinOne.AoBridge
 		public string Name { get; }
 
 		public AffEditCommand(ArcChart chart, List<Mutation> mutations, List<ArcNote> before,
-			List<ArcNote> after, EditRefresh refresh, string name = "AO: 谱面编辑")
+			List<ArcNote> after, EditRefresh refresh, string name = null)
 		{
 			this.chart = chart;
 			this.mutations = mutations;
 			selectionBefore = before;
 			selectionAfter = after;
 			this.refresh = refresh;
-			Name = name;
+			Name = name ?? PluginText.Get("ChartEdit");
 		}
 
 		public void Submit()
@@ -141,7 +142,7 @@ namespace AFFinOne.AoBridge
 			{
 				try { Undo(); }
 				catch (Exception rollback) { throw RollbackFailure(error, new[] { rollback }); }
-				throw;
+				throw new BridgeFault(Failure.From(error, BridgeErrorCode.EditFailed), error);
 			}
 		}
 
@@ -152,8 +153,8 @@ namespace AFFinOne.AoBridge
 		{
 			var gameplay = ArcGameplayManager.Instance;
 			if (gameplay != null && !ReferenceEquals(gameplay.Chart, chart))
-				throw new InvalidOperationException("chart_changed: 原命令所属谱面已卸载");
-			if (applied == forward) throw new InvalidOperationException("命令已执行或已撤销");
+				throw new BridgeFault(BridgeErrorCode.ChartChanged);
+			if (applied == forward) throw new BridgeFault(BridgeErrorCode.EditFailed, "命令已执行或已撤销");
 			var selection = AdeSelectionManager.Instance;
 			var original = selection != null ? selection.SelectedNotes.ToList() : null;
 			int started = 0;
@@ -187,12 +188,12 @@ namespace AFFinOne.AoBridge
 				Attempt(() => refresh.Run(chart));
 				Attempt(() => SetSelection(original));
 				if (failures.Count > 0) throw RollbackFailure(error, failures);
-				throw;
+				throw new BridgeFault(Failure.From(error, BridgeErrorCode.EditFailed), error);
 			}
 		}
 
 		private static Exception RollbackFailure(Exception cause, IEnumerable<Exception> failures)
-			=> new AggregateException("rollback_failed: 回滚未完整完成，请检查 A+ 当前谱面后再继续", new[] { cause }.Concat(failures));
+			=> BridgeFault.Unconfirmed(BridgeErrorCode.RollbackFailed, new AggregateException(new[] { cause }.Concat(failures)));
 
 		private void SetSelection(List<ArcNote> notes)
 		{
@@ -218,14 +219,14 @@ namespace AFFinOne.AoBridge
 			catch (Exception ex)
 			{
 				if (node != null && node.List == null && !(node.Value is AffEditCommand))
-					throw new InvalidOperationException("history_changed: A+ 原生命令异常，请核对历史和谱面", ex);
+					throw BridgeFault.Unconfirmed(BridgeErrorCode.HistoryChanged, ex);
 				if (node?.List == null && node?.Value is AffEditCommand command && destination != null)
 				{
 					if (command.applied == undo) source.AddLast(node);
 					else
 					{
 						destination.AddLast(node);
-						throw new InvalidOperationException("history_changed: 历史已变更，宿主回调失败", ex);
+						throw BridgeFault.Unconfirmed(BridgeErrorCode.HistoryChanged, ex);
 					}
 				}
 				throw;

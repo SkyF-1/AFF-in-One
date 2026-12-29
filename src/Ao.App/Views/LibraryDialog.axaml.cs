@@ -10,7 +10,7 @@ public partial class LibraryDialog : Window
     public LibraryDialog() => InitializeComponent();
 
     internal static Task<string?> Ask(Window owner, string question, string detail, string accept,
-        string? cancel = "取消", bool safeDefault = false, string? name = null)
+        string? cancel, bool safeDefault = false, string? name = null)
     {
         var dialog = new LibraryDialog();
         dialog.Question.Text = question;

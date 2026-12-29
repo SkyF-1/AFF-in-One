@@ -40,7 +40,7 @@ public partial class CoverCropWindow : Window
         var window = new CoverCropWindow();
         window.SyncHighResolution.IsVisible = hd;
         window.SyncHighResolution.IsChecked = hd;
-        if (saveDirectly) window.Confirm.Content = "保存";
+        if (saveDirectly) window.Confirm.Content = Loc.Get("Common.Save");
         window.Opened += (_, _) => _ = window.LoadAsync(path);
         return await window.ShowDialog<CoverEdit?>(owner);
     }
@@ -49,12 +49,12 @@ public partial class CoverCropWindow : Window
     {
         var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "选择曲绘",
-            FileTypeFilter = [new FilePickerFileType("曲绘") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp"] }]
+            Title = Loc.Get("Cover.SelectCover"),
+            FileTypeFilter = [new FilePickerFileType(Loc.Get("Cover.Cover")) { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp"] }]
         });
         if (files.Count == 0) return null;
         using var file = files[0];
-        return file.TryGetLocalPath() ?? throw new IOException("请选择本地图片。");
+        return file.TryGetLocalPath() ?? throw new IOException(Loc.Get("Cover.ChooseALocalImage"));
     }
 
     private void SetBusy(bool busy)
@@ -66,9 +66,9 @@ public partial class CoverCropWindow : Window
 
     private void ShowError(Exception ex)
     {
-        Error.Text = ex is InvalidDataException ? ex.Message : "曲绘处理失败，请检查图片或重新选择。";
+        Error.Text = ex is InvalidDataException ? ex.Message : Loc.Get("Cover.CouldNotProcessTheCoverCheck");
         Error.IsVisible = true;
-        System.Diagnostics.Trace.TraceWarning("曲绘处理失败：{0}", ex);
+        System.Diagnostics.Trace.TraceWarning(Loc.Get("Cover.CouldNotProcessCover"), ex);
     }
 
     private async Task LoadAsync(string path)

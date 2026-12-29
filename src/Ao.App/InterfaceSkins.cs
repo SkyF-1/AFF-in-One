@@ -36,7 +36,7 @@ internal sealed class InterfaceSkins(IResourceDictionary resources, SkinCatalog 
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
                                     or FormatException or ArgumentException or InvalidOperationException or OverflowException)
         {
-            warning = $"无法载入界面皮肤“{id}”，已恢复默认外观。{ex.Message}";
+            warning = Loc.Format("Skin.RestoreDefault", id, ex.Message);
         }
 
         // 新资源优先于原资源，取消预览时直接移除覆盖层。
@@ -62,7 +62,7 @@ internal sealed class InterfaceSkins(IResourceDictionary resources, SkinCatalog 
                 if (defaults != _active && defaults.TryGetResource(key, variant, out var original)
                     && original is ISolidColorBrush fallback)
                     return fallback.Color;
-            throw new InvalidDataException($"未定义的颜色 {key}。");
+            throw new InvalidDataException(Loc.Format("Skin.UndefinedColor", key));
         }
 
         // Fluent 的选中态和强调按钮使用模板自己的颜色资源。
@@ -100,7 +100,7 @@ internal sealed class InterfaceSkins(IResourceDictionary resources, SkinCatalog 
                 "panel" => "SkinPanelArt",
                 "corner" => "SkinCornerArt",
                 "action" => "SkinActionArt",
-                _ => throw new InvalidDataException("不支持的装饰位置。")
+                _ => throw new InvalidDataException(Loc.Get("Skin.UnsupportedDecorationPosition"))
             };
             var bounds = new Rect(0, 0, art.Width, art.Height);
             var group = new DrawingGroup();

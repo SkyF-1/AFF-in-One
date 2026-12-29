@@ -4,17 +4,18 @@ using static Ao.App.Library.LibraryPath;
 
 namespace Ao.App.ViewModels;
 
-internal sealed class LibraryRow(Song song, string root) : ObservableObject
+internal sealed class LibraryRow(Song song, string root, string? titleLanguage = null) : ObservableObject
 {
     private bool _active;
     private bool _favorite = song.Favorite;
 
     public Song Song => song;
+    public string DisplayTitle => song.LocalizedTitles.GetValueOrDefault(titleLanguage ?? Loc.Current) ?? song.Title;
     public string Folder => song.Folder;
     public bool External { get; } = !Contains(root, song.Folder);
-    public string Location => External ? "外部引用" :
-        Comparer.Equals(root, Path.GetDirectoryName(Folder)) ? "谱面目录" : Path.GetRelativePath(root, Path.GetDirectoryName(Folder)!);
-    public string Subtitle => song.Artist.Length != 0 ? song.Artist : song.Id != song.Title ? song.Id : "";
+    public string Location => External ? Loc.Get("Library.External") :
+        Comparer.Equals(root, Path.GetDirectoryName(Folder)) ? Loc.Get("Library.LibraryFolder") : Path.GetRelativePath(root, Path.GetDirectoryName(Folder)!);
+    public string Subtitle => song.Artist.Length != 0 ? song.Artist : song.Id != DisplayTitle ? song.Id : "";
     public bool HasSubtitle => Subtitle.Length > 0;
     public bool Active { get => _active; set => Set(ref _active, value); }
     public bool Favorite { get => _favorite; set => Set(ref _favorite, value); }
@@ -52,11 +53,11 @@ internal sealed class LibraryBrowser
     public LibraryRow[] Rows { get; private set; } = [];
     private string[] _folders = [];
 
-    public void Load(LibrarySnapshot snapshot, string? active)
+    public void Load(LibrarySnapshot snapshot, string? active, string? titleLanguage = null)
     {
         Root = snapshot.Root;
         _folders = snapshot.Folders;
-        Rows = snapshot.Songs.Select(s => new LibraryRow(s, Root)).ToArray();
+        Rows = snapshot.Songs.Select(s => new LibraryRow(s, Root, titleLanguage)).ToArray();
         MarkActive(active);
     }
 
@@ -69,9 +70,9 @@ internal sealed class LibraryBrowser
     {
         var result = new List<LibrarySection>
         {
-            new(SectionKind.All, "全部谱面", Rows.Length),
-            new(SectionKind.Favorites, "收藏", Rows.Count(r => r.Favorite)),
-            new(SectionKind.Managed, "谱面目录", Rows.Count(r => !r.External), Root)
+            new(SectionKind.All, Loc.Get("Library.AllCharts"), Rows.Length),
+            new(SectionKind.Favorites, Loc.Get("Library.Favorites"), Rows.Count(r => r.Favorite)),
+            new(SectionKind.Managed, Loc.Get("Library.LibraryFolder"), Rows.Count(r => !r.External), Root)
         };
         // 按父子关系展开，避免 “A 组” 排到 “A\子目录” 之前。
         var children = _folders.Where(f => !Comparer.Equals(f, Root)).ToLookup(f => Path.GetDirectoryName(f), Comparer);
@@ -89,7 +90,7 @@ internal sealed class LibraryBrowser
         }
         Append(Root, 1);
         var external = Rows.Where(r => r.External).ToArray();
-        result.Add(new(SectionKind.External, "外部引用", external.Length));
+        result.Add(new(SectionKind.External, Loc.Get("Library.External"), external.Length));
         foreach (var group in external.GroupBy(row => Path.GetDirectoryName(row.Folder)!, Comparer).OrderBy(g => g.Key, Comparer))
         {
             string leaf = Path.GetFileName(group.Key);

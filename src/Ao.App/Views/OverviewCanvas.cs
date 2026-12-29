@@ -20,7 +20,7 @@ public sealed partial class OverviewCanvas : Control
         {
             if (_dragPointer != null || Model is not { TimeRange: { } range, State: { } state } model ||
                 model.Scene?.Snapshot.ChartId != state.ChartId) return;
-            var item = new MenuItem { Header = $"设为试听片段…　{(range.To - (double)range.From) / 1000:0.###} 秒" };
+            var item = new MenuItem { Header = Loc.Format("Window.SetPreviewRangeS", (range.To - (double)range.From) / 1000) };
             item.Click += (_, _) => _ = model.RequestPreviewAsync(state.ChartId, range);
             RangeMenu.Items.Clear();
             RangeMenu.Items.Add(item);

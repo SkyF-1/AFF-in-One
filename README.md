@@ -25,6 +25,8 @@ AO 窗口使用[折光皮肤](skins/README.md)，右侧的谱面导览沿用 A+ 
 
 - **运行 AO**　使用 Windows 10 / 11 x64。拿到程序包后安装 .NET 8 桌面运行时，解压并运行 `AFF in One.exe`。使用源码时，安装 .NET 8 SDK 后双击 [AO.cmd](AO.cmd)。
 - **连接 A+**　适配 Arcade-plus 0.6.11。按[安装指南](docs/guide/install.md)装好 **BepInEx 5 win_x86** 和[配套桥接 DLL](arcade-plus-patch/dist/AFFinOne.Bridge.BepInEx5.dll)，重启 A+，在 AO 按 `F5` 连接。
+- **切换语言**　在“文件 → 首选项 → 常规 → 界面语言”选择“跟随系统”“简体中文”或“English”，点击“应用”即可切换。默认跟随系统，中文系统显示简体中文，其他系统显示英语。
+- **English UI**　Go to **File → Preferences → General → Language**, select **English**, then click **Apply**. The bundled bridge plugin follows AO’s language when connected.
 - **离线使用**　不启动 A+ 也可以整理谱面库和打包。导出读取磁盘上的文件，改谱后记得先在 **A+ 按 `Ctrl+S`**。
 
 ## 项目资料

@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 using Ao.Core.Navigation;
 
 internal static class OverviewChecks

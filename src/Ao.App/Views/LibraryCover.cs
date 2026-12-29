@@ -84,7 +84,7 @@ public sealed class LibraryCover : Image
         catch (Exception ex)
         {
             // Skia 遇到无效的图片头也可能抛出 NullReferenceException。封面解码失败只影响该行。
-            System.Diagnostics.Trace.TraceWarning($"谱面封面无法读取 {path}：{ex.Message}");
+            System.Diagnostics.Trace.TraceWarning(Loc.Format("Library.CannotReadCover", path, ex.Message));
         }
         finally { Decoders.Release(); }
     }

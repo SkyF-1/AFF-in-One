@@ -1,0 +1,21 @@
+{
+  "ChartChanged": "Chart changed. Split canceled.",
+  "ChartEdit": "AO: Edit chart",
+  "Copied": "Copied objects: {0}",
+  "Cut": "Cut",
+  "CutObjects": "Cut objects: {0}",
+  "EndpointFailed": "Could not edit endpoint: {0}",
+  "GridUnavailable": "A+ cannot display the coordinate grid.",
+  "MoveEndpoint": "Move shared Arc endpoint",
+  "NoSplitTarget": "No selected Arc or Hold crosses this split point.",
+  "NothingToCopy": "Nothing to copy. Clipboard unchanged.",
+  "NothingToCut": "Nothing to cut. Clipboard unchanged.",
+  "NothingToPaste": "No objects to paste.",
+  "Paste": "Paste",
+  "Pasted": "Pasted at {0} ms. Objects: {1}",
+  "PointerPreview": "{0} ms · Objects: {1}",
+  "SplitFailed": "Split failed",
+  "SplitPreview": "Split points: {0} · Objects: {1}",
+  "SplitTimeout": "Split timed out. Check the AO connection.",
+  "Splitting": "Splitting…"
+}

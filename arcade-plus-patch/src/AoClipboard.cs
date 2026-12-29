@@ -1,4 +1,5 @@
 using System;
+using Ao.Bridge;
 using System.Collections.Generic;
 using System.Linq;
 using Arcade.Compose;
@@ -88,7 +89,7 @@ namespace AFFinOne.AoBridge
 		{
 			EnsureIdle();
 			int count = Store(ArcGameplayManager.Instance.Chart, AdeSelectionManager.Instance.SelectedNotes.ToArray());
-			ShowToast(count > 0 ? "已复制 " + count + " 个物件" : "没有可复制的物件，剪贴板未变");
+			ShowToast(count > 0 ? PluginText.Format("Copied", count) : PluginText.Get("NothingToCopy"));
 			return count;
 		}
 
@@ -102,7 +103,7 @@ namespace AFFinOne.AoBridge
 		{
 			EnsureIdle();
 			int count = Capture(ArcGameplayManager.Instance.Chart, AdeSelectionManager.Instance.SelectedNotes.ToArray(), true);
-			ShowToast(count > 0 ? "已剪切 " + count + " 个物件" : "没有可剪切的物件，剪贴板未变");
+			ShowToast(count > 0 ? PluginText.Format("CutObjects", count) : PluginText.Get("NothingToCut"));
 			return count;
 		}
 
@@ -147,7 +148,7 @@ namespace AFFinOne.AoBridge
 		{
 			timing = ArcGameplayManager.Instance.ChartTiming;
 			int count = PasteAt(timing);
-			ShowToast(count > 0 ? "已在 " + timing + " ms 粘贴 " + count + " 个物件" : "剪贴板中没有可粘贴的物件");
+			ShowToast(count > 0 ? PluginText.Format("Pasted", timing, count) : PluginText.Get("NothingToPaste"));
 			return count;
 		}
 
@@ -169,7 +170,7 @@ namespace AFFinOne.AoBridge
 				if (entry.Parent != null)
 				{
 					if (arcTap == null || arcTap.Timing < entry.Parent.Timing || arcTap.Timing > entry.Parent.EndTiming)
-						throw new Exception("ArcTap 超出原父弧范围，本次粘贴已取消");
+						throw new BridgeFault(BridgeErrorCode.ArcTapOutOfRange);
 					arcTap.Arc = entry.Parent;
 				}
 				pasted.Add(note);
@@ -184,7 +185,7 @@ namespace AFFinOne.AoBridge
 		public static void NativeCopy()
 		{
 			AdeCopyOrCutPasteOperation operation = AdeCopyOrCutPasteOperation.Instance;
-			if (operation == null) throw new Exception("A+ 的复制操作不可用");
+			if (operation == null) throw new BridgeFault(BridgeErrorCode.ClipboardUnavailable);
 			operation.ManuallyExecuteCopyOperation();
 		}
 
@@ -192,7 +193,7 @@ namespace AFFinOne.AoBridge
 		public static void NativeCut()
 		{
 			AdeCopyOrCutPasteOperation operation = AdeCopyOrCutPasteOperation.Instance;
-			if (operation == null) throw new Exception("A+ 的剪切操作不可用");
+			if (operation == null) throw new BridgeFault(BridgeErrorCode.ClipboardUnavailable);
 			operation.ManuallyExecuteCutOperation();
 		}
 
@@ -297,11 +298,11 @@ namespace AFFinOne.AoBridge
 		private static void EnsureIdle()
 		{
 			if (ArcGameplayManager.Instance == null || !ArcGameplayManager.Instance.IsLoaded)
-				throw new Exception("A+ 尚未加载谱面");
+				throw new BridgeFault(BridgeErrorCode.ChartNotLoaded);
 			if (AdeSelectionManager.Instance == null || AdeCommandManager.Instance == null)
-				throw new Exception("A+ 编辑器尚未就绪");
+				throw new BridgeFault(BridgeErrorCode.EditorNotReady);
 			if (AdeOperationManager.Instance != null && AdeOperationManager.Instance.HasOngoingOperation)
-				throw new Exception("operation_busy: cancel the active A+ operation first");
+				throw new BridgeFault(BridgeErrorCode.OperationBusy);
 		}
 
 		private static int TotalNoteCount(List<Entry> items)

@@ -4,7 +4,7 @@
         xmlns:views="using:Ao.App.Views"
         x:Class="Ao.App.Views.PreferencesWindow"
         x:DataType="vm:PreferencesViewModel"
-        Title="首选项"
+        Title="{DynamicResource Text.Preferences.Preferences}"
         ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="PreferSystemChrome"
         ExtendClientAreaTitleBarHeightHint="34"
         Width="560" Height="662" CanResize="False"
@@ -17,7 +17,7 @@
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
     <Style Selector="Separator">
-      <Setter Property="Margin" Value="0,5" />
+      <Setter Property="Margin" Value="0,3" />
       <Setter Property="Background" Value="{DynamicResource PanelBorderBrush}" />
     </Style>
   </Window.Styles>
@@ -25,25 +25,43 @@
   <Grid RowDefinitions="Auto,*,Auto,Auto" Background="{DynamicResource PanelBackground}">
     <views:WindowHeading Glyph="{StaticResource PreferencesIcon}" />
     <TabControl x:Name="PreferenceTabs" Grid.Row="1">
-      <TabItem Header="常规">
+      <TabItem Header="{DynamicResource Text.Preferences.General}">
         <ScrollViewer>
-          <StackPanel Margin="16,14" Spacing="9">
+          <StackPanel Margin="16,10" Spacing="6">
+            <Grid ColumnDefinitions="140,*">
+              <TextBlock Text="{DynamicResource Text.Preferences.Language}" Classes="label" />
+              <ComboBox x:Name="LanguagePicker" Grid.Column="1" HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="{DynamicResource Text.Preferences.Language}"
+                        ItemsSource="{Binding LanguageOptions}" SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:LanguageOptionViewModel">
+                    <TextBlock Text="{Binding Label}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
             <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8">
-              <TextBlock Text="主题" Classes="label" />
-              <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="主题"
+              <TextBlock Text="{DynamicResource Text.Preferences.Theme}" Classes="label" />
+              <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="{DynamicResource Text.Preferences.Theme}"
                         ItemsSource="{Binding ThemeOptions}" SelectedIndex="{Binding ThemeIndex, Mode=TwoWay}" />
-              <TextBlock Grid.Row="1" Text="界面皮肤" Classes="label" VerticalAlignment="Top" Margin="0,8,0,0" />
+              <TextBlock Grid.Row="1" Text="{DynamicResource Text.Preferences.InterfaceSkin}" Classes="label" VerticalAlignment="Top" Margin="0,8,0,0" />
               <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6">
                 <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6" IsEnabled="{Binding !HasSkinConfirmation}">
-                  <ComboBox x:Name="SkinPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="界面皮肤"
+                  <ComboBox x:Name="SkinPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="{DynamicResource Text.Preferences.InterfaceSkin}"
                             ItemsSource="{Binding SkinOptions}" SelectedIndex="{Binding SkinIndex, Mode=TwoWay}"
-                            ToolTip.Tip="{Binding SkinDetails}" />
-                  <Button x:Name="ImportSkinButton" Grid.Column="1" Content="导入…" Click="OnImportSkin"
-                          ToolTip.Tip="立即安装 .aoskin 皮肤包，取消首选项仅还原外观选择" />
-                  <Button x:Name="RemoveSkinButton" Grid.Column="2" Content="移除" Click="OnRemoveSkin"
-                          IsEnabled="{Binding CanRemoveSkin}" ToolTip.Tip="仅移除用户目录中的皮肤包" />
+                            ToolTip.Tip="{Binding SkinDetails}">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SkinOptionViewModel">
+                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <Button x:Name="ImportSkinButton" Grid.Column="1" Content="{DynamicResource Text.Preferences.Import}" Click="OnImportSkin"
+                          ToolTip.Tip="{DynamicResource Text.Preferences.InstallAnAoskinPackageImmediatelyCancel}" />
+                  <Button x:Name="RemoveSkinButton" Grid.Column="2" Content="{DynamicResource Text.Common.Remove}" Click="OnRemoveSkin"
+                          IsEnabled="{Binding CanRemoveSkin}" ToolTip.Tip="{DynamicResource Text.Preferences.OnlyRemovePackagesInTheUser}" />
                   <Button x:Name="RefreshSkinsButton" Grid.Column="3" Click="OnRefreshSkins" Padding="8,5"
-                          ToolTip.Tip="刷新皮肤列表" AutomationProperties.Name="刷新皮肤列表">
+                          ToolTip.Tip="{DynamicResource Text.Preferences.RefreshSkins}" AutomationProperties.Name="{DynamicResource Text.Preferences.RefreshSkins}">
                     <Path Classes="glyph" Data="{StaticResource RefreshIcon}" />
                   </Button>
                 </Grid>
@@ -52,78 +70,78 @@
                   <StackPanel Spacing="8">
                     <TextBlock Text="{Binding SkinConfirmation}" TextWrapping="Wrap" FontSize="13" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
-                      <Button Content="放弃" Click="OnCancelSkinAction" />
+                      <Button Content="{DynamicResource Text.Preferences.Discard}" Click="OnCancelSkinAction" />
                       <Button x:Name="ConfirmSkinButton" Content="{Binding SkinActionLabel}" Click="OnConfirmSkinAction" />
                     </StackPanel>
                   </StackPanel>
                 </Border>
               </StackPanel>
-              <TextBlock Grid.Row="2" Text="日志保留行数" Classes="label" />
+              <TextBlock Grid.Row="2" Text="{DynamicResource Text.Preferences.LogLines}" Classes="label" />
               <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding MaxLinesText, Mode=TwoWay}"
-                       Watermark="100 – 10000" ToolTip.Tip="保留最近 100 到 10000 行日志" />
-              <TextBlock Grid.Row="3" Text="粘贴偏好" Classes="label" />
+                       Watermark="100 – 10000" ToolTip.Tip="{DynamicResource Text.Preferences.KeepTheLast100To10}" />
+              <TextBlock Grid.Row="3" Text="{DynamicResource Text.Preferences.PasteMode}" Classes="label" />
               <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="18">
-                <RadioButton GroupName="PastePreference" Content="原版" IsChecked="{Binding PasteNative, Mode=TwoWay}"
-                             ToolTip.Tip="使用 A+ 的副本预览，点击时间线放置" />
-                <RadioButton GroupName="PastePreference" Content="剪贴版" IsChecked="{Binding PasteClipboard, Mode=TwoWay}"
-                             ToolTip.Tip="使用 Ctrl+V 粘贴到当前时间轴" />
+                <RadioButton GroupName="PastePreference" Content="{DynamicResource Text.Preferences.Native}" IsChecked="{Binding PasteNative, Mode=TwoWay}"
+                             ToolTip.Tip="{DynamicResource Text.Preferences.UseTheAPreviewAndClick}" />
+                <RadioButton GroupName="PastePreference" Content="{DynamicResource Text.Preferences.Clipboard}" IsChecked="{Binding PasteClipboard, Mode=TwoWay}"
+                             ToolTip.Tip="{DynamicResource Text.Preferences.PasteAtThePlayheadWithCtrl}" />
               </StackPanel>
             </Grid>
             <Separator />
             <StackPanel Orientation="Horizontal" Spacing="8">
               <Path Classes="glyph" Data="{StaticResource ConnectIcon}" />
-              <TextBlock Classes="caption" Text="连接" />
+              <TextBlock Classes="caption" Text="{DynamicResource Text.Preferences.Connection}" />
             </StackPanel>
             <Grid ColumnDefinitions="140,*,Auto,96" RowDefinitions="Auto,Auto" RowSpacing="8">
-              <TextBlock Text="地址" Classes="label" />
+              <TextBlock Text="{DynamicResource Text.Preferences.Host}" Classes="label" />
               <TextBox Grid.Column="1" Text="{Binding Host, Mode=TwoWay}" />
-              <TextBlock Grid.Column="2" Text="端口" Classes="label" Margin="14,0,10,0" />
+              <TextBlock Grid.Column="2" Text="{DynamicResource Text.Preferences.Port}" Classes="label" Margin="14,0,10,0" />
               <TextBox Grid.Column="3" Text="{Binding PortText, Mode=TwoWay}" />
-              <TextBlock Grid.Row="1" Text="连接超时 (ms)" Classes="label" />
+              <TextBlock Grid.Row="1" Text="{DynamicResource Text.Preferences.TimeoutMs}" Classes="label" />
               <TextBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding TimeoutText, Mode=TwoWay}" />
             </Grid>
             <Separator />
             <StackPanel Orientation="Horizontal" Spacing="8">
               <Image Classes="appLogo" />
-              <TextBlock Classes="caption" Text="启动" />
+              <TextBlock Classes="caption" Text="{DynamicResource Text.Preferences.Startup}" />
             </StackPanel>
             <Grid ColumnDefinitions="140,*,Auto">
-              <TextBlock Text="Arcade-plus 路径" Classes="label" />
+              <TextBlock Text="{DynamicResource Text.Preferences.ArcadePlusPath}" Classes="label" />
               <TextBox Grid.Column="1" Text="{Binding ArcadePlusPath, Mode=TwoWay}"
                        Watermark="…\x64 - patched\Arcade-plus.exe"
-                       ToolTip.Tip="请选择已安装桥接补丁的 Arcade-plus.exe" />
-              <Button Grid.Column="2" Content="浏览…" Click="OnBrowseArcadePlus" Margin="8,0,0,0" Height="34" />
+                       ToolTip.Tip="{DynamicResource Text.Preferences.ExecutableHint}" />
+              <Button Grid.Column="2" Content="{DynamicResource Text.Preferences.Browse}" Click="OnBrowseArcadePlus" Margin="8,0,0,0" Height="34" />
             </Grid>
             <StackPanel Margin="140,0,0,0" Spacing="1">
               <CheckBox IsChecked="{Binding AutoConnect, Mode=TwoWay}" IsEnabled="{Binding IsAutoConnectEditable}"
-                        Content="启动 AO 后自动连接" />
+                        Content="{DynamicResource Text.Preferences.ConnectAutomaticallyWhenAOStarts}" />
               <CheckBox IsChecked="{Binding LaunchArcadeOnStartup, Mode=TwoWay}"
-                        Content="启动 AO 时启动 Arcade-plus 并连接" />
+                        Content="{DynamicResource Text.Preferences.LaunchArcadePlusAndConnectWhen}" />
               <CheckBox IsChecked="{Binding OpenLastChartOnStartup, Mode=TwoWay}"
-                        IsEnabled="{Binding IsOpenLastChartEditable}" Content="启动 AO 时打开上次编辑的谱面" />
+                        IsEnabled="{Binding IsOpenLastChartEditable}" Content="{DynamicResource Text.Preferences.ReopenTheLastChartWhenAO}" />
             </StackPanel>
           </StackPanel>
         </ScrollViewer>
       </TabItem>
-      <TabItem Header="编辑默认值">
+      <TabItem Header="{DynamicResource Text.Preferences.EditingDefaults}">
         <ScrollViewer>
           <Grid Margin="16,14" ColumnDefinitions="140,*" RowSpacing="10"
                 RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
-            <TextBlock Text="平移 X 偏移量" Classes="label" />
+            <TextBlock Text="{DynamicResource Text.Preferences.XOffset}" Classes="label" />
             <TextBox Grid.Column="1" Text="{Binding TranslateXText, Mode=TwoWay}" />
-            <TextBlock Grid.Row="1" Text="平移 Y 偏移量" Classes="label" />
+            <TextBlock Grid.Row="1" Text="{DynamicResource Text.Preferences.YOffset}" Classes="label" />
             <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding TranslateYText, Mode=TwoWay}" />
-            <TextBlock Grid.Row="2" Text="平移步长" Classes="label" />
+            <TextBlock Grid.Row="2" Text="{DynamicResource Text.Preferences.MoveStep}" Classes="label" />
             <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding TranslateStepText, Mode=TwoWay}" />
             <Separator Grid.Row="3" Grid.ColumnSpan="2" />
-            <TextBlock Grid.Row="4" Text="缩放倍率" Classes="label" />
+            <TextBlock Grid.Row="4" Text="{DynamicResource Text.Preferences.ScaleFactor}" Classes="label" />
             <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding ScaleFactorText, Mode=TwoWay}" />
-            <TextBlock Grid.Row="5" Text="缩放中心 (ms)" Classes="label" />
+            <TextBlock Grid.Row="5" Text="{DynamicResource Text.Preferences.CenterMs}" Classes="label" />
             <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding ScaleCenterText, Mode=TwoWay}" />
             <Separator Grid.Row="6" Grid.ColumnSpan="2" />
-            <TextBlock Grid.Row="7" Text="切分间隔 (ms)" Classes="label" />
+            <TextBlock Grid.Row="7" Text="{DynamicResource Text.Preferences.SplitIntervalMs}" Classes="label" />
             <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding SplitIntervalText, Mode=TwoWay}" />
-            <TextBlock Grid.Row="8" Text="切分份数" Classes="label" />
+            <TextBlock Grid.Row="8" Text="{DynamicResource Text.Preferences.Parts}" Classes="label" />
             <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding SplitPartsText, Mode=TwoWay}" />
           </Grid>
         </ScrollViewer>
@@ -133,11 +151,11 @@
                Foreground="{DynamicResource ErrorForeground}" TextWrapping="Wrap" Margin="16,0,16,8" />
     <Border Grid.Row="3" Classes="footer">
       <Grid ColumnDefinitions="Auto,*,Auto">
-        <Button Content="恢复默认" Command="{Binding ResetDefaultsCommand}" />
+        <Button Content="{DynamicResource Text.Preferences.ResetDefaults}" Command="{Binding ResetDefaultsCommand}" />
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-          <Button Content="取消" Command="{Binding CancelCommand}" IsCancel="True" />
-          <Button Content="应用" Command="{Binding ApplyCommand}" />
-          <Button Classes="accent" Content="确定" Command="{Binding OkCommand}" IsDefault="True" />
+          <Button Content="{DynamicResource Text.Common.Cancel}" Command="{Binding CancelCommand}" IsCancel="True" />
+          <Button Content="{DynamicResource Text.Preferences.Apply}" Command="{Binding ApplyCommand}" />
+          <Button Classes="accent" Content="{DynamicResource Text.Common.OK}" Command="{Binding OkCommand}" IsDefault="True" />
         </StackPanel>
       </Grid>
     </Border>

@@ -3,7 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Ao.Bridge;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 
 /// <summary>菜单交互测试使用的本机桥接替身，不连接用户的 A+。</summary>
 internal sealed class SelectionFilterBridge : IDisposable
@@ -25,7 +25,7 @@ internal sealed class SelectionFilterBridge : IDisposable
 
     public Task FailPreviewAsync() => SendAsync(new
     {
-        Event = "fingering.failed", Data = new { ChartId = _chartId, Error = "手序预览已停止，皮肤加载失败" }
+        Event = "fingering.failed", Data = new { ChartId = _chartId, ErrorCode = "SkinAssetMissing", ErrorArgs = Array.Empty<string>() }
     });
 
     public void Reload()
@@ -43,6 +43,7 @@ internal sealed class SelectionFilterBridge : IDisposable
     private TcpClient? _client;
     private StreamWriter? _writer;
     private readonly SemaphoreSlim _writeGate = new(1, 1);
+    public string? UiLanguage { get; private set; }
     public List<ShortcutBindingDto> ShortcutBindings { get; private set; } = new();
     public System.Collections.Concurrent.ConcurrentQueue<string> NativeEvents { get; } = new();
     public List<ShortcutBindingDto> NativeBindings { get; } = new()
@@ -123,7 +124,7 @@ internal sealed class SelectionFilterBridge : IDisposable
                 string method = request.GetProperty("Method").GetString()!;
                 if (RejectPreview && method == "fingering.preview")
                 {
-                    await SendAsync(new { Id = request.GetProperty("Id").GetInt64(), Ok = false, Error = "预览不可用" });
+                    await SendAsync(new { Id = request.GetProperty("Id").GetInt64(), Ok = false, ErrorCode = "FingeringFailed", ErrorArgs = Array.Empty<string>() });
                     continue;
                 }
                 if (method == "clipboard.paste" && PausePaste is { } pending)
@@ -138,7 +139,7 @@ internal sealed class SelectionFilterBridge : IDisposable
                 }
                 if (RejectEdits && method == "edit.transaction")
                 {
-                    await SendAsync(new { Id = request.GetProperty("Id").GetInt64(), Ok = false, Error = "谱面已改变" });
+                    await SendAsync(new { Id = request.GetProperty("Id").GetInt64(), Ok = false, ErrorCode = "StaleRevision", ErrorArgs = Array.Empty<string>(), TransactionState = "rejected" });
                     continue;
                 }
                 object result;
@@ -146,6 +147,7 @@ internal sealed class SelectionFilterBridge : IDisposable
                 {
                     switch (method)
                     {
+                        case "ping": result = new { Version = Wire.Version, Tick = 1L, Ready = true }; break;
                         case "edit.transaction":
                             result = new EditTransactionResult { ChartId = _chartId, Revision = _revision,
                                 SelectionIds = _selected.ToList(), Upserted = _notes.Where(n => n.Id == 1).ToList() };
@@ -153,7 +155,7 @@ internal sealed class SelectionFilterBridge : IDisposable
                         case "shortcuts.native":
                         case "chart.info":
                             result = new AffChartInfo { ChartId = _chartId, Revision = _revision, ChartLoaded = true, SessionIsolation = true,
-                                FingeringPreview = true,
+                                FingeringPreview = true, TransactionReceipts = true, BatchChildren = true,
                                 NativeShortcuts = NativeBindings, AffPath = Chart, Difficulty = 2, AudioOffset = 125, ChartLength = 12125 };
                             break;
                         case "shortcuts.forward":
@@ -193,7 +195,7 @@ internal sealed class SelectionFilterBridge : IDisposable
                             };
                             break;
                         case "selection.get":
-                            result = new SelectionSnapshot { ChartId = _chartId, Revision = _revision, AffPath = Chart, Difficulty = 2,
+                            result = new SelectionSnapshot { ChartId = _chartId, Revision = _revision, ChartLoaded = true, AffPath = Chart, Difficulty = 2,
                                 Ids = _selected.ToList(), Objects = _notes.Where(n => _selected.Contains(n.Id)).ToList() };
                             break;
                         case "objects.query":
@@ -208,8 +210,9 @@ internal sealed class SelectionFilterBridge : IDisposable
                             result = new SelectionSetResult { ChartId = _chartId, Revision = _revision, SelectionIds = _selected.ToList() };
                             break;
                         case "shortcuts.configure":
-                            ShortcutBindings = request.GetProperty("Params")
-                                .Deserialize<ConfigureShortcutsRequest>(Wire.Options)!.Bindings;
+                            var config = request.GetProperty("Params").Deserialize<ConfigureShortcutsRequest>(Wire.Options)!;
+                            ShortcutBindings = config.Bindings;
+                            UiLanguage = config.UiLanguage;
                             result = new { };
                             break;
                         case "pointer.tool":

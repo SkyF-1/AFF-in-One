@@ -1,7 +1,10 @@
-﻿using Ao.App.Settings;
+﻿using Ao.Bridge;
+using Ao.Core.Session;
+using Ao.App.Settings;
 using Ao.App.ViewModels;
 using Ao.App.Views;
 using Ao.Core.Analysis;
+using Ao.Core.Editing;
 using Ao.Core.Navigation;
 using Avalonia;
 using Avalonia.Controls;
@@ -15,6 +18,8 @@ string smokeConfig = Path.Combine(Path.GetTempPath(), "ao-smoke-" + Guid.NewGuid
 Directory.CreateDirectory(smokeConfig);
 Environment.SetEnvironmentVariable("AO_CONFIG_DIR", smokeConfig);
 
+// 旧界面断言以简体中文为基准，显式切换再验证英文，避免依赖运行机器语言。
+System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("zh-CN");
 AppBuilder.Configure<Ao.App.App>()
     .UsePlatformDetect()
     .SetupWithClassicDesktopLifetime(Array.Empty<string>());
@@ -43,13 +48,45 @@ if (args is ["--skin-only", var package])
 if (args.Contains("--windows-only")) return FinishTests();
 var viewModel = new MainWindowViewModel();
 
+foreach (var diagnostic in new[] { "尚未就绪，正在加载谱面", "unknown method", "起動中", "", null })
+{
+    BridgeException Failure(BridgeErrorCode code) => new(new BridgeFailure { ErrorCode = code, Diagnostic = diagnostic });
+    Check("启动重试由可重试状态决定，忽略诊断语言",
+        MainWindowViewModel.IsEditorPending(Failure(BridgeErrorCode.EditorNotReady)) &&
+        MainWindowViewModel.IsEditorPending(Failure(BridgeErrorCode.ChartLoading)) &&
+        !MainWindowViewModel.IsEditorPending(Failure(BridgeErrorCode.UnknownMethod)) &&
+        !MainWindowViewModel.IsEditorPending(Failure(BridgeErrorCode.UnsavedChanges)) &&
+        !MainWindowViewModel.IsEditorPending(new UnknownEditResultException(Failure(BridgeErrorCode.ChartLoading).Failure)));
+    Check("诊断文本不会改变用户提示", BridgeText.Describe(Failure(BridgeErrorCode.NotConnected)) ==
+        BridgeText.Describe(new BridgeException(BridgeErrorCode.NotConnected)));
+}
+var fallbackText = BridgeText.Describe(new BridgeException(BridgeErrorCode.Unknown));
+Check("所有已知桥接错误都有独立的展示映射", Enum.GetValues<BridgeErrorCode>().Where(code => code != BridgeErrorCode.Unknown)
+    .All(code => BridgeText.Describe(new BridgeException(code)) is { Length: > 0 } message && message != fallbackText));
+
 Check("标准编辑布局折叠工程和日志",
     !viewModel.HasLeftPanel &&
     viewModel.CenterPanel?.Id == "selection" &&
     viewModel.RightPanel?.Id == "edit" &&
     !viewModel.HasBottomPanel);
 
-Check("谱面导览默认独立停靠在更右侧", viewModel.FarRightPanel is { Id: "overview", Title: "谱面导览" });
+Check("谱面导览默认独立停靠在更右侧", viewModel.FarRightPanel?.Id == "overview");
+Check("工程未打开时保留空路径", viewModel.Project.Folder == null && viewModel.Project.AffPath == null);
+viewModel.Project.Folder = "(未打开工程)";
+Check("文件夹名称与界面占位符相同仍按路径处理", viewModel.Project.DisplayName.Contains(viewModel.Project.Folder));
+viewModel.Project.Folder = null;
+foreach (var reason in Enum.GetValues<EditBlockReason>())
+{
+    viewModel.Edit.SetContext(false, 1, reason);
+    viewModel.Edit.Report(() => "arbitrary text", false);
+    Check($"编辑权限只取决于阻断状态 {reason}", viewModel.Edit.CanEdit == (reason == EditBlockReason.None)
+        && viewModel.TransformEditor.ApplyCommand.CanExecute(null) == viewModel.Edit.CanEdit);
+}
+viewModel.Edit.SetContext(false, 0, EditBlockReason.Disconnected);
+Check("平移静默规则只针对未选中 Arc", !EditMessages.ShouldLogStep(EditOutcome.Fail(EditErrorCode.NoArcSelected))
+    && EditMessages.ShouldLogStep(EditOutcome.Fail(EditErrorCode.MissingReferenceObjects, "没有 Arc")));
+Check("错误参数按原始业务值格式化", EditMessages.Describe(new EditError(EditErrorCode.ArcTooShort, 17L, 3L, 4)) ==
+    "Arc #17 只有 3 ms，无法拆成 4 段。");
 PanelViewModel overviewPanel = viewModel.Panels.Single(p => p.Id == "overview");
 overviewPanel.ToggleFloatCommand.Execute(null);
 Check("浮动导航保留原编辑区域", !viewModel.HasFarRightPanel && viewModel.RightPanel?.Id == "edit");
@@ -151,7 +188,7 @@ var released = new PointerReleasedEventArgs(
 pointerBox.RaiseEvent(released);
 Check("释放后保留拖拽结果", Math.Abs(pointerVm.ToDouble() - 0.6) < 1e-9);
 
-viewModel.ApplyLayout(MainWindowViewModel.FullLayout);
+viewModel.ApplyLayout(LayoutPreset.Full);
 Check("完整工作区显示五个面板", viewModel.Panels.All(p => p.IsOpen && !p.IsFloating) &&
      viewModel.LeftPanel?.Id == "project" && viewModel.BottomPanel?.Id == "log");
 PanelViewModel logPanel = viewModel.Panels.First(p => p.Id == "log");
@@ -379,6 +416,14 @@ Check("快捷键设置窗口包含 13 个更改按钮",
 
 var navRows = shortcutViewModel.NavigationRows;
 Check("快捷键设置包含十项导览操作", navRows.Count == 10 && shortcutViewModel.CanSave);
+Check("所有快捷键动作都有独立显示名称", navRows.All(row => row.DisplayName != row.Definition.Id)
+    && shortcutViewModel.Rows.All(row => row.DisplayName != row.ActionId));
+var conflictingShortcuts = viewModel.Preferences.Clone().Shortcuts;
+conflictingShortcuts.Navigation[NavigationShortcutCatalog.PanView] = "Left";
+var blockedShortcuts = new ShortcutSettingsViewModel(conflictingShortcuts, viewModel.CommitShortcutSettings);
+Check("已存绑定冲突会阻止窗口和直接提交，原有绑定不变", !blockedShortcuts.CanSave &&
+    !blockedShortcuts.OkCommand.CanExecute(null) && viewModel.CommitShortcutSettings(conflictingShortcuts) != null &&
+    viewModel.Preferences.Shortcuts.Navigation[NavigationShortcutCatalog.PanView] != "Left");
 var navPan = navRows.Single(r => r.Definition.Id == Ao.Core.Navigation.NavigationShortcutCatalog.PanView);
 navPan.ChangeCommand.Execute(null);
 shortcutViewModel.HandleNavigation(navPan, NavigationInput.Left, KeyModifiers.None);

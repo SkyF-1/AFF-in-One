@@ -34,11 +34,11 @@ internal static class SkinReader
     {
         if (!string.Equals(Path.GetExtension(path), ".aoskin", StringComparison.OrdinalIgnoreCase) ||
             Path.GetFileName(path).Contains(':') || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-            throw new InvalidDataException("请选择普通的 .aoskin 文件。");
+            throw new InvalidDataException(Loc.Get("Skin.SelectARegularAoskinFile"));
         using (var stream = File.OpenRead(path))
         {
             if (stream.Length is < 4 or > 4 * MiB)
-                throw new InvalidDataException("皮肤包无效或超过 4 MiB。");
+                throw new InvalidDataException(Loc.Get("Skin.InvalidSkinPackageOrLargerThan"));
             bytes = new byte[stream.Length];
             stream.ReadExactly(bytes);
         }
@@ -50,13 +50,13 @@ internal static class SkinReader
             var preview = zip.GetEntry("preview.png");
             if (manifest == null || manifest.Length is <= 0 or > MiB || preview?.Length > 2 * MiB ||
                 zip.Entries.Count != (preview == null ? 1 : 2) || zip.Entries.Any(IsLink))
-                throw new InvalidDataException("仅支持根目录下的 skin.json（最多 1 MiB）和可选的 preview.png（最多 2 MiB）。");
+                throw new InvalidDataException(Loc.Get("Skin.OnlySkinJsonUpTo1"));
 
             // 不解包到磁盘，不加载预览图，不根据包内的路径打开其他文件。
             using var source = manifest.Open();
             var json = new byte[manifest.Length];
             source.ReadExactly(json);
-            if (source.ReadByte() != -1) throw new InvalidDataException("皮肤清单大小与声明不符。");
+            if (source.ReadByte() != -1) throw new InvalidDataException(Loc.Get("Skin.SkinManifestSizeDoesNotMatch"));
             int offset = json.AsSpan().StartsWith("\uFEFF"u8) ? 3 : 0;
             using var doc = JsonDocument.Parse(json.AsMemory(offset), new JsonDocumentOptions { MaxDepth = 8 });
             return Parse(doc.RootElement);
@@ -64,7 +64,7 @@ internal static class SkinReader
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or
                                    FormatException or EndOfStreamException or ArgumentException)
         {
-            throw new InvalidDataException("皮肤清单格式错误，请检查 skin.json 的内容和必填项。", ex);
+            throw new InvalidDataException(Loc.Get("Skin.InvalidManifest"), ex);
         }
     }
 
@@ -79,9 +79,9 @@ internal static class SkinReader
     {
         CheckKeys(root, "schemaVersion", "id", "name", "version", "author", "light", "dark", "artwork");
         if (root.GetProperty("schemaVersion").GetInt32() != 1)
-            throw new InvalidDataException("此皮肤格式版本暂不支持。");
+            throw new InvalidDataException(Loc.Get("Skin.UnsupportedSkinFormatVersion"));
         string id = Text(root, "id");
-        if (!SkinCatalog.IsValidId(id)) throw new InvalidDataException("皮肤 ID 无效或为保留名。");
+        if (!SkinCatalog.IsValidId(id)) throw new InvalidDataException(Loc.Get("Skin.InvalidOrReservedSkinID"));
         var artwork = new Dictionary<string, SkinArt>(StringComparer.Ordinal);
         if (root.TryGetProperty("artwork", out var graphics))
         {
@@ -99,7 +99,7 @@ internal static class SkinReader
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in obj.EnumerateObject())
             if (!allowed.Contains(field.Name) || !seen.Add(field.Name))
-                throw new InvalidDataException("皮肤清单含有未知或重复的字段。");
+                throw new InvalidDataException(Loc.Get("Skin.TheManifestContainsUnknownOrDuplicate"));
     }
 
     private static string Text(JsonElement obj, string key)
@@ -108,7 +108,7 @@ internal static class SkinReader
         if (string.IsNullOrWhiteSpace(value) || value.Length > 64 || value.Trim() != value ||
             value.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) is UnicodeCategory.Format or
                 UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator))
-            throw new InvalidDataException($"皮肤字段 {key} 应为 1 到 64 个字符的单行文本。");
+            throw new InvalidDataException(Loc.Format("Skin.SkinFieldMustBeOneLine", key));
         return value;
     }
 
@@ -122,7 +122,7 @@ internal static class SkinReader
         {
             string? color = pair.Value.GetString();
             if (!Brushes.Contains(pair.Name) || !IsColor(color) || !result.TryAdd(pair.Name, color!))
-                throw new InvalidDataException("皮肤配色包含未知名称、重复项或无效色值。");
+                throw new InvalidDataException(Loc.Get("Skin.ThePaletteContainsAnUnknownName"));
         }
         return result;
     }
@@ -133,7 +133,7 @@ internal static class SkinReader
         int width = art.GetProperty("width").GetInt32(), height = art.GetProperty("height").GetInt32();
         var layers = art.GetProperty("layers");
         if (width is < 1 or > 4096 || height is < 1 or > 4096 || layers.GetArrayLength() is < 1 or > 64)
-            throw new InvalidDataException("皮肤画布尺寸应为 1 到 4096，图层数应为 1 到 64。");
+            throw new InvalidDataException(Loc.Get("Skin.CanvasDimensionsMustBe14096"));
         var result = new List<SkinLayer>();
         foreach (var layer in layers.EnumerateArray())
         {
@@ -141,9 +141,9 @@ internal static class SkinReader
             string fill = Text(layer, "fill");
             double opacity = layer.TryGetProperty("opacity", out var alpha) ? alpha.GetDouble() : 1;
             if ((!IsColor(fill) && !Brushes.Contains(fill)) || !double.IsFinite(opacity) || opacity is < 0 or > 1)
-                throw new InvalidDataException("皮肤图层颜色或不透明度无效。");
+                throw new InvalidDataException(Loc.Get("Skin.InvalidLayerColorOrOpacity"));
             string path = layer.GetProperty("path").GetString() ?? "";
-            if (!IsPath(path)) throw new InvalidDataException("皮肤矢量路径无效或过长，仅支持 M L H V C Q Z。");
+            if (!IsPath(path)) throw new InvalidDataException(Loc.Get("Skin.InvalidOrOversizedVectorPathOnly"));
             result.Add(new SkinLayer(path, fill, opacity));
         }
         return new SkinArt(width, height, result);

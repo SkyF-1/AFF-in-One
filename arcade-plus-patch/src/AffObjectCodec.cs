@@ -1,4 +1,5 @@
 using System;
+using Ao.Bridge;
 using System.Collections.Generic;
 using System.Linq;
 using Arcade.Aff;
@@ -159,7 +160,7 @@ namespace AFFinOne.AoBridge
 		public static JObject ToJson(object value, ArcChart chart, ObjectIdentityMap ids, TimingIndex index = null)
 		{
 			string kind = KindOf(value);
-			if (kind == null) throw new Exception("unsupported object type: " + value.GetType().Name);
+			if (kind == null) throw new BridgeFault(BridgeErrorCode.InvalidRequest, "unsupported object type: " + value.GetType().Name);
 
 			JObject json = new JObject
 			{
@@ -195,7 +196,7 @@ namespace AFFinOne.AoBridge
 				case ArcCurveType.SiSo: return "siso";
 				case ArcCurveType.SoSi: return "sosi";
 				case ArcCurveType.SoSo: return "soso";
-				default: throw new Exception("unknown curve type");
+				default: throw new BridgeFault(BridgeErrorCode.InvalidRequest, "unknown curve type");
 			}
 		}
 
@@ -211,7 +212,7 @@ namespace AFFinOne.AoBridge
 				case "siso": return ArcCurveType.SiSo;
 				case "sosi": return ArcCurveType.SoSi;
 				case "soso": return ArcCurveType.SoSo;
-				default: throw new Exception("invalid CurveType: " + value);
+				default: throw new BridgeFault(BridgeErrorCode.InvalidRequest, "invalid CurveType: " + value);
 			}
 		}
 
@@ -222,7 +223,7 @@ namespace AFFinOne.AoBridge
 				case ArcLineType.TrueIsVoid: return "true";
 				case ArcLineType.FalseNotVoid: return "false";
 				case ArcLineType.Designant: return "designant";
-				default: throw new Exception("unknown line type");
+				default: throw new BridgeFault(BridgeErrorCode.InvalidRequest, "unknown line type");
 			}
 		}
 
@@ -233,7 +234,7 @@ namespace AFFinOne.AoBridge
 				case "true": return ArcLineType.TrueIsVoid;
 				case "false": return ArcLineType.FalseNotVoid;
 				case "designant": return ArcLineType.Designant;
-				default: throw new Exception("invalid LineType: " + value);
+				default: throw new BridgeFault(BridgeErrorCode.InvalidRequest, "invalid LineType: " + value);
 			}
 		}
 
@@ -246,7 +247,7 @@ namespace AFFinOne.AoBridge
 				case CameraEaseType.Qo: return "qo";
 				case CameraEaseType.Reset: return "reset";
 				case CameraEaseType.S: return "s";
-				default: throw new Exception("unknown camera type");
+				default: throw new BridgeFault(BridgeErrorCode.InvalidRequest, "unknown camera type");
 			}
 		}
 
@@ -259,7 +260,7 @@ namespace AFFinOne.AoBridge
 				case "qo": return CameraEaseType.Qo;
 				case "reset": return CameraEaseType.Reset;
 				case "s": return CameraEaseType.S;
-				default: throw new Exception("invalid CameraType: " + value);
+				default: throw new BridgeFault(BridgeErrorCode.InvalidRequest, "invalid CameraType: " + value);
 			}
 		}
 
@@ -361,7 +362,7 @@ namespace AFFinOne.AoBridge
 			if (group != null) return new JObject { ["Attributes"] = group.Attributes ?? "" };
 
 			if (value is ArcArcTap) return new JObject();
-			throw new Exception("unsupported object type: " + value.GetType().Name);
+			throw new BridgeFault(BridgeErrorCode.InvalidRequest, "unsupported object type: " + value.GetType().Name);
 		}
 	}
 }

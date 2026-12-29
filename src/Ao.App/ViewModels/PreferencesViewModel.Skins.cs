@@ -3,6 +3,13 @@ using Ao.Core.Skins;
 
 namespace Ao.App.ViewModels;
 
+/// <summary>皮肤选项在切换语言时保持选中，外部皮肤沿用作者提供的名称。</summary>
+public sealed class SkinOptionViewModel(SkinEntry? skin) : ObservableObject
+{
+    /// <summary>皮肤名称和版本，内置项随界面语言更新。</summary>
+    public string Label => skin == null ? Loc.Get("Skin.Default") : $"{skin.Name}  {skin.Version}";
+}
+
 public sealed partial class PreferencesViewModel
 {
     private readonly SkinCatalog _skinCatalog;
@@ -15,7 +22,7 @@ public sealed partial class PreferencesViewModel
     private Action? _pendingSkinAction;
 
     /// <summary>可选皮肤，首项始终是内置的默认外观。</summary>
-    public ObservableCollection<string> SkinOptions { get; } = new() { "默认" };
+    public ObservableCollection<SkinOptionViewModel> SkinOptions { get; } = new();
 
     /// <summary>正在预览的界面皮肤索引。</summary>
     public int SkinIndex
@@ -38,7 +45,7 @@ public sealed partial class PreferencesViewModel
     /// <summary>皮肤包的作者、版本及来源。</summary>
     public string SkinDetails => SelectedSkin is { } skin
         ? $"{skin.Name}  {skin.Version}  {skin.Author}{Environment.NewLine}{skin.FilePath}"
-        : "内置默认外观";
+        : Loc.Get("Skin.BuiltInAppearance");
 
     /// <summary>程序目录中的皮肤仅供读取。</summary>
     public bool CanRemoveSkin => SelectedSkin?.CanRemove == true;
@@ -65,7 +72,7 @@ public sealed partial class PreferencesViewModel
         catch (Exception ex) when (IsPackageError(ex))
         {
             _skins = Array.Empty<SkinEntry>();
-            ErrorMessage = $"读取皮肤列表失败：{ex.Message}";
+            ErrorMessage = Loc.Format("Skin.CouldNotLoadSkins", ex.Message);
         }
 
         // 保持 ItemsSource 不变，列表重建时忽略控件临时发出的选中事件。
@@ -74,11 +81,11 @@ public sealed partial class PreferencesViewModel
         {
             _skinIndex = 0;
             SkinOptions.Clear();
-            SkinOptions.Add("默认");
+            SkinOptions.Add(new(null));
             for (int i = 0; i < _skins.Count; i++)
             {
                 var skin = _skins[i];
-                SkinOptions.Add($"{skin.Name}  {skin.Version}");
+                SkinOptions.Add(new(skin));
                 if (skin.Id == id) _skinIndex = i + 1;
             }
         }
@@ -111,20 +118,20 @@ public sealed partial class PreferencesViewModel
             if (existing == null) Install();
             else
             {
-                string action = existing.CanRemove ? "替换已安装的皮肤包" : "优先使用导入的副本，保留程序目录原件";
-                AskSkinAction($"「{existing.Name}」{existing.Version} → 「{package.Name}」{package.Version}。{action}，取消首选项不会撤销。", "确认更新", Install);
+                string action = existing.CanRemove ? Loc.Get("Skin.ReplaceInstalledSkin") : Loc.Get("Skin.UseTheImportedCopyAndKeep");
+                AskSkinAction(Loc.Format("Skin.CancelingPreferencesWillNotUndoThis", existing.Name, existing.Version, package.Name, package.Version, action), Loc.Get("Skin.Update"), Install);
             }
         }
         catch (Exception ex) when (IsPackageError(ex)) { ReportSkinImportError(ex.Message); }
     }
 
-    internal void ReportSkinImportError(string message) => ErrorMessage = $"导入皮肤失败：{message}";
+    internal void ReportSkinImportError(string message) => ErrorMessage = Loc.Format("Skin.SkinImportFailed", message);
 
     /// <summary>仅在确认后移除用户目录中的选定皮肤包。</summary>
     public void RequestSkinRemoval()
     {
         if (SelectedSkin is not { CanRemove: true } entry) return;
-        AskSkinAction($"移除「{entry.Name}」{entry.Version} 的皮肤包？取消首选项不会恢复文件。", "确认移除", () =>
+        AskSkinAction(Loc.Format("Skin.RemoveSkinCancelingPreferencesWillNot", entry.Name, entry.Version), Loc.Get("Skin.RemoveSkin"), () =>
         {
             _skinCatalog.Remove(entry);
             LoadSkinOptions("", preview: true);
@@ -132,7 +139,7 @@ public sealed partial class PreferencesViewModel
             {
                 _baselineSkin = "";
                 if (_forgetSkin?.Invoke(entry.Id) is { } error)
-                    ErrorMessage = $"皮肤已移除，但未能保存默认外观。{error}";
+                    ErrorMessage = Loc.Format("Skin.SkinRemovedButTheDefaultAppearance", error);
             }
         });
     }
@@ -154,7 +161,7 @@ public sealed partial class PreferencesViewModel
         if (_pendingSkinAction is not { } action) return;
         CancelSkinAction();
         try { action(); }
-        catch (Exception ex) when (IsPackageError(ex)) { ErrorMessage = $"皮肤操作失败：{ex.Message}"; }
+        catch (Exception ex) when (IsPackageError(ex)) { ErrorMessage = Loc.Format("Skin.SkinOperationFailed", ex.Message); }
     }
 
     /// <summary>放弃尚未执行的文件操作。</summary>

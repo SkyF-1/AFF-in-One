@@ -1,4 +1,4 @@
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 
 namespace Ao.Core.Analysis.Fingering;
 
@@ -58,8 +58,8 @@ public static class FingeringAnalyzer
                     .Concat(contacts[i..end].Select(c => c.Key)).ToArray();
                 issues.Add(new FingeringIssue(conflict ? FingeringIssueKind.FingerConflict : FingeringIssueKind.UnresolvedHold,
                     time, keys, conflict
-                        ? $"按完整持续时长计算，此处需要 {active.Count + end - i} 个触点。"
-                        : "此前未分配的持续动作仍在占用手指，暂不推断本组手序。"));
+                        ? Loc.Format("Fingering.SustainingAllNotesRequiresContactPoints", active.Count + end - i)
+                        : Loc.Get("Fingering.EarlierUnassignedNotesStillOccupyFingers")));
             }
             else onsets.Add(new Onset(i, end - i == 2));
 
@@ -91,7 +91,7 @@ public static class FingeringAnalyzer
             {
                 if (!TryStep(contacts, onsets[i], options, prefix.State, hand, out var step)) continue;
                 double cost = prefix.Cost + step.Cost;
-                if (!double.IsFinite(cost)) throw new ArithmeticException("手序评分超出可表示的数值范围。");
+                if (!double.IsFinite(cost)) throw new ArithmeticException(Loc.Get("Fingering.HandAssignmentScoreOutOfRange"));
                 if (!best.TryGetValue(step.Next, out double old) || cost < old) best[step.Next] = cost;
             }
             layers[i + 1] = best.Select(kv => new Prefix(kv.Key, kv.Value)).ToArray();

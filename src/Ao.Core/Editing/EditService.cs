@@ -1,4 +1,4 @@
-﻿using Ao.Bridge.V5;
+﻿using Ao.Bridge.V6;
 using Ao.Core.Session;
 using Ao.Core.Transforms;
 using BridgeException = Ao.Bridge.BridgeException;
@@ -55,7 +55,7 @@ public sealed class EditService
             .Select(arc => arc!)
             .ToList();
 
-        if (arcs.Count == 0) return EditOutcome.Fail("当前选中里没有 Arc。");
+        if (arcs.Count == 0) return EditOutcome.Fail(EditErrorCode.NoArcSelected);
 
         if (kind == TransformEditKind.Translate)
         {
@@ -70,21 +70,19 @@ public sealed class EditService
                 arc.XEnd + dx,
                 arc.YEnd + dy)).ToList();
 
-            TransformOutcome result = await _session.ApplyArcValuesAsync(snapshot, outputs, "平移", ct)
-                .ConfigureAwait(false);
-            return new EditOutcome(result.Success, result.Requested, result.Applied, 0, result.Error);
+            return await _session.ApplyArcValuesAsync(snapshot, outputs, ct).ConfigureAwait(false);
         }
 
         double factor = parameters.TryGetValue(ScaleFactorKey, out double value) ? value : 1d;
         if (factor <= 0 || double.IsNaN(factor) || double.IsInfinity(factor))
         {
-            return EditOutcome.Fail("缩放倍率必须大于 0。");
+            return EditOutcome.Fail(EditErrorCode.InvalidScaleFactor);
         }
 
         int defaultCenter = arcs.Min(arc => arc.Timing);
         if (parameters.TryGetValue(ScaleCenterKey, out double centerValue) &&
             (!double.IsFinite(centerValue) || centerValue > int.MaxValue))
-            return EditOutcome.Fail("缩放中心超出范围。");
+            return EditOutcome.Fail(EditErrorCode.InvalidScaleCenter);
         int center = parameters.ContainsKey(ScaleCenterKey) && centerValue >= 0
             ? (int)Math.Round(centerValue, MidpointRounding.AwayFromZero)
             : defaultCenter;
@@ -100,7 +98,7 @@ public sealed class EditService
             newTiming = Math.Max(0, newTiming);
             // 零时长有谱面含义，例如 A+ 用它表示可变宽度的 ArcTap。
             if (arc.EndTiming < arc.Timing || (newTiming == int.MaxValue && arc.EndTiming > arc.Timing))
-                return EditOutcome.Fail("缩放后的时间范围无效。");
+                return EditOutcome.Fail(EditErrorCode.InvalidTimeRange);
             newEndTiming = arc.EndTiming == arc.Timing ? newTiming : Math.Max(newTiming + 1, newEndTiming);
 
             operations.Add(EditOperationDto.Update(
@@ -110,7 +108,7 @@ public sealed class EditService
 
             foreach (AffObjectDto arctap in children[arc.Id])
             {
-                if (arctap.Timing is not int timing) throw new InvalidOperationException("ArcTap 缺少时间。");
+                if (arctap.Timing is not int timing) throw new EditValidationException(new(EditErrorCode.MissingArcTapTime, arctap.Id));
                 int newTimingForTap = Math.Clamp(ScaleTiming(timing, center, factor), newTiming, newEndTiming);
                 operations.Add(EditOperationDto.Update(
                     arctap.Id,
@@ -128,7 +126,7 @@ public sealed class EditService
             Operations = operations
         }, ct).ConfigureAwait(false);
 
-        return new EditOutcome(true, arcs.Count, applied, 0, null);
+        return new EditOutcome(arcs.Count, applied, 0);
     }
 
     /// <summary>按节拍细分、固定间隔或份数切分选中的 Arc。</summary>
@@ -145,7 +143,7 @@ public sealed class EditService
             .Select(arc => arc!)
             .ToList();
 
-        if (arcs.Count == 0) return EditOutcome.Fail("当前选中里没有可切分的 Arc。");
+        if (arcs.Count == 0) return EditOutcome.Fail(EditErrorCode.NoSplittableArcs);
 
         int interval = parameters.TryGetValue(IntervalKey, out double intervalValue)
             ? (int)Math.Round(intervalValue, MidpointRounding.AwayFromZero)
@@ -153,8 +151,8 @@ public sealed class EditService
         int parts = parameters.TryGetValue(PartsKey, out double partsValue)
             ? (int)Math.Round(partsValue, MidpointRounding.AwayFromZero)
             : 2;
-        if (kind == SplitEditKind.ByInterval && interval < 1) return EditOutcome.Fail("ms 数必须大于 0。");
-        if (kind == SplitEditKind.ByParts && parts < 2) return EditOutcome.Fail("份数必须大于 1。");
+        if (kind == SplitEditKind.ByInterval && interval < 1) return EditOutcome.Fail(EditErrorCode.InvalidInterval);
+        if (kind == SplitEditKind.ByParts && parts < 2) return EditOutcome.Fail(EditErrorCode.InvalidParts);
 
         int[]? beatTimings = null;
         if (kind == SplitEditKind.BeatSubdivision)
@@ -193,7 +191,7 @@ public sealed class EditService
                 long duration = (long)arc.EndTiming - arc.Timing;
                 if (parts > duration)
                 {
-                    return EditOutcome.Fail($"Arc #{arc.Id} 只有 {duration} ms，无法拆成 {parts} 段。");
+                    return EditOutcome.Fail(EditErrorCode.ArcTooShort, arc.Id, duration, parts);
                 }
                 var cuts = new List<int>(parts - 1);
                 for (int i = 1; i < parts; i++)
@@ -214,7 +212,7 @@ public sealed class EditService
             applied++;
         }
 
-        if (applied == 0) return EditOutcome.Fail("没有可用的切分点。");
+        if (applied == 0) return EditOutcome.Fail(EditErrorCode.NoSplitPoint);
 
         await _session.ApplyTransactionAsync(snapshot, new EditTransactionRequest
         {
@@ -223,7 +221,7 @@ public sealed class EditService
             Operations = operations
         }, ct).ConfigureAwait(false);
 
-        return new EditOutcome(true, arcs.Count, applied, created, null);
+        return new EditOutcome(arcs.Count, applied, created);
     }
 
     private async Task<ILookup<long, AffObjectDto>> ReadChildrenAsync(
@@ -231,14 +229,12 @@ public sealed class EditService
     {
         var children = new List<AffObjectDto>();
         var ids = new HashSet<long>();
-        // 旧插件忽略未知字段，必须显式回退到单父弧查询。
-        foreach (var batch in parents.Distinct().Chunk(_session.SupportsBatchChildren ? 1024 : 1))
+        foreach (var batch in parents.Distinct().Chunk(1024))
         {
             var expected = batch.ToHashSet();
             var request = new QueryObjectsRequest
             {
-                ParentId = batch.Length == 1 ? batch[0] : null,
-                ParentIds = batch.Length > 1 ? batch.ToList() : null,
+                ParentIds = batch.ToList(),
                 Kinds = new List<string> { "arctap" }, Limit = 10000
             };
             (int Timing, long Id)? previous = null;
@@ -250,12 +246,12 @@ public sealed class EditService
                     if (child.Kind != "arctap" || child.ParentId is not long parent || !expected.Contains(parent) ||
                         child.Timing is not int time || !ids.Add(child.Id) ||
                         previous.HasValue && (time, child.Id).CompareTo(previous.Value) <= 0)
-                        throw new InvalidOperationException("子物件快照不一致，已取消编辑。");
+                        throw new EditValidationException(new(EditErrorCode.InvalidChildSnapshot));
                     previous = (time, child.Id);
                     children.Add(child);
                 }
                 if (page.Next is { } next && (page.Objects.Count == 0 || previous != (next.Timing, next.Id)))
-                    throw new InvalidOperationException("子物件分页不完整，已取消编辑。");
+                    throw new EditValidationException(new(EditErrorCode.IncompleteChildPage));
                 request.After = page.Next;
             } while (request.After != null);
         }
@@ -297,13 +293,13 @@ public sealed class EditService
         {
             if (arctap.Timing is not int timing)
             {
-                throw new InvalidOperationException($"ArcTap #{arctap.Id} 没有时间。");
+                throw new EditValidationException(new(EditErrorCode.MissingArcTapTime, arctap.Id));
             }
 
             int index = FindSegment(segments, timing);
             if (index < 0)
             {
-                throw new InvalidOperationException($"ArcTap #{arctap.Id} 不在 Arc #{arc.Id} 的时间范围内。");
+                throw new EditValidationException(new(EditErrorCode.ArcTapOutsideParent, arctap.Id, arc.Id));
             }
 
             operations.Add(EditOperationDto.Create(
@@ -323,10 +319,10 @@ public sealed class EditService
     {
         SelectionSnapshot frozen = request.Snapshot;
         if (!_session.CanEdit || frozen.ChartId != _session.ChartId || frozen.Revision < _session.Revision)
-            return EditOutcome.Fail("谱面已变化，本轮切分已取消。");
+            return EditOutcome.Fail(EditErrorCode.PointerSnapshotExpired);
         EditSnapshot current = await _session.CaptureEditAsync(ct).ConfigureAwait(false);
         if (frozen.ChartId != current.ChartId || frozen.Revision != current.Revision)
-            return EditOutcome.Fail("谱面已变化，本轮切分已取消。");
+            return EditOutcome.Fail(EditErrorCode.PointerSnapshotExpired);
         EditSnapshot snapshot = current with { Objects = frozen.Objects.ToArray() };
 
         int[] timings = request.Timings.Distinct().OrderBy(t => t).ToArray();
@@ -362,14 +358,14 @@ public sealed class EditService
             applied++;
         }
 
-        if (applied == 0) return EditOutcome.Fail("没有跨过切点的已选 Arc 或 Hold。");
+        if (applied == 0) return EditOutcome.Fail(EditErrorCode.NoCrossingNotes);
         await _session.ApplyTransactionAsync(snapshot, new EditTransactionRequest
         {
             PointerRequestId = request.RequestId,
             Selection = new SelectionPolicyDto { Mode = "selectCreatedLongNotes" },
             Operations = operations
         }, ct).ConfigureAwait(false);
-        return new EditOutcome(true, snapshot.Objects.Count, applied, created, null);
+        return new EditOutcome(snapshot.Objects.Count, applied, created);
     }
 
     /// <summary>把选中 Arc 的端点吸附到基准组。</summary>
@@ -382,18 +378,18 @@ public sealed class EditService
             .Where(arc => arc != null)
             .Select(arc => arc!)
             .ToList();
-        if (arcs.Count == 0) return EditOutcome.Fail("当前选中里没有可吸附的 Arc。");
+        if (arcs.Count == 0) return EditOutcome.Fail(EditErrorCode.NoDockableArcs);
 
-        if (request.References.Count == 0) return EditOutcome.Fail("请先添加基准物件。");
+        if (request.References.Count == 0) return EditOutcome.Fail(EditErrorCode.MissingReference);
         if (request.Kind == DockEditKind.Dual && request.References.Count < 2)
         {
-            return EditOutcome.Fail("双基准需要两组基准物件。");
+            return EditOutcome.Fail(EditErrorCode.MissingSecondReference);
         }
 
         var groups = new List<IReadOnlyList<ArcObjectData>>(request.References.Count);
         foreach (DockReferenceGroup reference in request.References)
         {
-            if (reference.ChartId != snapshot.ChartId) return EditOutcome.Fail("基准组属于其他谱面，已取消吸附。");
+            if (reference.ChartId != snapshot.ChartId) return EditOutcome.Fail(EditErrorCode.ReferenceChartChanged);
             IReadOnlyList<ArcObjectData> refreshed = await RefreshReferenceAsync(snapshot, reference, ct)
                 .ConfigureAwait(false);
             groups.Add(refreshed);
@@ -404,7 +400,7 @@ public sealed class EditService
         {
             if (request.Endpoints == ArcEndpoint.None)
             {
-                return EditOutcome.Fail("请至少选择一个 Arc 端点。");
+                return EditOutcome.Fail(EditErrorCode.NoEndpoint);
             }
 
             IReadOnlyList<ArcObjectData> reference = groups[0];
@@ -448,9 +444,7 @@ public sealed class EditService
             }
         }
 
-        TransformOutcome result = await _session.ApplyArcValuesAsync(snapshot, outputs, "批量吸附", ct)
-            .ConfigureAwait(false);
-        return new EditOutcome(result.Success, result.Requested, result.Applied, 0, result.Error);
+        return await _session.ApplyArcValuesAsync(snapshot, outputs, ct).ConfigureAwait(false);
     }
 
     /// <summary>从 A+ 当前选择新建一组基准物件。</summary>
@@ -468,9 +462,9 @@ public sealed class EditService
             .ThenBy(arc => arc.Id)
             .ToList();
 
-        if (arcs.Count == 0) throw new InvalidOperationException("当前选择里没有 Arc。");
-        string? error = ValidateReferenceGroup(arcs);
-        if (error != null) throw new InvalidOperationException(error);
+        if (arcs.Count == 0) throw new EditValidationException(new(EditErrorCode.NoArcSelected));
+        EditError? error = ValidateReferenceGroup(arcs);
+        if (error != null) throw new EditValidationException(error);
 
         return new DockReferenceGroup(
             snapshot.ChartId, name,
@@ -481,7 +475,7 @@ public sealed class EditService
     /// <summary>请求 A+ 选中一组基准物件。</summary>
     public async Task<IReadOnlyList<long>> SelectReferenceAsync(DockReferenceGroup group, CancellationToken ct)
     {
-        if (group.ChartId != _session.CurrentChart?.ChartId) throw new BridgeException("基准组属于其他谱面。");
+        if (group.ChartId != _session.CurrentChart?.ChartId) throw new BridgeException(Ao.Bridge.BridgeErrorCode.ChartChanged);
         EditSnapshot snapshot = await _session.CaptureEditAsync(ct).ConfigureAwait(false);
         await RefreshReferenceAsync(snapshot, group, ct).ConfigureAwait(false);
         return await _session.SelectObjectsAsync(snapshot, group.ObjectIds, ct).ConfigureAwait(false);
@@ -489,24 +483,24 @@ public sealed class EditService
 
     /// <summary>验证一组基准物件的时间与坐标连续性。</summary>
     /// <param name="arcs">按时间排序的基准 Arc。</param>
-    /// <returns>错误说明；合法时返回 null。</returns>
-    public static string? ValidateReferenceGroup(IReadOnlyList<ArcObjectData> arcs)
+    /// <returns>错误码及相关物件编号；合法时返回 null。</returns>
+    public static EditError? ValidateReferenceGroup(IReadOnlyList<ArcObjectData> arcs)
     {
-        if (arcs.Count == 0) return "基准组不能为空。";
+        if (arcs.Count == 0) return new(EditErrorCode.EmptyReference);
         for (int i = 1; i < arcs.Count; i++)
         {
             ArcObjectData previous = arcs[i - 1];
             ArcObjectData current = arcs[i];
             if (current.Timing < previous.EndTiming)
             {
-                return $"基准组内 Arc #{previous.Id} 与 #{current.Id} 时间重叠。";
+                return new(EditErrorCode.OverlappingReferences, previous.Id, current.Id);
             }
 
             if (current.Timing == previous.EndTiming &&
                 (!NearlyEqual(previous.XEnd, current.XStart) ||
                  !NearlyEqual(previous.YEnd, current.YStart)))
             {
-                return $"基准组内 Arc #{previous.Id} 与 #{current.Id} 首尾相接但坐标不连续。";
+                return new(EditErrorCode.DiscontinuousReferences, previous.Id, current.Id);
             }
         }
 
@@ -517,11 +511,11 @@ public sealed class EditService
         EditSnapshot snapshot, DockReferenceGroup group,
         CancellationToken ct)
     {
-        if (group.ChartId != snapshot.ChartId) throw new BridgeException("基准组属于其他谱面。");
+        if (group.ChartId != snapshot.ChartId) throw new BridgeException(Ao.Bridge.BridgeErrorCode.ChartChanged);
         GetObjectsResult result = await _session.GetObjectsAsync(snapshot, group.ObjectIds, ct).ConfigureAwait(false);
         if (result.MissingIds.Count > 0 || !group.ObjectIds.ToHashSet().SetEquals(result.Objects.Select(o => o.Id)))
         {
-            throw new InvalidOperationException($"基准组“{group.Name}”中有物件已被删除。");
+            throw new EditValidationException(new(EditErrorCode.MissingReferenceObjects, group.Name));
         }
 
         List<ArcObjectData> arcs = result.Objects
@@ -531,15 +525,15 @@ public sealed class EditService
             .OrderBy(arc => arc.Timing)
             .ThenBy(arc => arc.Id)
             .ToList();
-        string? error = ValidateReferenceGroup(arcs);
-        if (error != null) throw new InvalidOperationException(error);
+        EditError? error = ValidateReferenceGroup(arcs);
+        if (error != null) throw new EditValidationException(error);
         return arcs;
     }
 
     private static int ScaleTiming(int timing, int center, double factor)
     {
         double value = center + Math.Round(((double)timing - center) * factor, MidpointRounding.AwayFromZero);
-        if (value > int.MaxValue || !double.IsFinite(value)) throw new InvalidOperationException("缩放后的时间超出范围。");
+        if (value > int.MaxValue || !double.IsFinite(value)) throw new EditValidationException(new(EditErrorCode.TimeOverflow));
         return (int)Math.Max(0, value);
     }
 
@@ -570,7 +564,7 @@ public sealed class EditService
 
     private static ArcPoint SampleReferencePath(IReadOnlyList<ArcObjectData> arcs, int timing)
     {
-        if (arcs.Count == 0) throw new InvalidOperationException("基准组不能为空。");
+        if (arcs.Count == 0) throw new EditValidationException(new(EditErrorCode.EmptyReference));
         if (timing <= arcs[0].Timing) return new ArcPoint(arcs[0].XStart, arcs[0].YStart);
 
         for (int i = 0; i < arcs.Count; i++)

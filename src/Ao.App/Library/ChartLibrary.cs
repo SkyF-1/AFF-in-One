@@ -30,7 +30,7 @@ internal sealed partial class ChartLibrary(string database, string defaultRoot)
     {
         using var db = new LibraryIndex(database);
         string root = Full(selectedRoot ?? db.Root ?? defaultRoot);
-        if (selectedRoot != null && !Directory.Exists(root)) throw new IOException($"目录不可用：{root}");
+        if (selectedRoot != null && !Directory.Exists(root)) throw new IOException(Loc.Format("Library.FolderUnavailable", root));
         if (selectedRoot == null && db.Root == null) Directory.CreateDirectory(root);
         var notices = new List<string>();
         var folders = new List<string>();
@@ -67,7 +67,7 @@ internal sealed partial class ChartLibrary(string database, string defaultRoot)
                 {
                     if (SongMetadata.HasChart(path))
                     {
-                        if (Comparer.Equals(path, root)) throw new InvalidOperationException("所选目录是单曲工程，请将它的上级文件夹设为谱面目录。");
+                        if (Comparer.Equals(path, root)) throw new InvalidOperationException(Loc.Get("Library.ThisFolderContainsASingleSong"));
                         Include(path, importing);
                         count++;
                         continue; // 不进入 Arcade/Backup 等工程内部目录。
@@ -82,14 +82,14 @@ internal sealed partial class ChartLibrary(string database, string defaultRoot)
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    notices.Add($"无法扫描 {path}（{ex.Message}）");
+                    notices.Add(Loc.Format("Library.CannotScan", path, ex.Message));
                 }
             }
-            if (importing && count == 0) notices.Add($"未找到 0.aff 至 4.aff：{start}");
+            if (importing && count == 0) notices.Add(Loc.Format("Library.NoChartFiles0Aff4", start));
         }
 
         if (Directory.Exists(root)) Discover(root, false);
-        else notices.Add($"谱面目录不可用：{root}");
+        else notices.Add(Loc.Format("Library.LibraryFolderUnavailable", root));
         if (imports != null)
             foreach (var folder in imports.Select(Full).Distinct(Comparer))
                 Discover(folder, true);
@@ -124,7 +124,7 @@ internal sealed partial class ChartLibrary(string database, string defaultRoot)
     {
         using var db = new LibraryIndex(database);
         if (!db.Records.TryGetValue(folder, out var entry) || entry.Excluded)
-            throw new IOException("谱面记录已更改，请刷新。");
+            throw new IOException(Loc.Get("Library.TheChartEntryHasChangedRefresh"));
         db.Records[folder] = change(entry);
         db.Commit(db.Root!);
     }
@@ -138,9 +138,9 @@ internal sealed partial class ChartLibrary(string database, string defaultRoot)
 
     private static void CheckParent(LibraryIndex db, string parent)
     {
-        if (db.Root == null || !Contains(db.Root, parent)) throw new IOException("目标必须位于当前谱面目录内。");
+        if (db.Root == null || !Contains(db.Root, parent)) throw new IOException(Loc.Get("Library.InvalidDestination"));
         CheckPlainDirectory(parent);
         for (string? path = parent; path != null && Contains(db.Root, path); path = Path.GetDirectoryName(path))
-            if (SongMetadata.HasChart(path)) throw new IOException("不能将文件夹放进另一个谱面工程。");
+            if (SongMetadata.HasChart(path)) throw new IOException(Loc.Get("Library.CannotMoveAFolderInsideAnother"));
     }
 }

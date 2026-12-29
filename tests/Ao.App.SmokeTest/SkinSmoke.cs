@@ -59,7 +59,7 @@ internal static class SkinSmoke
         model.Preferences.Connection.Port = bridge.Port;
         model.ConnectCommand.Execute(null);
         WindowLifecycleSmoke.PumpUntil(() => model.IsConnected && !model.Busy && model.Overview.Scene != null);
-        model.ApplyLayout(MainWindowViewModel.StandardLayout);
+        model.ApplyLayout(LayoutPreset.Standard);
         Paint();
         var scene = model.Overview.Scene;
         var dialog = Open();
@@ -90,9 +90,14 @@ internal static class SkinSmoke
         dialog = Open();
         vm = (PreferencesViewModel)dialog.DataContext!;
         picker = dialog.FindControl<ComboBox>("SkinPicker")!;
-        picker.SelectedIndex = vm.SkinOptions.ToList().FindIndex(s => s.StartsWith(skin.Name + " ", StringComparison.Ordinal));
+        picker.SelectedIndex = vm.SkinOptions.ToList().FindIndex(s => s.Label.StartsWith(skin.Name + " ", StringComparison.Ordinal));
         vm.ThemeIndex = (int)ThemePreference.Light;
+        vm.SelectedLanguage = vm.LanguageOptions.Single(option => option.Id == Ao.Core.Localization.Loc.English);
         vm.ApplyCommand.Execute(null);
+        Paint();
+        check("切换英文保留已选的外部皮肤、作者名称和主题", Active() && UsesPalette(skin.Light) &&
+            vm.SkinId == skin.Id && picker.SelectedIndex > 0 && vm.ThemeIndex == (int)ThemePreference.Light &&
+            vm.SkinOptions[picker.SelectedIndex].Label.StartsWith(skin.Name + " ", StringComparison.Ordinal));
         Paint();
         vm.ResetDefaultsCommand.Execute(null);
         check("恢复默认可预览", !Active());

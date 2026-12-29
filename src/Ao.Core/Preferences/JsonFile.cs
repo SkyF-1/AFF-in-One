@@ -42,14 +42,14 @@ public static class JsonFile<T> where T : class, new()
             try
             {
                 File.Move(path, backup, overwrite: true);
-                backupNote = $"原文件已备份为 {backup}。";
+                backupNote = Loc.Format("Settings.OriginalFileBackedUpAs", backup);
             }
             catch
             {
-                backupNote = "原文件无法备份。";
+                backupNote = Loc.Get("Settings.CouldNotBackUpTheOriginal");
             }
 
-            warning = $"读取配置失败，已使用默认值：{ex.Message} {backupNote}";
+            warning = Loc.Format("Settings.CouldNotReadSettingsUsingDefaults", ex.Message, backupNote);
             return new T();
         }
     }

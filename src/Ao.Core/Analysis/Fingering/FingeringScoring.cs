@@ -13,7 +13,7 @@ public sealed record FingeringOptions(
     {
         foreach (double value in new[] { TravelWeight, RepeatWeight, SideWeight, ColorWeight, CrossingWeight, AmbiguityMargin })
             if (!double.IsFinite(value) || value < 0)
-                throw new ArgumentOutOfRangeException(nameof(FingeringOptions), "手序参数必须是有限非负数。");
+                throw new ArgumentOutOfRangeException(nameof(FingeringOptions), Loc.Get("Fingering.HandAssignmentParametersMustBeFinite"));
     }
 }
 
@@ -42,7 +42,7 @@ public static class FingeringScoring
         {
             double gap = (double)current.Start - previous.End;
             if (gap < 0 || previous.Start == current.Start)
-                throw new ArgumentException("同一手不能同时开始两个动作或中断持续动作。", nameof(previous));
+                throw new ArgumentException(Loc.Get("Fingering.OneHandCannotStartTwoActions"), nameof(previous));
             if (gap < RestMs)
             {
                 double distance = current.From.DistanceTo(previous.To);

@@ -11,6 +11,11 @@
   <Grid RowDefinitions="*,Auto">
     <TabControl ItemsSource="{Binding Categories}" IsEnabled="{Binding CanEdit}"
                 SelectedItem="{Binding SelectedCategory}">
+      <TabControl.ItemsPanel>
+        <ItemsPanelTemplate>
+          <UniformGrid Rows="1" />
+        </ItemsPanelTemplate>
+      </TabControl.ItemsPanel>
       <TabControl.ItemTemplate>
         <DataTemplate x:DataType="vm:EditCategoryViewModel">
           <TextBlock Text="{Binding Title}" />
@@ -30,7 +35,7 @@
           <Button x:Name="ApplyEditButton" Classes="accent" Command="{Binding CurrentContent.ApplyCommand}"
                   IsVisible="{Binding Connected}" Content="{Binding ApplyLabel}"
                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-          <Button Classes="accent" Content="连接 Arcade-plus" Command="{Binding ConnectCommand}" IsVisible="{Binding !Connected}"
+          <Button Classes="accent" Content="{DynamicResource Text.Snap.ConnectToArcadePlus}" Command="{Binding ConnectCommand}" IsVisible="{Binding !Connected}"
                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
           <Border Background="{DynamicResource SkinActionArt}" IsHitTestVisible="False" />
         </Grid>

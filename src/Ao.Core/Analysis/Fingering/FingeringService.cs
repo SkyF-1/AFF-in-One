@@ -1,5 +1,5 @@
 using Ao.Bridge;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 using Ao.Core.Session;
 
 namespace Ao.Core.Analysis.Fingering;
@@ -19,9 +19,9 @@ public sealed class FingeringService
     public async Task<FingeringReport> LoadAsync(FingeringOptions? options = null, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        if (!_session.IsConnected) throw new BridgeException("尚未连接 Arcade-plus");
-        if (_session.IsLoading) throw new BridgeException("正在加载谱面，请稍后再试。");
-        ChartSession chart = _session.CurrentChart ?? throw new BridgeException("A+ 尚未加载谱面。");
+        if (!_session.IsConnected) throw new BridgeException(BridgeErrorCode.NotConnected);
+        if (_session.IsLoading) throw new BridgeException(BridgeErrorCode.ChartLoading);
+        ChartSession chart = _session.CurrentChart ?? throw new BridgeException(BridgeErrorCode.ChartNotLoaded);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, chart.Ended);
         CancellationToken token = lifetime.Token;
 
@@ -36,7 +36,7 @@ public sealed class FingeringService
             "navigation.state", null, token).ConfigureAwait(false);
         RequireCurrent();
         if (!state.ChartLoaded || state.ChartId != snapshot.ChartId || state.Revision != snapshot.Revision)
-            throw new BridgeException("谱面已变化，请重新分析手序。");
+            throw new BridgeException(BridgeErrorCode.StaleRevision);
         return report;
 
         void RequireCurrent()
@@ -44,7 +44,7 @@ public sealed class FingeringService
             token.ThrowIfCancellationRequested();
             if (!_session.IsConnected || _session.IsLoading || _session.CurrentChart != chart ||
                 snapshot.ChartId != chart.ChartId || snapshot.Revision < 0 || _session.Revision > snapshot.Revision)
-                throw new BridgeException("谱面已变化，请重新分析手序。");
+                throw new BridgeException(BridgeErrorCode.StaleRevision);
         }
     }
 }

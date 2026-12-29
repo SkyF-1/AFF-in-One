@@ -13,10 +13,25 @@ public sealed class NavigationShortcutRowViewModel : BindingRowViewModel
     public NavigationShortcutDefinition Definition { get; }
 
     /// <inheritdoc />
-    public override string DisplayName => Definition.DisplayName;
+    public override string DisplayName => NameOf(Definition);
+
+    internal static string NameOf(NavigationShortcutDefinition action) => action.Id switch
+    {
+        NavigationShortcutCatalog.PanView => Loc.Get("Navigation.PanView"),
+        NavigationShortcutCatalog.DragTrack => Loc.Get("Navigation.DragTrackOutsideSlider"),
+        NavigationShortcutCatalog.DragSlider => Loc.Get("Navigation.DragSlider"),
+        NavigationShortcutCatalog.SummonSlider => Loc.Get("Navigation.DoubleClickToBringSliderHere"),
+        NavigationShortcutCatalog.ZoomView => Loc.Get("Navigation.ZoomVertically"),
+        NavigationShortcutCatalog.ScrollTime => Loc.Get("Navigation.ScrollATimeline"),
+        NavigationShortcutCatalog.ChangeVelocity => Loc.Get("Navigation.AdjustNoteSpeed"),
+        NavigationShortcutCatalog.TimeRange => Loc.Get("Navigation.SeekOrMarkARangeOn"),
+        NavigationShortcutCatalog.SelectRange => Loc.Get("Navigation.SelectObjectsInRange"),
+        NavigationShortcutCatalog.AppendRange => Loc.Get("Navigation.AddObjectsInRange"),
+        _ => action.Id
+    };
 
     internal bool UsesWheel => Definition.Trigger == NavigationTrigger.Wheel;
-    internal override string Prompt => UsesWheel ? "请在此滚动滚轮…" : "请在此按鼠标键…";
+    internal override string Prompt => UsesWheel ? Loc.Get("Navigation.ScrollHere") : Loc.Get("Navigation.ClickHere");
     internal override string FormattedGesture => Gesture
-        .Replace("Wheel", "滚轮").Replace("Left", "左键").Replace("Middle", "中键").Replace("Right", "右键");
+        .Replace("Wheel", Loc.Get("Navigation.Wheel")).Replace("Left", Loc.Get("Navigation.Left")).Replace("Middle", Loc.Get("Navigation.Middle")).Replace("Right", Loc.Get("Navigation.Right"));
 }

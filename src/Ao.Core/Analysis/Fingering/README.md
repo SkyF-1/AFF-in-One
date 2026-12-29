@@ -16,7 +16,7 @@ await session.SetFingeringPreviewAsync(report, cancellationToken);
 var offline = FingeringAnalyzer.Analyze(snapshot, new FingeringOptions(), cancellationToken);
 ```
 
-服务只读一次 `navigation.snapshot`，在后台计算，返回前通过 `navigation.state` 复核谱面身份和版本。重载、断开或取消会使本次任务失效。手序预览另需 1.17.0 及以上桥接补丁，应用前还会在 A+ 主线程复核版本。
+服务只读一次 `navigation.snapshot`，在后台计算，返回前通过 `navigation.state` 复核谱面身份和版本。重载、断开或取消会使本次任务失效。手序预览使用配套的 ao-bridge-6 桥接补丁，应用前还会在 A+ 主线程复核版本。
 
 - `Decisions` 按时间排序。每项包含触摸轨迹、推荐手、五项成本及换手代价。用 `Contact.At(t)` 采样原始曲线。调用方按动作的时间范围控制显示，区间外采样只会返回端点。
 - `ContactKey` 标识动作来源，天键使用父弧 ID 和原始子项下标。连弧保留各段的键。它们仅在本次 `ChartId` 和 `Revision` 范围内有效，不可持久化复用。

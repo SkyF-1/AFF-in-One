@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using Ao.Bridge;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 using Ao.App.Library;
 using Ao.Core.Navigation;
 using Ao.Core.Session;
@@ -17,7 +17,10 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
     private Task _polling = Task.CompletedTask;
     private bool _disposed;
     private int _readers;
-    private string _status = "未连接";
+    private Exception? _statusError;
+    private string _statusKey = "Workspace.Disconnected";
+
+    internal void RefreshLanguage() => OnPropertyChanged(nameof(Status));
     private long _stateStamp;
     private double _height = 650, _referenceHeight = 650, _viewZoom = 1, _viewTo, _lastPosition, _lastScale;
     private OverviewScene? _viewScene;
@@ -45,7 +48,7 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
             bool independent = info.SeparateAudio ?? new[] { "ogg", "wav", "mp3" }
                 .Any(ext => File.Exists(Path.Combine(folder, $"{info.Difficulty}.{ext}")));
             if (independent)
-                throw new InvalidOperationException("当前难度使用独立音频，请用共用音频的难度选段或在 SLST 中试听 base 音频。");
+                throw new InvalidOperationException(Loc.Get("Overview.ThisDifficultyHasSeparateAudioSelect"));
             var selection = PreviewRange.FromChart(range.From, range.To, info.AudioOffset, info.ChartLength);
             int[] beats = Scene?.Snapshot.Revision == info.Revision
                 ? Grid.Select(t => (long)t.Timing + info.AudioOffset).Where(t => t >= 0 && t <= info.ChartLength)
@@ -53,7 +56,7 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
             PreviewRequested?.Invoke(new(folder, chartId, info.Difficulty, selection, beats, State.Playing));
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { if (!_disposed) OperationFailed?.Invoke($"无法设为试听片段。{ex.Message}"); }
+        catch (Exception ex) { if (!_disposed) OperationFailed?.Invoke(Loc.Format("Overview.CannotSetThePreviewRange", BridgeText.Describe(ex))); }
     }
     internal Task? PendingRangeSelection { get; private set; }
 
@@ -76,8 +79,7 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            string message = ex.Message.Contains("unknown method", StringComparison.OrdinalIgnoreCase)
-                ? "框选物件需要 1.12.0 或更新的桥接补丁，请更新并重启 A+。" : "段落选择失败：" + ex.Message;
+            string message = Loc.Get("Overview.RangeSelectionFailed") + BridgeText.Describe(ex);
             if (!_disposed && Scene?.Snapshot.ChartId == source.Snapshot.ChartId) OperationFailed?.Invoke(message);
         }
     }
@@ -95,7 +97,7 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
         Grid = Array.Empty<BeatlineMarkerDto>();
         Scene = null;
         State = null;
-        Status = !_session.IsConnected ? "未连接" : _session.IsLoading ? "加载中…" : "未打开谱面";
+        SetStatus(!_session.IsConnected ? "Workspace.Disconnected" : _session.IsLoading ? "Workspace.Loading" : "Overview.NoChartOpen");
         Changed?.Invoke();
     }
 
@@ -148,8 +150,18 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
     /// <summary>已解码的当前皮肤资源。</summary>
     public OverviewSkin? Skin { get; private set; }
     /// <summary>需要展示的连接或同步状态。</summary>
-    public string Status { get => _status; private set { if (Set(ref _status, value)) OnPropertyChanged(nameof(HasStatus)); } }
-    /// <summary>是否需要显示状态提示。</summary>
+    public string Status => Loc.Get(_statusKey) + (_statusError == null ? "" : BridgeText.Describe(_statusError));
+
+    private void SetStatus(string key, Exception? error = null)
+    {
+        if (key == _statusKey && error == _statusError) return;
+        _statusKey = key;
+        _statusError = error;
+        OnPropertyChanged(nameof(Status));
+        OnPropertyChanged(nameof(HasStatus));
+    }
+
+    /// <summary>是否有状态提示。</summary>
     public bool HasStatus => !string.IsNullOrEmpty(Status);
     /// <summary>是否仍在拖动或等待导航请求完成。</summary>
     public bool IsNavigating => _dragging || _seekTask != null || _pendingSeek != null || _pendingVelocity != null;
@@ -293,7 +305,7 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
             }
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { _pendingSeek = _pendingVelocity = _velocityPreview = null; _previewTime = null; Status = "谱面导览操作失败：" + ex.Message; }
+        catch (Exception ex) { _pendingSeek = _pendingVelocity = _velocityPreview = null; _previewTime = null; SetStatus("Overview.OverviewActionFailed", ex); }
         finally { _seeking = false; _seekTask = null; Changed?.Invoke(); }
     }
 
@@ -348,7 +360,7 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
                     Publish(ct, () =>
                     {
                         if (!StillCurrent()) return;
-                        Scene = null; State = null; Status = _session.IsLoading ? "加载中…" : "未连接";
+                        Scene = null; State = null; SetStatus(_session.IsLoading ? "Workspace.Loading" : "Workspace.Disconnected");
                     });
                     await Task.Delay(250, ct);
                     continue;
@@ -365,7 +377,7 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
                         await Task.Delay(33, ct);
                         continue;
                     }
-                    if (state.NoteVelocity <= 0) throw new BridgeException("请更新桥接补丁并重启 A+（需要导航布局版本 4）");
+                    if (state.NoteVelocity <= 0) throw new BridgeException(BridgeErrorCode.ProtocolMismatch);
                     Publish(ct, () =>
                     {
                         if (!StillCurrent()) return;
@@ -380,7 +392,7 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
                             Grid = Array.Empty<BeatlineMarkerDto>();
                         State = state; _stateStamp = Stopwatch.GetTimestamp();
                         GeometryChanged();
-                        Status = state.ChartLoaded ? "" : "未打开谱面";
+                        SetStatus(state.ChartLoaded ? "" : "Overview.NoChartOpen");
                     });
                     long now = Environment.TickCount64;
                     if (!state.ChartLoaded) { chartId = ""; revision = -1; }
@@ -388,7 +400,7 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
                     {
                         NavigationSnapshot snapshot = await _session.ReadNavigationAsync<NavigationSnapshot>("navigation.snapshot", null, ct);
                         if (!StillCurrent()) continue;
-                        if (snapshot.LayoutVersion < 4) throw new BridgeException("请更新桥接补丁并重启 A+（需要导航布局版本 4）");
+                        if (snapshot.LayoutVersion < 4) throw new BridgeException(BridgeErrorCode.ProtocolMismatch);
                         if (snapshot.ChartId != state.ChartId || snapshot.ScrollGroup != state.ScrollGroup) { chartId = ""; revision = -1; continue; }
                         OverviewScene scene = new(snapshot);
                         var timings = (snapshot.ScrollTimings.Count > 0 ? snapshot.ScrollTimings : snapshot.Timings)
@@ -439,7 +451,7 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
                                 {
                                     NavigationAsset asset = await _session.ReadNavigationAsync<NavigationAsset>("navigation.asset",
                                         new { Version = skin.Version, Name = name }, ct);
-                                    if (asset.Version != skin.Version) throw new BridgeException("skin_changed");
+                                    if (asset.Version != skin.Version) throw new BridgeException(BridgeErrorCode.SkinChanged);
                                     using var stream = new MemoryStream(Convert.FromBase64String(asset.Png));
                                     images[name] = new Bitmap(stream);
                                 }
@@ -463,9 +475,7 @@ public sealed class OverviewViewModel : ObservableObject, IDisposable, IAsyncDis
                 catch (Exception ex)
                 {
                     if (!StillCurrent()) continue;
-                    string message = ex.Message.Contains("unknown method", StringComparison.OrdinalIgnoreCase)
-                        ? "请更新桥接补丁并重启 A+" : "谱面导览同步失败：" + ex.Message;
-                    Publish(ct, () => { if (StillCurrent()) { State = null; Scene = null; Status = message; } });
+                    Publish(ct, () => { if (StillCurrent()) { State = null; Scene = null; SetStatus("Overview.OverviewSyncFailed", ex); } });
                     // Force a coherent reload after interruption, while preserving the last successfully decoded skin.
                     chartId = ""; revision = -1;
                     await Task.Delay(1500, ct);

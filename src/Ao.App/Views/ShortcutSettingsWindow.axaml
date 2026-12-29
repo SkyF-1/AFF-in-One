@@ -4,7 +4,7 @@
         xmlns:views="using:Ao.App.Views"
         x:Class="Ao.App.Views.ShortcutSettingsWindow"
         x:DataType="vm:ShortcutSettingsViewModel"
-        Title="快捷键设置"
+        Title="{DynamicResource Text.Shortcuts.KeyboardShortcuts}"
         ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="PreferSystemChrome"
         ExtendClientAreaTitleBarHeightHint="34"
         Width="560" Height="590"
@@ -22,7 +22,7 @@
                      AutomationProperties.LiveSetting="Polite" />
         </Border>
         <Button Grid.Column="2" Content="{Binding ChangeLabel}" Command="{Binding ChangeCommand}" />
-        <Button Grid.Column="3" Content="清除" Command="{Binding ClearCommand}" />
+        <Button Grid.Column="3" Content="{DynamicResource Text.Shortcuts.Clear}" Command="{Binding ClearCommand}" />
       </Grid>
     </DataTemplate>
   </Window.Resources>
@@ -53,12 +53,12 @@
   <Grid RowDefinitions="Auto,*,Auto,Auto" Background="{DynamicResource PanelBackground}">
     <views:WindowHeading Glyph="{StaticResource KeyboardIcon}" />
     <TabControl Grid.Row="1" x:Name="ShortcutTabs" SelectionChanged="OnTabChanged">
-      <TabItem Header="编辑与选择">
+      <TabItem Header="{DynamicResource Text.Shortcuts.EditingSelection}">
         <ScrollViewer>
           <ItemsControl Classes="bindings" ItemsSource="{Binding Rows}" />
         </ScrollViewer>
       </TabItem>
-      <TabItem Header="谱面导览">
+      <TabItem Header="{DynamicResource Text.Shortcuts.Overview}">
         <ScrollViewer>
           <ItemsControl Classes="bindings" ItemsSource="{Binding NavigationRows}" />
         </ScrollViewer>
@@ -68,10 +68,10 @@
                Foreground="{DynamicResource ErrorForeground}" TextWrapping="Wrap" Margin="16,0,16,8" />
     <Border Grid.Row="3" Classes="footer">
       <Grid ColumnDefinitions="Auto,*,Auto">
-        <Button Content="恢复默认" Command="{Binding ResetDefaultsCommand}" />
+        <Button Content="{DynamicResource Text.Preferences.ResetDefaults}" Command="{Binding ResetDefaultsCommand}" />
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-          <Button Content="取消" Command="{Binding CancelCommand}" IsCancel="True" />
-          <Button Classes="accent" Content="确定" Command="{Binding OkCommand}" IsDefault="True" />
+          <Button Content="{DynamicResource Text.Common.Cancel}" Command="{Binding CancelCommand}" IsCancel="True" />
+          <Button Classes="accent" Content="{DynamicResource Text.Common.OK}" Command="{Binding OkCommand}" IsDefault="True" />
         </StackPanel>
       </Grid>
     </Border>

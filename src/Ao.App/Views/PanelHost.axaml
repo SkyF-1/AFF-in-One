@@ -4,6 +4,15 @@
              x:Class="Ao.App.Views.PanelHost"
              x:DataType="vm:PanelViewModel">
   <UserControl.Styles>
+    <Style Selector="Button.copyLog">
+      <Setter Property="ToolTip.Tip" Value="{DynamicResource Text.Toolbar.CopyEntireLog}" />
+    </Style>
+    <Style Selector="Button.copyLog.copied">
+      <Setter Property="ToolTip.Tip" Value="{DynamicResource Text.Window.LogCopied}" />
+    </Style>
+    <Style Selector="Button.copyLog.failed">
+      <Setter Property="ToolTip.Tip" Value="{DynamicResource Text.Window.CopyFailedTryAgain}" />
+    </Style>
     <Style Selector="Button.copyLog Path">
       <Setter Property="Data" Value="{StaticResource CopyIcon}" />
       <Setter Property="Stroke" Value="{DynamicResource StrongForeground}" />
@@ -37,7 +46,7 @@
               Cursor="SizeAll">
 
           <Border Grid.ColumnSpan="5" Background="{DynamicResource SkinPanelArt}" IsHitTestVisible="False" />
-          <Grid HorizontalAlignment="Left" ToolTip.Tip="拖动标题栏移动面板，双击切换浮动和停靠">
+          <Grid HorizontalAlignment="Left" ToolTip.Tip="{DynamicResource Text.Toolbar.PanelDragHint}">
             <Border Margin="0,0,20,0" Background="{DynamicResource RibbonBackground}" />
             <Canvas Width="20" HorizontalAlignment="Right" ClipToBounds="True" IsHitTestVisible="False">
               <Path Data="M0 0H14L0 34Z" Fill="{DynamicResource RibbonBackground}" />
@@ -53,14 +62,14 @@
           <Button x:Name="CopyLogButton" Grid.Column="1" Classes="panelButton copyLog"
                   x:DataType="vm:LogContentViewModel" IsVisible="False" Cursor="Arrow"
                   IsEnabled="{Binding Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}"
-                  ToolTip.Tip="复制全部日志" AutomationProperties.Name="复制全部日志"
+                  AutomationProperties.Name="{DynamicResource Text.Toolbar.CopyEntireLog}"
                   Click="OnCopyLog">
             <Path Classes="glyph" />
           </Button>
 
           <ToggleButton Grid.Column="2" Classes="panelButton" IsVisible="{Binding IsFloating}"
                         IsChecked="{Binding IsTopmost, Mode=TwoWay}"
-                        ToolTip.Tip="始终置顶" AutomationProperties.Name="始终置顶">
+                        ToolTip.Tip="{DynamicResource Text.Toolbar.AlwaysOnTop}" AutomationProperties.Name="{DynamicResource Text.Toolbar.AlwaysOnTop}">
             <Path Width="16" Height="16" Stroke="{Binding $parent[ToggleButton].Foreground}" StrokeThickness="1.5"
                   Data="M 4,2 H 12 M 5,2 V 7 L 3,9 V 10 H 13 V 9 L 11,7 V 2 M 8,10 V 15" />
           </ToggleButton>
@@ -76,7 +85,7 @@
           </Button>
 
           <Button Grid.Column="4" Classes="panelButton" Margin="0,0,4,0"
-                  Command="{Binding CloseCommand}" ToolTip.Tip="关闭面板" AutomationProperties.Name="关闭面板">
+                  Command="{Binding CloseCommand}" ToolTip.Tip="{DynamicResource Text.Toolbar.ClosePanel}" AutomationProperties.Name="{DynamicResource Text.Toolbar.ClosePanel}">
             <Path Width="16" Height="16" Stroke="{DynamicResource StrongForeground}" StrokeThickness="1.4"
                   Data="M 3,3 L 13,13 M 13,3 L 3,13" />
           </Button>

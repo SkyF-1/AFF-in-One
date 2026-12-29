@@ -93,11 +93,12 @@ namespace AFFinOne.AoBridge
             hiddenTrack = null;
         }
 
-        internal void Complete(string id, string error)
+        internal void Complete(string id, string errorCode, string displayMessage = null)
         {
             if (!IsPending(id)) return;
             pending = null;
-            if (!string.IsNullOrEmpty(error) && AdeToast.Instance != null) AdeToast.Instance.Show(error);
+            if (errorCode != null && AdeToast.Instance != null)
+                AdeToast.Instance.Show(string.IsNullOrWhiteSpace(displayMessage) ? PluginText.Get("SplitFailed") : displayMessage);
         }
 
         private void Cancel()
@@ -159,12 +160,12 @@ namespace AFFinOne.AoBridge
             if (frozen != null && ((string)frozen["ChartId"] != chartId() || (long)frozen["Revision"] != revision()))
             {
                 Cancel();
-                if (AdeToast.Instance != null) AdeToast.Instance.Show("谱面已变化，本轮切分已取消");
+                if (AdeToast.Instance != null) AdeToast.Instance.Show(PluginText.Get("ChartChanged"));
             }
             if (pending != null && Time.realtimeSinceStartup - pendingSince > 15)
             {
                 Cancel();
-                if (AdeToast.Instance != null) AdeToast.Instance.Show("切分响应超时，请检查 AO 连接");
+                if (AdeToast.Instance != null) AdeToast.Instance.Show(PluginText.Get("SplitTimeout"));
             }
             if (collectingKey != null && !collectingKey.isPressed)
             {
@@ -193,7 +194,7 @@ namespace AFFinOne.AoBridge
             if (!TryTiming(out timing)) return true;
             if (CountCurrent(new[] { timing }) == 0)
             {
-                if (AdeToast.Instance != null) AdeToast.Instance.Show("没有跨过切点的已选 Arc 或 Hold");
+                if (AdeToast.Instance != null) AdeToast.Instance.Show(PluginText.Get("NoSplitTarget"));
                 return true;
             }
             if (frozen == null) frozen = snapshot();
@@ -256,9 +257,9 @@ namespace AFFinOne.AoBridge
                 bool canCut = pending == null && targets > 0;
                 Cursor.SetCursor(canCut ? blade : blocked, new Vector2(8, 8), CursorMode.Auto);
                 cursorOwned = true;
-                label.text = pending != null ? "切分处理中" : cuts.Count > 0
-                    ? cuts.Count + " 个切点 · " + CountCurrent(cuts) + " 个物件"
-                    : timing + " ms · " + targets + " 个物件";
+                label.text = pending != null ? PluginText.Get("Splitting") : cuts.Count > 0
+                    ? PluginText.Format("SplitPreview", cuts.Count, CountCurrent(cuts))
+                    : PluginText.Format("PointerPreview", timing, targets);
             }
             if (overlay != null) overlay.SetActive(hit);
             int index = 0;

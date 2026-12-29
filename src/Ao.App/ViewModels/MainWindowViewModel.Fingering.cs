@@ -48,7 +48,7 @@ public sealed partial class MainWindowViewModel
             QueueFingeringPreview(chart, enabled: true, debounce: true);
     }
 
-    private void OnFingeringPreviewFailed(string error)
+    private void OnFingeringPreviewFailed(BridgeFailure error)
     {
         ChartSession? chart = _session.CurrentChart;
         Task source = _fingeringTask;
@@ -56,7 +56,7 @@ public sealed partial class MainWindowViewModel
         {
             if (chart == null || chart != _session.CurrentChart || chart != _fingeringChart || source != _fingeringTask) return;
             ResetFingeringPreview();
-            Log.Append(error);
+            Log.Append(Loc.Format("Hands.HandPreviewStopped", BridgeText.Describe(error)));
         });
     }
 
@@ -101,7 +101,7 @@ public sealed partial class MainWindowViewModel
                 try { await _session.SetFingeringPreviewAsync(null, _stopping); }
                 catch (Exception clearError)
                 {
-                    if (Current()) Log.Append($"手序预览状态未知，请再次关闭。{clearError.Message}");
+                    if (Current()) Log.Append(Loc.Format("Hands.HandPreviewStatusUnknownTryClosing", BridgeText.Describe(clearError)));
                     return;
                 }
                 if (!Current()) return;
@@ -119,7 +119,7 @@ public sealed partial class MainWindowViewModel
                 }
             }
             SetFingeringChart(enabled ? null : chart);
-            Log.Append(enabled ? $"手序预览失败。{ex.Message}" : $"关闭手序预览失败，请重试。{ex.Message}");
+            Log.Append(enabled ? Loc.Format("Hands.HandPreviewFailed", BridgeText.Describe(ex)) : Loc.Format("Hands.CouldNotCloseHandPreviewTry", BridgeText.Describe(ex)));
         }
         finally
         {

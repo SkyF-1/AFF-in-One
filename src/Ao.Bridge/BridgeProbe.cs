@@ -48,13 +48,13 @@ public static class BridgeProbe
 
                         using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                         connectTimeout.CancelAfter(ConnectTimeout);
-                        client = await BridgeClient.ConnectAsync(host, port, connectTimeout.Token)
+                        client = await BridgeClient.OpenSocketAsync(host, port, connectTimeout.Token)
                             .ConfigureAwait(false);
                     }
 
                     using var pingTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     pingTimeout.CancelAfter(PingTimeout);
-                    return await client.RequestAsync<PingInfo>("ping", null, pingTimeout.Token)
+                    return await client.HandshakeAsync(pingTimeout.Token)
                         .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
@@ -62,6 +62,7 @@ public static class BridgeProbe
                     if (cancellationToken.IsCancellationRequested) return null;
                     // 单次连接或 ping 超时：主线程可能还没开始 Tick，继续轮询。
                 }
+                catch (BridgeException ex) when (ex.Code == BridgeErrorCode.ProtocolMismatch) { throw; }
                 catch
                 {
                     // 连接被重置、服务端返回错误或 JSON 异常：重建连接再试。

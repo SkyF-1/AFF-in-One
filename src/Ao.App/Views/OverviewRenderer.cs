@@ -1,6 +1,6 @@
 using System.Globalization;
 using Ao.App.ViewModels;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 using Ao.Core.Navigation;
 using Avalonia;
 using Avalonia.Controls;

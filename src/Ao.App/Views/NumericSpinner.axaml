@@ -5,7 +5,7 @@
              x:DataType="vm:OperationParameterViewModel">
   <Grid ColumnDefinitions="26,*,26" Height="30" ColumnSpacing="2">
     <Button Grid.Column="0" Content="−" Click="OnMinus"
-            HorizontalAlignment="Stretch" VerticalAlignment="Stretch" AutomationProperties.Name="减少"
+            HorizontalAlignment="Stretch" VerticalAlignment="Stretch" AutomationProperties.Name="{DynamicResource Text.Toolbar.Decrease}"
             Padding="0" HorizontalContentAlignment="Center" />
     <TextBox x:Name="ValueBox" Grid.Column="1"
              Text="{Binding Text, Mode=TwoWay}"
@@ -14,7 +14,7 @@
              Padding="4,2"
              LostFocus="OnLostFocus" />
     <Button Grid.Column="2" Content="+" Click="OnPlus"
-            HorizontalAlignment="Stretch" VerticalAlignment="Stretch" AutomationProperties.Name="增加"
+            HorizontalAlignment="Stretch" VerticalAlignment="Stretch" AutomationProperties.Name="{DynamicResource Text.Toolbar.Increase}"
             Padding="0" HorizontalContentAlignment="Center" />
   </Grid>
 </UserControl>

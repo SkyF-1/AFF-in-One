@@ -23,6 +23,11 @@ public abstract class ObservableObject : INotifyPropertyChanged
         return true;
     }
 
+    internal void NotifyLanguage(params string[] properties)
+    {
+        foreach (var property in properties) OnPropertyChanged(property);
+    }
+
     /// <summary>触发属性变更通知。</summary>
     /// <param name="propertyName">属性名，由编译器填充。</param>
     protected void OnPropertyChanged([CallerMemberName] string? propertyName = null)

@@ -4,7 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Ao.Bridge;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 using Ao.Core.Analysis.Fingering;
 using Ao.Core.Editing;
 using Ao.Core.Session;
@@ -30,16 +30,26 @@ double GetUpdatedValue(EditTransactionRequest request, long id, string field)
 }
 
 PingInfo? ping = JsonSerializer.Deserialize<PingInfo>(
-    "{\"Version\":\"ao-bridge-5\",\"Tick\":12,\"Ready\":true}",
+    "{\"Version\":\"ao-bridge-6\",\"Tick\":12,\"Ready\":true}",
     Wire.Options);
 Check("ping 就绪信息可反序列化",
     ping != null && ping.Version == Wire.Version && ping.Tick == 12 && ping.Ready == true);
 
-PingInfo? legacyPing = JsonSerializer.Deserialize<PingInfo>(
-    "{\"Version\":\"ao-bridge-5\"}",
-    Wire.Options);
-Check("旧版 ping 缺少就绪字段时仍可解析",
-    legacyPing != null && legacyPing.Tick == null && legacyPing.Ready == null);
+await using (var incompatible = new FakeBridge { Version = "ao-bridge-5" })
+await using (var refused = new ArcadeSession())
+{
+    await incompatible.StartAsync();
+    try
+    {
+        await refused.ConnectAsync("127.0.0.1", incompatible.Port, default);
+        Check("拒绝旧协议", false);
+    }
+    catch (BridgeException ex)
+    {
+        Check("协议不匹配时只握手，不读取或写入谱面", ex.Code == BridgeErrorCode.ProtocolMismatch &&
+            !refused.IsConnected && incompatible.Deadlines == 1);
+    }
+}
 
 ChartStatisticsResult? statisticsJson = JsonSerializer.Deserialize<ChartStatisticsResult>(
     "{\"ChartId\":\"c\",\"Objects\":[{\"Kind\":\"timing\",\"Timing\":0,\"Bpm\":176.0,\"BeatsPerLine\":4.0}]}",
@@ -75,16 +85,16 @@ await session.ConnectAsync("127.0.0.1", server.Port, CancellationToken.None);
 
 Check("连接后取得 ChartId", session.ChartId == server.ChartId, session.ChartId);
 Check("连接后取得选择集", session.Selection.Count == 1 && session.Selection[0].Id == 1);
-Check("旧版工具事件仍能识别切分", JsonSerializer.Deserialize<PointerToolState>(
+Check("工具事件识别切分", JsonSerializer.Deserialize<PointerToolState>(
     "{\"Splitting\":true}", Wire.Options)?.Mode == PointerToolMode.Split);
 try
 {
     await session.SetPointerToolAsync(PointerToolMode.Endpoint, CancellationToken.None);
-    Check("旧版补丁明确拒绝端点编辑", false);
+    Check("不支持的请求返回稳定错误码", false);
 }
 catch (BridgeException ex)
 {
-    Check("旧版补丁提示更新且保持连接", ex.Message.Contains("1.10.0") && session.IsConnected, ex.Message);
+    Check("方法不存在时按码识别且保持连接", ex.Code == BridgeErrorCode.UnknownMethod && session.IsConnected, ex.Message);
 }
 Check("选择集使用稳定 ID", session.Selection[0].AsArc() is { } arc && arc.Id == 1);
 
@@ -136,7 +146,7 @@ EditOutcome split = await editService.ApplySplitAsync(
     new Dictionary<string, double> { [EditService.PartsKey] = 4 },
     CancellationToken.None);
 
-Check("均分成功", split.Success, split.Error);
+Check("均分成功", split.Success, split.Error?.Code.ToString());
 EditTransactionRequest splitRequest = server.LastTransaction!;
 int createdArcs = splitRequest.Operations.Count(op => op.Op == "create" && op.Kind == "arc");
 int createdArctaps = splitRequest.Operations.Count(op => op.Op == "create" && op.Kind == "arctap");
@@ -160,7 +170,7 @@ EditOutcome quickSplit = await editService.ApplySplitAsync(
     new Dictionary<string, double>(),
     CancellationToken.None);
 Check("快速切分使用 grid.beatlines", quickSplit.Success && quickSplit.Created == 4,
-    quickSplit.Error ?? quickSplit.Created.ToString());
+    quickSplit.Error?.Code.ToString() ?? quickSplit.Created.ToString());
 
 server.PreparePointerScenario();
 await session.RefreshSelectionAsync(CancellationToken.None);
@@ -182,7 +192,7 @@ var pointerArcs = pointerTransaction.Operations.Where(op => op.Op == "create" &&
 var pointerHolds = pointerTransaction.Operations.Where(op => op.Op == "create" && op.Kind == "hold")
     .OrderBy(op => op.Timing).ToArray();
 Check("鼠标多点切分一次提交 Arc 与 Hold", pointerSplit.Success && pointerSplit.Applied == 2 &&
-    pointerSplit.Created == 8 && server.TransactionCount == transactionsBefore + 1, pointerSplit.Error);
+    pointerSplit.Created == 8 && server.TransactionCount == transactionsBefore + 1, pointerSplit.Error?.Code.ToString());
 Check("鼠标切点排序去重并忽略端点", pointerArcs.Length == 4 && pointerHolds.Length == 4 &&
     pointerArcs.Select(op => op.Timing).SequenceEqual(new int?[] { 0, 250, 500, 750 }));
 Check("鼠标切点始终采样原始曲线", pointerArcs.Length == 4 &&
@@ -217,7 +227,7 @@ EditOutcome dock = await editService.ApplyDockAsync(new DockRequest(
     ArcEndpoint.Both,
     DockCycleMode.PingPong,
     new[] { reference }), CancellationToken.None);
-Check("单基准吸附成功", dock.Success, dock.Error);
+Check("单基准吸附成功", dock.Success, dock.Error?.Code.ToString());
 
 server.PrepareDualDockScenario();
 server.SetSelection(10L);
@@ -241,7 +251,7 @@ Check("双基准乒乓按时间采样并对调方向",
     Math.Abs(firstEnd - (0.8 + 0.1 * 100d / 300d)) < 1e-6 &&
     Math.Abs(secondStart - (0.8 + 0.1 * 200d / 300d)) < 1e-6 &&
     Math.Abs(secondEnd - 0.2) < 1e-6,
-    pingPongDock.Error ?? $"{firstStart},{firstEnd},{secondStart},{secondEnd}");
+    pingPongDock.Error?.Code.ToString() ?? $"{firstStart},{firstEnd},{secondStart},{secondEnd}");
 
 server.PrepareDualDockScenario();
 server.SetSelection(1L, 2L);
@@ -257,7 +267,7 @@ Check("双基准单向保持第一基准到第二基准",
     oneWayDock.Success &&
     Math.Abs(oneWayStart - (0.1 + 0.1 * 200d / 300d)) < 1e-6 &&
     Math.Abs(oneWayEnd - 0.9) < 1e-6,
-    oneWayDock.Error ?? $"{oneWayStart},{oneWayEnd}");
+    oneWayDock.Error?.Code.ToString() ?? $"{oneWayStart},{oneWayEnd}");
 
 server.SelectArcWithArctap();
 EditOutcome scale = await editService.ApplyTransformAsync(
@@ -281,7 +291,7 @@ bool scaleArctap = scaleRequest.Operations.Any(op =>
     op.Changes is JsonElement changes &&
     changes.GetProperty("Timing").GetInt32() == 250);
 Check("时间缩放同时更新 Arc 与 ArcTap", scale.Success && scaleArc && scaleArctap,
-    scale.Error ?? "transaction mismatch");
+    scale.Error?.Code.ToString() ?? "transaction mismatch");
 
 server.PrepareFilterScenario();
 await session.RefreshSelectionAsync(CancellationToken.None);
@@ -501,24 +511,18 @@ var oldConnection = session.CurrentChart!;
 await session.DisconnectAsync();
 Check("断线结束会话并清空谱面信息", session.CurrentChart == null && oldConnection.Ended.IsCancellationRequested &&
     session.Selection.Count == 0 && session.Project.AffPath == null && !session.CanEdit);
-await using (var legacy = new FakeBridge { SupportsIsolation = false })
+await using (var analysisServer = new FakeBridge())
 {
-    await legacy.StartAsync();
-    await session.ConnectAsync("127.0.0.1", legacy.Port, default);
-    Check("重连旧插件仅浏览，不能打开或写入", session.IsConnected && !session.CanEdit && session.Selection.Count > 0 &&
-        await Rejected(() => session.OpenChartAsync(@"D:\chart", 3, default)) &&
-        await Rejected(() => session.PasteSelectionAsync(default)) && legacy.LastOpenChart == null);
-
+    await analysisServer.StartAsync();
+    await session.ConnectAsync("127.0.0.1", analysisServer.Port, default);
     var fingering = new FingeringService(session);
     long lastRevision = session.Revision;
-    legacy.AdvanceOnRead = "navigation.snapshot";
+    analysisServer.AdvanceOnRead = "navigation.snapshot";
     var report = await fingering.LoadAsync();
-    Check("旧版可分析但不发送手序预览请求", await Rejected(() => session.SetFingeringPreviewAsync(report, default)) &&
-        legacy.PreviewRequests == 0);
-    Check("只读手序分析接受领先于轮询的单次快照", report.ChartId == legacy.ChartId &&
-        report.Revision == lastRevision + 1 && report.Decisions.Count() == 1 && legacy.FingeringSnapshots == 1 &&
-        legacy.CommitAttempts == 0 && session.Selection.Single().Id == 1);
-    legacy.AdvanceOnRead = "navigation.state";
+    Check("只读手序分析接受领先于轮询的单次快照", report.ChartId == analysisServer.ChartId &&
+        report.Revision == lastRevision + 1 && report.Decisions.Count() == 1 && analysisServer.FingeringSnapshots == 1 &&
+        analysisServer.CommitAttempts == 0 && session.Selection.Single().Id == 1);
+    analysisServer.AdvanceOnRead = "navigation.state";
     Check("返回手序前发现改谱则丢弃结果", await Rejected(() => fingering.LoadAsync()));
     try
     {
@@ -527,9 +531,9 @@ await using (var legacy = new FakeBridge { SupportsIsolation = false })
     }
     catch (OperationCanceledException)
     {
-        Check("取消手序分析不再取谱", legacy.FingeringSnapshots == 2);
+        Check("取消手序分析不再取谱", analysisServer.FingeringSnapshots == 2);
     }
-    legacy.ReloadOnRead = "navigation.state";
+    analysisServer.ReloadOnRead = "navigation.state";
     Check("手序复核时拒绝同版本的另一张谱面", await Rejected(() => fingering.LoadAsync()));
 }
 
@@ -540,7 +544,33 @@ static async Task<bool> UntilAsync(Func<bool> predicate, int milliseconds = 4000
     return predicate();
 }
 
-await using (var reconnect = new FakeBridge { BatchChildren = false })
+// 直接错误、缺失状态、丢包后的回执都不得依赖诊断文本。
+foreach (var (code, state, diagnostic, lost, uncertain) in new[]
+{
+    ("RollbackFailed", "unknown", "回滚", false, true),
+    ("HistoryChanged", "unknown", "", true, true),
+    ("OperationBusy", "rejected", "history_changed: fake prefix", false, false),
+    ("OperationBusy", "unknown", "rejected", false, true),
+    ("OperationBusy", (string?)null, "未执行", false, true),
+    ("RollbackFailed", "rejected", "données", false, true)
+})
+{
+    await using var fake = new FakeBridge { NextUndoError = code, NextUndoState = state, Diagnostic = diagnostic, LoseUndoFailure = lost };
+    await using var connection = new ArcadeSession();
+    await fake.StartAsync();
+    await connection.ConnectAsync("127.0.0.1", fake.Port, default);
+    bool paused = false;
+    connection.StateChanged += (_, _) => paused |= connection.IsSynchronizing;
+    try { await connection.UndoAsync(default); Check("模拟还原故障", false); }
+    catch (BridgeException ex)
+    {
+        Check($"还原 {code}/{state}，回执={lost}，只发一次且按状态保护", (ex is UnknownEditResultException) == uncertain &&
+            (connection.IsSynchronizing || paused) == uncertain && fake.HistoryCalls == 1 &&
+            fake.ReceiptReads == (lost ? 1 : 0) && ex.Code.ToString() == code && ex.ErrorArgs.Single() == "42");
+    }
+}
+
+await using (var reconnect = new FakeBridge())
 await using (var recovery = new ArcadeSession())
 {
     await reconnect.StartAsync();
@@ -548,7 +578,7 @@ await using (var recovery = new ArcadeSession())
     var service = new EditService(recovery);
     reconnect.PrepareDualDockScenario();
     await service.ApplyTransformAsync(TransformEditKind.ScaleTime, new Dictionary<string, double>(), default);
-    Check("未声明批量读取能力时逐父弧查询", reconnect.FilterQueryCount == 2);
+    Check("多父弧使用单次批量查询", reconnect.FilterQueryCount == 1);
     Check("客户端请求携带到期时间", reconnect.Deadlines >= 5);
     reconnect.SelectArcWithArctap();
     using var alreadyCancelled = new CancellationTokenSource();
@@ -577,7 +607,7 @@ await using (var recovery = new ArcadeSession())
     }
     catch (BridgeException ex)
     {
-        Check("回执明确拒绝时反馈真实原因", ex.Message == "rejected-by-host" &&
+        Check("回执明确拒绝时反馈真实原因", ex.Code == BridgeErrorCode.OperationBusy && ex.TransactionState == TransactionState.Rejected && !recovery.IsSynchronizing &&
             reconnect.ReceiptReads == 2 && reconnect.TransactionCount == written + 1);
     }
     var prior = recovery.CurrentChart!;
@@ -611,8 +641,11 @@ return failures == 0 ? 0 : 1;
 internal sealed class FakeBridge : IAsyncDisposable
 {
     public string ChartId { get; set; } = "chart-test";
-    public bool SupportsIsolation { get; init; } = true;
-    public bool BatchChildren { get; init; } = true;
+    public string Version { get; init; } = Wire.Version;
+    public string? NextUndoError { get; set; }
+    public string? NextUndoState { get; set; }
+    public string? Diagnostic { get; set; }
+    public bool LoseUndoFailure { get; set; }
     public bool LoseReply { get; set; }
     public bool DropConnection { get; set; }
     public bool FailAfterWrite { get; set; }
@@ -780,6 +813,7 @@ internal sealed class FakeBridge : IAsyncDisposable
         string method = root.GetProperty("Method").GetString() ?? "";
         JsonElement parameters = root.TryGetProperty("Params", out JsonElement p) ? p : default;
 
+        if (root.GetProperty("Version").GetString() != Wire.Version) throw new InvalidDataException();
         if (root.TryGetProperty("DeadlineUtcMs", out var deadline) && deadline.GetInt64() > 0) Deadlines++;
         if (AdvanceOnRead == method)
         {
@@ -803,6 +837,20 @@ internal sealed class FakeBridge : IAsyncDisposable
             case "redo":
             case "clipboard.copy":
             case "clipboard.paste":
+                if (method == "undo" && NextUndoError is { } code)
+                {
+                    HistoryCalls++;
+                    NextUndoError = null;
+                    if (LoseUndoFailure)
+                    {
+                        _lastId = parameters.GetProperty("TransactionId").GetString();
+                        _lastResult = null;
+                        Write(new { Id = id, Ok = true }); // 已写入，直接回包缺失，必须查回执
+                    }
+                    else Write(new { Id = id, Ok = false, ErrorCode = code, ErrorArgs = new[] { "42" },
+                        TransactionState = NextUndoState, Diagnostic });
+                    break;
+                }
                 LastActionChart = parameters.GetProperty("ChartId").GetString();
                 if (method is "undo" or "redo") { HistoryCalls++; _revision++; }
                 if (method == "clipboard.copy") Respond(id, new { Count = 1 });
@@ -813,8 +861,9 @@ internal sealed class FakeBridge : IAsyncDisposable
                 string? receiptId = parameters.GetProperty("TransactionId").GetString();
                 bool found = receiptId == _lastId && parameters.GetProperty("ChartId").GetString() == ChartId;
                 Respond(id, new { ChartId, TransactionId = receiptId,
-                    State = !found ? "unknown" : _lastResult == null ? "rejected" : "committed",
-                    Error = _lastResult == null ? "rejected-by-host" : null, Result = found ? _lastResult : null });
+                    State = !found || LoseUndoFailure ? "unknown" : _lastResult == null ? "rejected" : "committed",
+                    ErrorCode = LoseUndoFailure ? "HistoryChanged" : _lastResult == null ? "OperationBusy" : null,
+                    ErrorArgs = new[] { "42" }, Diagnostic = "rollback_failed: misleading text", Result = found ? _lastResult : null });
                 break;
             case "ping":
                 if (_pingDelay > TimeSpan.Zero && !_pingDelayApplied)
@@ -822,15 +871,15 @@ internal sealed class FakeBridge : IAsyncDisposable
                     _pingDelayApplied = true;
                     Thread.Sleep(_pingDelay);
                 }
-                Respond(id, new { Version = Wire.Version, Tick = 1L, Ready = true });
+                Respond(id, new { Version, Tick = 1L, Ready = true });
                 break;
             case "chart.info":
                 Respond(id, new AffChartInfo
                 {
-                    SessionIsolation = SupportsIsolation,
-                    TransactionReceipts = SupportsIsolation,
-                    BatchChildren = BatchChildren,
-                    FingeringPreview = SupportsIsolation,
+                    SessionIsolation = true,
+                    TransactionReceipts = true,
+                    BatchChildren = true,
+                    FingeringPreview = true,
                     ChartId = ChartId,
                     Revision = _revision,
                     ChartLoaded = true,
@@ -841,10 +890,10 @@ internal sealed class FakeBridge : IAsyncDisposable
             case "selection.get":
                 if (FailSelection)
                 {
-                    Write(new { Id = id, Ok = false, Error = "injected selection error" });
+                    Write(new { Id = id, Ok = false, ErrorCode = "Unknown", ErrorArgs = Array.Empty<string>(), Diagnostic = "任意診断" });
                     break;
                 }
-                Respond(id, new Ao.Bridge.V5.SelectionSnapshot
+                Respond(id, new Ao.Bridge.V6.SelectionSnapshot
                 {
                     ChartId = ChartId,
                     Revision = _revision,
@@ -867,7 +916,7 @@ internal sealed class FakeBridge : IAsyncDisposable
                 if (parameters.GetProperty("ChartId").GetString() != ChartId ||
                     enabled && parameters.GetProperty("BaseRevision").GetInt64() != _revision)
                 {
-                    Write(new { Id = id, Ok = false, Error = "谱面已改变" });
+                    Write(new { Id = id, Ok = false, ErrorCode = "StaleRevision", ErrorArgs = Array.Empty<string>(), Diagnostic = "任意診断" });
                     break;
                 }
                 PreviewNotes = enabled ? parameters.GetProperty("Notes").Deserialize<FingeringPreviewNote[]>(Wire.Options) : null;
@@ -915,7 +964,7 @@ internal sealed class FakeBridge : IAsyncDisposable
                 });
                 break;
             default:
-                Write(new { Id = id, Ok = false, Error = "unknown method" });
+                Write(new { Id = id, Ok = false, ErrorCode = "UnknownMethod", ErrorArgs = Array.Empty<string>(), Diagnostic = "任意診断" });
                 break;
         }
     }
@@ -992,7 +1041,7 @@ internal sealed class FakeBridge : IAsyncDisposable
             parameters.TryGetProperty("ExpectedIds", out var expected) &&
             !_selection.ToHashSet().SetEquals(expected.EnumerateArray().Select(v => v.GetInt64())))
         {
-            Write(new { Id = id, Ok = false, Error = "选择已变化" });
+            Write(new { Id = id, Ok = false, ErrorCode = "SelectionChanged", ErrorArgs = Array.Empty<string>(), Diagnostic = "任意診断" });
             return;
         }
         _selection.Clear();
@@ -1028,12 +1077,12 @@ internal sealed class FakeBridge : IAsyncDisposable
 
         if (request.ChartId != ChartId)
         {
-            Write(new { Id = requestId, Ok = false, Error = "chart_changed" });
+            Write(new { Id = requestId, Ok = false, ErrorCode = "ChartChanged", ErrorArgs = Array.Empty<string>(), Diagnostic = "任意診断", TransactionState = "rejected" });
             return;
         }
         if (request.BaseRevision != _revision)
         {
-            Write(new { Id = requestId, Ok = false, Error = "stale_revision" });
+            Write(new { Id = requestId, Ok = false, ErrorCode = "StaleRevision", ErrorArgs = Array.Empty<string>(), Diagnostic = "任意診断", TransactionState = "rejected" });
             return;
         }
 

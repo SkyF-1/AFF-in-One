@@ -29,9 +29,9 @@ internal static class LibraryPath
     {
         for (DirectoryInfo? dir = new(folder); dir != null; dir = dir.Parent)
         {
-            if (!dir.Exists) throw new DirectoryNotFoundException($"目录不可用：{dir.FullName}");
+            if (!dir.Exists) throw new DirectoryNotFoundException(Loc.Format("Library.FolderUnavailable", dir.FullName));
             if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                throw new IOException($"不能经由链接移动文件夹：{dir.FullName}");
+                throw new IOException(Loc.Format("Library.CannotMoveFoldersThroughLinks", dir.FullName));
         }
     }
 
@@ -41,7 +41,7 @@ internal static class LibraryPath
             name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
             System.Text.RegularExpressions.Regex.IsMatch(name, @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-            throw new IOException("请输入有效的文件夹名。");
+            throw new IOException(Loc.Get("Library.EnterAValidFolderName"));
     }
 
     public static string Child(string parent, string name, bool allowExisting = false)
@@ -49,8 +49,8 @@ internal static class LibraryPath
         parent = Full(parent);
         ValidateName(name);
         string path = Full(Path.Combine(parent, name));
-        if (!Comparer.Equals(Path.GetDirectoryName(path), parent)) throw new IOException("文件夹名无效。");
-        if (!allowExisting && (Directory.Exists(path) || File.Exists(path))) throw new IOException($"目标已存在，未覆盖：{path}");
+        if (!Comparer.Equals(Path.GetDirectoryName(path), parent)) throw new IOException(Loc.Get("Library.InvalidFolderName"));
+        if (!allowExisting && (Directory.Exists(path) || File.Exists(path))) throw new IOException(Loc.Format("Library.DestinationExistsNothingWasOverwritten", path));
         return path;
     }
 

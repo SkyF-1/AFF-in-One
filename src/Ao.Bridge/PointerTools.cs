@@ -1,4 +1,4 @@
-namespace Ao.Bridge.V5;
+namespace Ao.Bridge.V6;
 
 /// <summary>鼠标切分请求；选择快照固定在本轮第一个切点。</summary>
 public sealed class PointerSplitRequest
@@ -28,7 +28,7 @@ public sealed class PointerToolState
     /// <summary>是否正在使用切分工具。</summary>
     public bool Splitting { get; set; }
 
-    /// <summary>是否正在编辑端点，旧补丁不发送此字段。</summary>
+    /// <summary>是否正在编辑端点。</summary>
     public bool EditingEndpoints { get; set; }
 
     /// <summary>当前工具。</summary>

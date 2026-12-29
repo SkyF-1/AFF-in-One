@@ -1,23 +1,60 @@
 using System.Text.Json;
 using Ao.Bridge;
-using Ao.Bridge.V5;
+using Ao.Bridge.V6;
 
 namespace Ao.Core.Session;
 
 /// <summary>可能已经执行的写请求没有可核对的回执。</summary>
-public sealed class UnknownEditResultException(string reason)
-    : BridgeException($"操作结果尚未确认，请先核对 A+ 谱面，避免重复操作。{reason}");
+public sealed class UnknownEditResultException(BridgeFailure failure, Exception? cause = null)
+    : BridgeException(failure, Ao.Bridge.TransactionState.Unknown, cause);
+
+/// <summary>会话向界面发出的通知。类型与动态参数独立于显示文案。</summary>
+public enum SessionEvent
+{
+    /// <summary>连接成功。</summary>
+    Connected,
+    /// <summary>编辑后需要完整刷新。</summary>
+    RefreshRequired,
+    /// <summary>新的选择快照已就绪。</summary>
+    Synchronized,
+    /// <summary>当前工程或难度变化。</summary>
+    ProjectChanged,
+    /// <summary>宿主未能完成异步打开。</summary>
+    ChartOpenFailed,
+    /// <summary>事件刷新失败。</summary>
+    EventSyncFailed,
+    /// <summary>暂停编辑，等待新快照。</summary>
+    Synchronizing,
+    /// <summary>当前无法核对回执。</summary>
+    ReceiptUnavailable,
+    /// <summary>查询回执确认已提交。</summary>
+    CommitConfirmed,
+    /// <summary>已提交，尚未取得最新选择。</summary>
+    AwaitingSelection,
+    /// <summary>原谱面无法继续核对。</summary>
+    PreviousChartUnavailable,
+    /// <summary>重连核对后确认已提交。</summary>
+    PreviousCommitted,
+    /// <summary>重连核对后确认已拒绝。</summary>
+    PreviousRejected,
+    /// <summary>重连后仍无法确认操作结果。</summary>
+    PreviousUnknown,
+    /// <summary>连接意外断开。</summary>
+    ConnectionLost,
+    /// <summary>自动重连失败。</summary>
+    ReconnectFailed,
+}
+
+/// <summary>会话通知。错误保留原始异常类型，调用方在显示时格式化。</summary>
+public sealed record SessionNotice(SessionEvent Kind, Exception? Error = null, string? Value = null, int Number = 0);
 
 public sealed partial class ArcadeSession
 {
     private string _host = "";
     private int _port;
     private CancellationTokenSource? _recovery;
-    private bool _supportsReceipts;
     private sealed record PendingReceipt(string Host, int Port, string ChartId, string TransactionId);
     private PendingReceipt? _outstanding;
-
-    internal bool SupportsBatchChildren { get; private set; }
 
     /// <summary>读取选择失败时暂停编辑，直到收到当前连接的新快照。</summary>
     public bool IsSynchronizing { get; private set; }
@@ -25,12 +62,12 @@ public sealed partial class ArcadeSession
     /// <summary>意外断线后自动恢复，通知界面重新推送当前偏好。</summary>
     public event Action? Reconnected;
 
-    private void PauseEditing(string error)
+    private void PauseEditing(Exception error)
     {
         LastError = error;
         if (IsSynchronizing) return;
         IsSynchronizing = true;
-        Log?.Invoke($"等待重新同步谱面。{error}");
+        Log?.Invoke(new(SessionEvent.Synchronizing, error));
         RaiseState();
     }
 
@@ -59,41 +96,40 @@ public sealed partial class ArcadeSession
         catch (BridgeTransportException ex) when (ex.MayHaveBeenSent)
         {
             TransactionStatus<T>? status = null;
-            if (_supportsReceipts)
+            _outstanding = new PendingReceipt(_host, _port, chartId, id);
+            if (client.IsConnected)
             {
-                _outstanding = new PendingReceipt(_host, _port, chartId, id);
-                if (client.IsConnected)
+                using var check = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                try
                 {
-                    using var check = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                    try
-                    {
-                        status = await GetStatusAsync<T>(client, chartId, id, check.Token).ConfigureAwait(false);
-                        _outstanding = null;
-                    }
-                    catch (Exception error) { Log?.Invoke($"暂时无法核对事务。{error.Message}"); }
+                    status = await GetStatusAsync<T>(client, chartId, id, check.Token).ConfigureAwait(false);
+                    _outstanding = null;
                 }
+                catch (Exception error) { Log?.Invoke(new(SessionEvent.ReceiptUnavailable, error)); }
             }
-            if (status?.State == "rejected") throw new BridgeException(status.Error ?? "A+ 已拒绝操作。");
-            if (status?.State != "committed" || status.Result is null)
+            if (status?.ConfirmedState == TransactionState.Rejected)
+                throw new BridgeException(status, TransactionState.Rejected);
+            if (status?.ConfirmedState != TransactionState.Committed)
             {
-                PauseEditing(ex.Message);
-                throw new UnknownEditResultException(status?.Error ?? ex.Message);
+                PauseEditing(ex);
+                throw new UnknownEditResultException(status?.ErrorCode != null ? status : ex.Failure, ex);
             }
-            result = status.Result;
-            Log?.Invoke("已通过 A+ 回执确认操作完成。");
+            result = status.Result!;
+            Log?.Invoke(new(SessionEvent.CommitConfirmed));
         }
-        catch (BridgeException ex) when (ex.Message.StartsWith("rollback_failed:") || ex.Message.StartsWith("history_changed:"))
+        catch (BridgeException ex) when (ex is not BridgeTransportException &&
+            !ex.Failure.IsDefiniteRejection(ex.TransactionState))
         {
-            PauseEditing(ex.Message);
-            throw new UnknownEditResultException(ex.Message);
+            PauseEditing(ex);
+            throw new UnknownEditResultException(ex.Failure, ex);
         }
 
         // 已确认的写入不能被后续刷新失败改判为写入失败。
         try { await ReadSelectionAsync(client, ct).ConfigureAwait(false); }
         catch (Exception ex)
         {
-            PauseEditing(ex.Message);
-            Log?.Invoke("A+ 已完成操作，正在等待最新选择。");
+            PauseEditing(ex);
+            Log?.Invoke(new(SessionEvent.AwaitingSelection));
         }
         return result;
     }
@@ -110,19 +146,19 @@ public sealed partial class ArcadeSession
     private async Task CheckOutstandingAsync(BridgeClient client, string chartId, CancellationToken ct)
     {
         if (_outstanding is not { } pending) return;
-        if (!_supportsReceipts || pending.ChartId != chartId || pending.Host != _host || pending.Port != _port)
+        if (pending.ChartId != chartId || pending.Host != _host || pending.Port != _port)
         {
             _outstanding = null;
-            Log?.Invoke("原谱面的操作结果无法确认，请在 A+ 中核对。未重发操作。");
+            Log?.Invoke(new(SessionEvent.PreviousChartUnavailable));
             return;
         }
         var status = await GetStatusAsync<JsonElement>(client, chartId, pending.TransactionId, ct).ConfigureAwait(false);
         _outstanding = null;
-        Log?.Invoke(status.State switch
+        Log?.Invoke(status.ConfirmedState switch
         {
-            "committed" => "已核对断线前的操作，A+ 已完成。",
-            "rejected" => $"已核对断线前的操作，A+ 已拒绝。{status.Error}",
-            _ => "未找到有效回执，请核对 A+ 谱面。未重发操作。"
+            TransactionState.Committed => new(SessionEvent.PreviousCommitted),
+            TransactionState.Rejected => new(SessionEvent.PreviousRejected, new BridgeException(status, status.State)),
+            _ => new(SessionEvent.PreviousUnknown)
         });
     }
 
@@ -145,7 +181,7 @@ public sealed partial class ArcadeSession
             {
                 _client = null;
                 ResetConnection(true);
-                Log?.Invoke("与 A+ 的连接中断，正在尝试重新连接。");
+                Log?.Invoke(new(SessionEvent.ConnectionLost));
                 CancelRecovery();
                 _recovery = new CancellationTokenSource();
                 _ = RecoverAsync(_recovery);
@@ -173,10 +209,10 @@ public sealed partial class ArcadeSession
                     try { await ConnectCoreAsync(_host, _port, true, timeout.Token).ConfigureAwait(false); }
                     catch (Exception ex)
                     {
-                        if (attempt < 3) continue;
+                        if (attempt < 3 && ex is not BridgeException { Code: BridgeErrorCode.ProtocolMismatch }) continue;
                         _recovery = null;
                         ResetConnection();
-                        Log?.Invoke($"自动重连未成功，可手动连接。{ex.Message}");
+                        Log?.Invoke(new(SessionEvent.ReconnectFailed, ex));
                         return;
                     }
                     _recovery = null;
