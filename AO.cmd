@@ -5,7 +5,7 @@ setlocal
 cd /d "%~dp0"
 
 set "PROJECT=src\Ao.App\AFF in One.App.csproj"
-set "EXE=src\Ao.App\bin\Debug\net8.0\AFF in One.exe"
+set "EXE=src\Ao.App\bin\Debug\net10.0\AFF in One.exe"
 
 where dotnet >nul 2>nul
 if errorlevel 1 goto no_dotnet
@@ -25,7 +25,7 @@ start "" "%EXE%" %*
 exit /b 0
 
 :no_dotnet
-echo .NET SDK not found. Install the .NET 8 SDK first:
+echo .NET SDK not found. Install the .NET 10 SDK first:
 echo https://dotnet.microsoft.com/download
 pause
 exit /b 1

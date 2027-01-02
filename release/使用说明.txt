@@ -1,0 +1,28 @@
+AFF in One v{{VERSION}}    Windows 10 / 11 x64
+
+开始使用
+完整解压后，双击 AFF in One.exe。包内自带 .NET 10 运行时。
+在「文件 → 首选项 → 常规」可以切换界面语言和选择「折光」皮肤。
+For English, go to File → Preferences → General → Language and select English.
+
+只需整理谱面库或打包单曲时，可以离线使用，跳过下面的连接步骤。
+导出读取磁盘文件。改谱后请先在 Arcade-plus（A+）按 Ctrl+S 保存。
+
+连接 Arcade-plus 0.6.11
+配套桥接补丁 {{BRIDGE_VERSION}}，协议 {{PROTOCOL}}。A+ 和 BepInEx 需另行准备。
+
+1. 退出 A+，备份整个 A+ 目录。已装好 BepInEx 5 的用户直接从第 3 步开始。
+2. 这一版 A+ 是 32 位程序。请下载 BepInEx 5 win_x86，解压到 Arcade-plus.exe 所在目录。
+   https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x86_5.4.23.6.zip
+   启动一次 A+ 再退出，确认 A+ 目录下出现 BepInEx\plugins。
+3. 将本包「Arcade-plus 补丁」中的 AFFinOne.Bridge.BepInEx5.dll 复制到 A+ 的
+   BepInEx\plugins 目录。更新时覆盖旧版桥接 DLL，只保留一份。
+4. 重启 A+，打开自制谱工程并选好难度。在 AO 按 F5 连接。
+   在 A+ 选中一条音弧，检查 AO 的「选中物件」是否同步显示。
+
+更新时请先保存谱面并退出两个程序。将新版解压到新目录，重复第 3、4 步。
+默认设置和谱面库索引在 %APPDATA%\AFF in One，原始谱面工程请单独备份。
+使用便携模式时请保留旧版 config 目录，其中可能包含谱面工程。
+
+谱师使用手册  https://github.com/SkyF-1/AFF-in-One/blob/v{{VERSION}}/docs/index.md
+常见问题      https://github.com/SkyF-1/AFF-in-One/blob/v{{VERSION}}/docs/reference/faq.md
